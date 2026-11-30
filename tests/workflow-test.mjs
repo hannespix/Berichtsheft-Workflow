@@ -477,7 +477,7 @@ console.log('\n══ E-Mails an Betriebe: Arbeitsliste, kompakter Mängel-Block
   check(/Text zu lang für den Link → wird beim Öffnen kopiert/.test(Workflows._betriebMailZeile(d.betriebe[0], 0)), 'Nicht geöffnete Zeile kündigt „Text zu lang“ vorab an');
   clip.length = 0;
   Workflows._openIndividualEmail(900, 0);
-  check(d.status[0].zwischenablage === true && clip.length === 1 && /Fehlende Tagesberichte nachholen/.test(clip[0]) && sandbox.location.href === 'mailto:mail@example.org?subject=' + encodeURIComponent('Berichtsheftkontrolle – Ergebnis für Eins, Erik / Zwei, Zoe') , 'Zu lang: Link nur mit Betreff (ohne CC), Text in der Zwischenablage, Zeile merkt es');
+  check(d.status[0].zwischenablage === true && clip.length === 1 && /Fehlende Tagesberichte nachholen/.test(clip[0]) && /^Berichtsheftkontrolle – Ergebnis für Eins, Erik(?: \(\d\. Lj\.\))? \/ Zwei, Zoe(?: \(\d\. Lj\.\))?$/.test(decodeURIComponent(String(sandbox.location.href).replace(/^mailto:mail@example\.org\?subject=/, ''))) && !/[&?]body=/.test(sandbox.location.href), 'Zu lang: Link nur mit Betreff (ohne CC), Text in der Zwischenablage, Zeile merkt es');
   check(/Text liegt in der Zwischenablage – in Outlook mit Strg\+V einfügen/.test(Workflows._betriebMailZeile(d.betriebe[0], 0)), 'Zeile sagt nach dem Öffnen: Strg+V in Outlook');
   Workflows._betriebMailKopieren(0);
   await new Promise(r => setTimeout(r, 0));
@@ -551,9 +551,42 @@ console.log('\n══ Outlook-Entwürfe (.eml) mit Durchsichtsbögen als ZIP ═
       check((teil2.match(/Eins, Erik/g) || []).length === 1 && /– Fehlende Tagesberichte nachholen/.test(teil2), 'Erledigen-Tabelle: jeder Azubi genau eine Zeile, Punkte als Liste in derselben Zelle');
       check(/eine Zeile je Auszubildender\/Auszubildendem/.test(teil2), 'Erledigen-Tabelle sagt: eine Zeile je Azubi');
     }
+    // ── Lehrjahr (Klassenstufe) – Betriebe mit Azubis in verschiedenen Lehrjahren ──
+    {
+      const W = Workflows;
+      const st = d.betriebe[0].azubis.map(a => W._azubiStand(a));
+      const mitLj = st.filter(x => x.lehrjahr);
+      check(mitLj.length >= 1 && mitLj.every(x => /^\d\. Lehrjahr$/.test(x.lehrjahr)), `Lehrjahr je Azubi zum Termin (${st.map(x => x.name + ': ' + (x.lehrjahr || '–')).join(', ')})`);
+      check(/<th[^>]*>Lehrjahr<\/th>/.test(htmlB) && /<th[^>]*>Lehrjahr<\/th>[\s\S]*Was ist nachzuholen/.test(htmlB.split('Was ist noch zu erledigen?')[1] || ''), 'Beide Tabellen der Betriebs-E-Mail haben die Spalte „Lehrjahr“');
+      check(new RegExp('  - Eins, Erik \\(' + (W._ljZahl(d.betriebe[0].azubis.find(a => a.id === 901))) + '\\. Lehrjahr\\): ').test(textB), 'Textfassung: „Name (n. Lehrjahr): Ergebnis“');
+      check(/<th[^>]*>Lehrjahr<\/th>/.test(W._betriebTabellenHtml(d.betriebe[0].azubis, false)), 'Vor der Kontrolle: Namensliste mit Lehrjahr');
+      const L = (arr) => W.lehrjahreText(arr.map(n => ({ lehrjahr: n })));
+      check(L([2]) === '2. Lehrjahr' && L([2, 1, 2]) === '1. und 2. Lehrjahr' && L([3, 1, 2]) === '1., 2. und 3. Lehrjahr' && L([null]) === '' && L([]) === '', 'lehrjahreText: einzeln, zwei, drei, ohne Angabe');
+      const c = W._lehrjahrCtx([{ lehrjahr: 1 }, { lehrjahr: 2 }], null, 'GaLa1 + GaLa2');
+      check(c.lehrjahr === '1. und 2. Lehrjahr' && c.lehrjahr_satz === 'Betroffen sind die Auszubildenden im 1. und 2. Lehrjahr (Klassen GaLa1 + GaLa2).' && c.lehrjahr_betreff === ' – 1. und 2. Lehrjahr' && c.lehrjahr_klammer === ', 1. und 2. Lehrjahr', 'Platzhalter {lehrjahr}, {lehrjahr_satz}, {lehrjahr_betreff}, {lehrjahr_klammer}');
+      const leer = W._lehrjahrCtx([{ lehrjahr: null }], null, '–');
+      check(leer.lehrjahr === '' && leer.lehrjahr_satz === '' && leer.lehrjahr_betreff === '', 'Ohne bekanntes Lehrjahr: Platzhalter leer');
+      // BCC: Satz im Text, Lehrjahr im Betreff; leerer Satz hinterlässt keine Lücke
+      const ctxB = { ...W._ctxTermin(900).ctx };
+      const rB = W._mailVorlage('betrieb_bcc', W._antwortCtx(ctxB));
+      check(ctxB.lehrjahr && rB.betreff.endsWith(' – ' + ctxB.lehrjahr) && rB.body.includes(ctxB.lehrjahr_satz) && !/\n{3,}/.test(rB.body), `Rundmail an Betriebe (BCC): Lehrjahr im Betreff und als Satz (${rB.betreff})`);
+      const rA = W._mailVorlage('azubi_bcc', W._antwortCtx(ctxB));
+      check(rA.betreff.includes(ctxB.lehrjahr) && rA.body.includes(ctxB.lehrjahr_satz), 'Rundmail an Azubis (BCC): Lehrjahr im Betreff und als Satz');
+      const rL = W._mailVorlage('betrieb_bcc', W._antwortCtx({ ...ctxB, lehrjahr: '', lehrjahr_satz: '', lehrjahr_betreff: '' }));
+      check(!/\n{3,}/.test(rL.body) && !/Betroffen sind/.test(rL.body), 'Ohne Lehrjahr: kein Satz, keine Leerzeilen-Lücke');
+      // Angepasste Vorlage aus der Zeit vor dem Lehrjahr: Zusatz wird nachgerüstet
+      const altVorlage = App.getVorlage;
+      App.getVorlage = (typ) => typ === 'betrieb_bcc' ? { betreff: 'Durchsicht am {datum}', body: 'Hallo,\n\nam {datum} ist Durchsicht.\n\nGruß' } : altVorlage.call(App, typ);
+      const rN = W._lehrjahrNachruesten('betrieb_bcc', { betreff: 'Durchsicht am 16.09.2026', body: 'Hallo,\n\nam 16.09.2026 ist Durchsicht.\n\nGruß' }, ctxB);
+      App.getVorlage = altVorlage;
+      check(rN.betreff === 'Durchsicht am 16.09.2026' + ctxB.lehrjahr_betreff && rN.body === 'Hallo,\n\nam 16.09.2026 ist Durchsicht.\n\n' + ctxB.lehrjahr_satz + '\n\nGruß', 'Angepasste Rundmail-Vorlage ohne {lehrjahr}: Betreffzusatz und Satz nach dem ersten Absatz');
+      check(/Workflows\._lehrjahrNachruesten\('betrieb_bcc'|this\._lehrjahrNachruesten\('betrieb_bcc'/.test(read('src/js/modules/workflows.js')) && /this\._lehrjahrNachruesten\('azubi_bcc'/.test(read('src/js/modules/workflows.js')), 'Beide Rundmails rüsten das Lehrjahr nach');
+      // Betreff der Ergebnis-Mail nennt das Lehrjahr kurz
+      check(/\(\d\. Lj\.\)/.test(W._betriebMailInhalt(0).betreff), 'Betreff der Betriebs-E-Mail: „Name (n. Lj.)“');
+    }
     check(/muss nicht zurückgesendet werden/.test(Workflows.CHECKLISTE_HINWEIS) && Workflows.CHECKLISTE_PRUEFPUNKTE.length >= 8 && /Workflows\.betriebMailOption\('checkliste'/.test(Workflows._betriebMailOptionenHtml()), 'Checkliste: Hinweis „nur Unterstützung, keine Rücksendung“, Prüfpunkte, Option in der Liste');
     check(/Anlagen \(2\)/.test(htmlB) && /BH-Durchsicht_901\.pdf/.test(htmlB) && /Anlagen \(2\):\n  - BH-Durchsicht_901\.pdf\n  - BH-Durchsicht_902\.pdf/.test(textB), 'Anlagen in HTML- und Textfassung aufgezählt');
-    check(!/\u0001/.test(htmlB + textB) && /  - Eins, Erik: /.test(textB), 'Textfassung behält den Block je Azubi, keine Marke bleibt stehen');
+    check(!/\u0001/.test(htmlB + textB) && /  - Eins, Erik(?: \(\d\. Lehrjahr\))?: /.test(textB), 'Textfassung behält den Block je Azubi, keine Marke bleibt stehen');
     check(/<style|class=/.test(htmlB) === false && /bgcolor="#2A2623"/.test(htmlB) && /mso-data-placement:same-cell|<td/.test(htmlB) && /lang="de"/.test(htmlB), 'HTML nur mit Inline-Stilen (Outlook), Kopfzeile schwarz, lang="de"');
     const htmlA = htmlVon(emlA);
     check(/Bitte holen Sie Folgendes nach/.test(htmlA) && /<table/.test(htmlA) && /Fehlende Tagesberichte nachholen/.test(htmlA) && !/Gärtnerei Mail hat|BH-Durchsicht_902/.test(htmlA), 'Azubi-Entwurf: Nacharbeit als Tabelle, nur der eigene Bogen');

@@ -42,6 +42,7 @@ const Workflows = {
         schule_ort_roh: schuleOrt,
         klassen: klassenStr || '–',
         fachrichtung: frStr || 'Gärtner/in',
+        ...this._lehrjahrCtx(schuelerList, termin.geplant_datum, klassenStr),
         anzahl: String(schuelerList.length),
         anzahl_pruefer: String(anzPruefer),
         dauer: `${dauerStd} Stunde${dauerStd > 1 ? 'n' : ''}`,
@@ -50,6 +51,55 @@ const Workflows = {
     };
   },
   _anrede(ap) { return ap ? `\nsehr geehrte/r ${ap},` : ''; },
+  // ── Lehrjahr (Klassenstufe) in Schreiben an Betriebe ──
+  // Rückmeldung der Sachbearbeitung: viele Betriebe haben mehrere Azubis in
+  // verschiedenen Lehrjahren und wussten nicht, wer an welchem Termin gemeint ist.
+  // Lehrjahr zum Termin über App.getLehrjahr (nie aus der Raster-Nummer).
+  _ljZahl(a, datum) {
+    if (!a) return null;
+    if (a.lehrjahr != null) return a.lehrjahr;
+    const id = a.id != null ? a.id : a.schueler_id;
+    try { return id != null && App.getLehrjahr ? App.getLehrjahr(id, datum) : null; } catch(e) { return null; }
+  },
+  _ljText(a, datum) { const n = this._ljZahl(a, datum); return n ? `${n}. Lehrjahr` : ''; },
+  // „Nachname, Vorname (2. Lehrjahr)“ – kurz „(2. Lj.)“ für Betreffzeilen
+  _nameLj(a, datum, kurz) {
+    const n = this._ljZahl(a, datum);
+    return `${a.nachname}, ${a.vorname}${n ? (kurz ? ` (${n}. Lj.)` : ` (${n}. Lehrjahr)`) : ''}`;
+  },
+  // Platzhalter rund um das Lehrjahr (leer, wenn keins bekannt – dann
+  // verschwindet der Satz bzw. Zusatz ohne Lücke):
+  //   {lehrjahr} „2. Lehrjahr“ · {lehrjahr_satz} „Betroffen sind die Auszubildenden
+  //   im 2. Lehrjahr (Klasse/n …).“ · {lehrjahr_betreff} „ – 2. Lehrjahr“ ·
+  //   {lehrjahr_klammer} „, 2. Lehrjahr“
+  _lehrjahrCtx(liste, datum, klassen) {
+    const lj = this.lehrjahreText(liste, datum);
+    const kl = klassen && klassen !== '–' ? ` (Klasse${/\+/.test(klassen) ? 'n' : ''} ${klassen})` : '';
+    return { lehrjahr: lj, lehrjahr_satz: lj ? `Betroffen sind die Auszubildenden im ${lj}${kl}.` : '',
+      lehrjahr_betreff: lj ? ' – ' + lj : '', lehrjahr_klammer: lj ? ', ' + lj : '' };
+  },
+  // Angepasste Rundmail-Vorlagen (aus der Zeit vor dem Lehrjahr) bekommen
+  // Betreffzusatz und Satz trotzdem: der Satz steht hinter dem ersten Absatz
+  // nach der Anrede
+  _lehrjahrNachruesten(typ, r, ctx) {
+    const v = App.getVorlage ? App.getVorlage(typ) : null;
+    if (!v || !ctx.lehrjahr) return r;
+    let { betreff, body } = r;
+    if (!/\{lehrjahr/.test(v.betreff)) betreff += ctx.lehrjahr_betreff;
+    if (!/\{lehrjahr/.test(v.body)) {
+      const teile = body.split(/\n\n/);
+      teile.splice(Math.min(2, teile.length), 0, ctx.lehrjahr_satz);
+      body = teile.join('\n\n');
+    }
+    return { betreff, body };
+  },
+  // „2. Lehrjahr“ · „1. und 2. Lehrjahr“ · „1., 2. und 3. Lehrjahr“ ('' ohne Angabe)
+  lehrjahreText(liste, datum) {
+    const n = [...new Set((liste || []).map(a => this._ljZahl(a, datum)).filter(x => x))].sort((x, y) => x - y);
+    if (!n.length) return '';
+    if (n.length === 1) return `${n[0]}. Lehrjahr`;
+    return n.slice(0, -1).map(x => x + '.').join(', ') + ` und ${n[n.length - 1]}. Lehrjahr`;
+  },
   _eLbl: { in_ordnung: 'In Ordnung', nachholung_naechste_durchsicht: 'Nachholung bei nächster Durchsicht', sachberichte_wetter_email: 'Erfahrungsberichte/Wetter per E-Mail nachreichen', berichte_bis_termin_email: 'Berichte per E-Mail nachreichen', persoenliche_vorlage_rp: 'Persönliche Vorlage im RP', post_an_rp: 'Vorlage per Post im RP' },
   _codeLabels: { A: 'Unterschrift Azubi fehlt', B: 'Unterschrift Ausbilder fehlt', C: 'Berufsschulthemen fehlen', D: 'Wetteraufzeichnungen fehlen', E: 'Inhaltlich lückenhaft', F: 'Berichte fehlen komplett', G: 'Datum/KW falsch', H: 'Fehltage', I: 'Sonstiges (Hinweis)' },
 
@@ -168,11 +218,12 @@ const Workflows = {
   _betriebeDesTermins(terminId, mitErgebnis) {
     const alle = App.getTerminSchueler(terminId);
     const fremde = alle.filter(s => App.istFremdesAmt(s));
+    const tDatum = App.scalar('SELECT geplant_datum FROM kontrolltermine WHERE id=?', [terminId]) || undefined;
     const schueler = alle.filter(s => !App.istFremdesAmt(s)).map(s => {
       const b = s.betrieb_id ? App.query('SELECT * FROM betriebe WHERE id=?', [s.betrieb_id])[0] : null;
       const ke = mitErgebnis ? App.query('SELECT * FROM kontrollergebnisse WHERE kontrolltermin_id=? AND schueler_id=?', [terminId, s.id])[0] : null;
       const maengel = mitErgebnis ? App.query('SELECT * FROM kw_status WHERE schueler_id=? AND maengel_codes != "" ORDER BY ausbildungsjahr, kalenderwoche', [s.id]) : [];
-      return { ...s, b, ke, maengel,
+      return { ...s, b, ke, maengel, lehrjahr: this._ljZahl(s, tDatum),
         b_name: b?.name || s.ausbildungsstaette || '', b_vorname: b?.vorname || '', b_zusatz: b?.zusatzbezeichnung || '',
         b_firma: b?.zusatzbezeichnung || b?.firma || '', b_ap: b?.ansprechpartner || '',
         b_strasse: b?.strasse || '', b_plz: b?.plz || '', b_ort: b?.ort || '', b_email: b?.email || '', b_tel: b?.telefon || '' };
@@ -241,7 +292,8 @@ const Workflows = {
   // Briefe (_briefInhalt) nehmen weiter App.renderVorlage.
   _mailVorlage(typ, ctx) {
     const r = App.renderVorlage(typ, ctx);
-    return { betreff: r.betreff, body: App.mitSignatur(r.body, ctx && ctx.pruefer) };
+    // ein leerer Satz-Platzhalter ({lehrjahr_satz}) hinterlässt keine Lücke
+    return { betreff: r.betreff, body: App.mitSignatur(String(r.body || '').replace(/\n{3,}/g, '\n\n'), ctx && ctx.pruefer) };
   },
   _betriebVorlageLabel: { betrieb_ankuendigung: 'Ankündigung', betrieb_maengel: 'Mängelmitteilung', betrieb_ok: 'ohne Beanstandung', nachholung: 'Nachhol-Aufforderung (abwesend)', digital_nachreichen: 'Berichtsheft digital nachreichen' },
   _azubiVorlageLabel: { azubi_ankuendigung: 'Ankündigung', azubi_maengel: 'Ergebnis mit Nacharbeit', azubi_ok: 'ohne Beanstandung', azubi_nachholung: 'Nachhol-Aufforderung (abwesend)', azubi_digital_nachreichen: 'Berichtsheft digital nachreichen' },
@@ -330,7 +382,7 @@ const Workflows = {
   // schwer zu lesen.
   _azubiBlock(azubis, mitErgebnis) {
     return azubis.map(a => {
-      let line = '  - ' + a.nachname + ', ' + a.vorname;
+      let line = '  - ' + this._nameLj(a);
       if (mitErgebnis && a.ke?.ergebnis) line += ': ' + (this._eLbl[a.ke.ergebnis] || a.ke.ergebnis);
       else if (mitErgebnis && this._digitalOffen(a)) line += ': Berichtsheft lag nicht vor – wird digital nachgereicht';
       else if (mitErgebnis && a.ke && a.ke.anwesend === 0) line += ': am Kontrolltag nicht anwesend – Berichtsheft bitte nachreichen';
@@ -347,8 +399,9 @@ const Workflows = {
   _azubiStand(a) {
     const ke = a.ke || null;
     const name = `${a.nachname}, ${a.vorname}`;
+    const lehrjahr = this._ljText(a);
     const fehltage = (() => { if (!ke) return '0'; try { return String(App.fehltageGesamtKE ? App.fehltageGesamtKE(ke).gesamt : (ke.fehltage_gesamt || 0)); } catch(e) { return String(ke.fehltage_gesamt || 0); } })();
-    if (!ke) return { name, art: 'offen', status: 'Offen', detail: 'nicht bewertet', ergebnis: 'nicht bewertet', frist: '–', fehltage, nachzuholen: [], bemerkung: [] };
+    if (!ke) return { name, lehrjahr, art: 'offen', status: 'Offen', detail: 'nicht bewertet', ergebnis: 'nicht bewertet', frist: '–', fehltage, nachzuholen: [], bemerkung: [] };
     const wv = App.query("SELECT art, frist_datum, status FROM wiedervorlagen WHERE kontrollergebnis_id=? ORDER BY id DESC LIMIT 1", [ke.id])[0];
     const digital = this._digitalOffen(a), abwesend = !ke.ergebnis && ke.anwesend === 0;
     const ergebnis = ke.ergebnis ? (this._eLbl[ke.ergebnis] || ke.ergebnis) : digital ? 'wird digital nachgereicht' : (abwesend ? 'nicht anwesend – Berichtsheft nachreichen' : 'nicht bewertet');
@@ -362,7 +415,7 @@ const Workflows = {
     const nachzuholen = this._nachzuholen(a);
     if (digital) nachzuholen.unshift('Berichtsheft digital (als PDF) zur Durchsicht senden.');
     else if (abwesend) nachzuholen.unshift('Berichtsheft zur Durchsicht vorlegen (am Kontrolltag nicht anwesend).');
-    return { name, art, status: art === 'ok' ? 'In Ordnung' : art === 'maengel' ? 'Mängel' : 'Offen',
+    return { name, lehrjahr, art, status: art === 'ok' ? 'In Ordnung' : art === 'maengel' ? 'Mängel' : 'Offen',
       detail: art === 'ok' ? '' : ergebnis, ergebnis, frist, fehltage, nachzuholen, bemerkung: this._bemerkungFuerBetrieb(ke) };
   },
   // ── HTML-Fassung der E-Mails (Outlook zeigt sie, die Textfassung bleibt) ──
@@ -397,17 +450,18 @@ const Workflows = {
   // eine eigene Liste – je offenem Punkt eine Zeile „Wer · Was · bis · erledigt am“
   _betriebTabellenHtml(azubis, isDone) {
     const F = this.MAIL_FARBEN;
-    if (!isDone) return this._mailTabelle([{ titel: 'Nr.', breite: '40px' }, { titel: 'Auszubildende/r' }],
-      azubis.map((a, i) => [{ html: String(i + 1) }, { html: '<strong>' + this._h(a.nachname + ', ' + a.vorname) + '</strong>' }]));
+    if (!isDone) return this._mailTabelle([{ titel: 'Nr.', breite: '40px' }, { titel: 'Auszubildende/r' }, { titel: 'Lehrjahr' }],
+      azubis.map((a, i) => [{ html: String(i + 1) }, { html: '<strong>' + this._h(a.nachname + ', ' + a.vorname) + '</strong>' }, { html: this._h(this._ljText(a) || '–'), nowrap: true }]));
     const staende = azubis.map(a => this._azubiStand(a));
     const mitBem = staende.some(s => s.bemerkung.length);
-    const kopf = [{ titel: 'Auszubildende/r' }, { titel: 'Ergebnis' }, { titel: 'Nachweis bis' }, { titel: 'Fehltage' }].concat(mitBem ? [{ titel: 'Bemerkung' }] : []);
+    const kopf = [{ titel: 'Auszubildende/r' }, { titel: 'Lehrjahr' }, { titel: 'Ergebnis' }, { titel: 'Nachweis bis' }, { titel: 'Fehltage' }].concat(mitBem ? [{ titel: 'Bemerkung' }] : []);
     const n = { ok: 0, maengel: 0, offen: 0 }; staende.forEach(s => n[s.art]++);
     const zahl = [n.ok ? `${n.ok} in Ordnung` : '', n.maengel ? `${n.maengel} mit Mängeln` : '', n.offen ? `${n.offen} offen` : ''].filter(Boolean).join(' · ');
     let html = this._mailUeberschrift('Ergebnis je Auszubildender/Auszubildendem')
       + `<p style="margin:0 0 6px 0;font-family:Arial,Helvetica,sans-serif;font-size:13px;color:${F.leise}">${staende.length} Auszubildende · ${this._h(zahl)}</p>`
       + this._mailTabelle(kopf, staende.map(s => [
         { html: '<strong>' + this._h(s.name) + '</strong>' },
+        { html: this._h(s.lehrjahr || '–'), nowrap: true },
         { html: this._statusZelle(s) },
         { html: this._h(s.art === 'ok' ? '–' : s.frist), nowrap: true },
         { html: this._h(s.fehltage) },
@@ -418,8 +472,8 @@ const Workflows = {
     const punkte = mit.reduce((n, s) => n + s.nachzuholen.length, 0);
     if (mit.length) html += this._mailUeberschrift('Was ist noch zu erledigen?')
       + `<p style="margin:0 0 6px 0;font-family:Arial,Helvetica,sans-serif;font-size:13px;color:${F.leise}">${mit.length} ${mit.length === 1 ? 'Auszubildende/r' : 'Auszubildende'} · ${punkte} ${punkte === 1 ? 'Punkt' : 'Punkte'}. Die Tabelle lässt sich markieren, kopieren und in Excel einfügen (eine Zeile je Auszubildender/Auszubildendem).</p>`
-      + this._mailTabelle([{ titel: 'Auszubildende/r' }, { titel: 'Was ist nachzuholen?' }, { titel: 'bis' }, { titel: 'Erledigt am', breite: '90px' }],
-        mit.map(s => [{ html: '<strong>' + this._h(s.name) + '</strong>' }, { html: this._zellUmbruch(s.nachzuholen.map(z => '– ' + z)) }, { html: this._h(s.frist), nowrap: true }, { html: '&nbsp;' }]));
+      + this._mailTabelle([{ titel: 'Auszubildende/r' }, { titel: 'Lehrjahr' }, { titel: 'Was ist nachzuholen?' }, { titel: 'bis' }, { titel: 'Erledigt am', breite: '90px' }],
+        mit.map(s => [{ html: '<strong>' + this._h(s.name) + '</strong>' }, { html: this._h(s.lehrjahr || '–'), nowrap: true }, { html: this._zellUmbruch(s.nachzuholen.map(z => '– ' + z)) }, { html: this._h(s.frist), nowrap: true }, { html: '&nbsp;' }]));
     return html;
   },
   // Text der Vorlage → HTML: Absätze, Zeilenumbrüche; die Marke wird durch die
@@ -582,7 +636,7 @@ const Workflows = {
     const { betriebe } = this._betriebeDesTermins(terminId, false);
     const emails = [...new Set(betriebe.map(g => g.email).filter(Boolean))];
     const ohne = betriebe.filter(g => !g.email);
-    const { betreff, body } = this._mailVorlage('betrieb_bcc', this._antwortCtx(t.ctx));
+    const { betreff, body } = this._lehrjahrNachruesten('betrieb_bcc', this._mailVorlage('betrieb_bcc', this._antwortCtx(t.ctx)), t.ctx);
     this._bccDialog({
       schluessel: 'betriebe:' + terminId, wer: 'Betrieben', emails, betreff, body,
       titel: `✉︎ Serien-E-Mail an ${emails.length} Betriebe (BCC)`,
@@ -609,7 +663,7 @@ const Workflows = {
     if (!t) return App.toast('Termin nicht gefunden', 'error');
     mitFremden = !!mitFremden;
     const e = this.azubiBccEmpfaenger(terminId, mitFremden);
-    const { betreff, body } = this._mailVorlage('azubi_bcc', this._antwortCtx(t.ctx));
+    const { betreff, body } = this._lehrjahrNachruesten('azubi_bcc', this._mailVorlage('azubi_bcc', this._antwortCtx(t.ctx)), t.ctx);
     const namen = e.ohne.map(s => `${s.nachname}, ${s.vorname}`);
     this._bccDialog({
       schluessel: 'azubis:' + terminId, wer: 'Azubis', emails: e.emails, betreff, body,
@@ -924,7 +978,7 @@ const Workflows = {
         platz(16);
         doc.setFillColor(...INK); doc.rect(LM, y, B, 7, 'F');
         doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(255, 255, 255);
-        doc.text(s.name + (fortsetzung ? ' (Fortsetzung)' : ''), LM + 2.5, y + 4.8);
+        doc.text(s.name + (s.lehrjahr ? ' · ' + s.lehrjahr : '') + (fortsetzung ? ' (Fortsetzung)' : ''), LM + 2.5, y + 4.8);
         doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
         const rechts = s.art === 'ok' ? 'In Ordnung' : s.art === 'maengel' ? `Mängel · Nachweis bis ${s.frist}` : `Offen · bis ${s.frist}`;
         doc.text(rechts, RM - 2.5, y + 4.8, { align: 'right' });
@@ -961,7 +1015,7 @@ const Workflows = {
     for (let start = 0; start < staende.length; start += N) {
       const teil = staende.slice(start, start + N);
       const SW = (B - LBW) / teil.length;
-      const hKopf = 11, hZeile = 9;
+      const hKopf = 14, hZeile = 9;
       platz(hKopf + hZeile * 2);
       const kopfRaster = () => {
         doc.setFillColor(...WARM); doc.rect(LM, y, B, hKopf, 'F');
@@ -969,7 +1023,8 @@ const Workflows = {
         doc.text('Prüfpunkt', LM + 2, y + 6.8);
         teil.forEach(({ a }, i) => {
           const x = LM + LBW + i * SW;
-          const name = doc.splitTextToSize(a.nachname + ', ' + a.vorname, SW - 2).slice(0, 2);
+          const lj = this._ljZahl(a);
+          const name = doc.splitTextToSize(a.nachname + ', ' + a.vorname, SW - 2).slice(0, 2).concat(lj ? [lj + '. Lj.'] : []);
           doc.text(name, x + SW / 2, y + 4.3, { align: 'center' });
         });
         y += hKopf;
@@ -1179,7 +1234,7 @@ const Workflows = {
       anrede: o.anrede ? this._anrede(g.ap) : '',
       azubi_block: this.MAIL_MARKE,
       hinweis: this._betriebHinweis(d.isDone ? g.azubis : []),
-      azubi_namen: g.azubis.map(a => a.nachname + ', ' + a.vorname).join(' / '),
+      azubi_namen: g.azubis.map(a => this._nameLj(a, null, true)).join(' / '),
       frist: this._nachreichFrist(typ, g.azubis) });
     let { betreff, body: roh } = this._mailVorlage(typ, ctx);
     // Ohne Signatur auch die Grußformel weg – Outlook hängt die eigene an
@@ -1320,7 +1375,7 @@ const Workflows = {
             betrieb_name: g.name, betrieb_vorname: b.b_vorname || '', betrieb_zusatzbezeichnung: b.b_zusatz || '',
             betrieb_firma: b.b_zusatz || g.name, betrieb_ansprechpartner: b.b_ap || b.b_vorname || '',
             betrieb_strasse: b.b_strasse || '', betrieb_plz: b.b_plz || '', betrieb_ort: b.b_ort || '',
-            azubi_namen: g.azubis.map(a => `${a.nachname}, ${a.vorname}`).join('\n'), azubi_anzahl: String(g.azubis.length),
+            azubi_namen: g.azubis.map(a => this._nameLj(a)).join('\n'), azubi_anzahl: String(g.azubis.length),
             kontrolldatum: t.ctx.datum, schule: t.ctx.schule + t.ctx.schule_ort, klassen: t.ctx.klassen, fachrichtung: t.ctx.fachrichtung,
             pruefer: t.ctx.pruefer, rp_adresse: t.ctx.rp_adresse, datum_heute: t.ctx.datum_heute,
             maengel_liste: maengelListe || '(keine Mängel)', ergebnis_details: ergebnisDetails || '(keine Ergebnisse)',
@@ -1404,10 +1459,10 @@ const Workflows = {
     // Kontrolle kündigte sonst einen vergangenen Termin an
     const typ = isDone ? this._betriebVorlageTyp(g, true) : 'brief_betrieb';
     const { betreff, body } = App.renderVorlage(typ, this._antwortCtx({ ...t.ctx, anrede: this._anrede(g.ap),
-      azubi_liste: '  - ' + g.azubis.map(a => `${a.nachname}, ${a.vorname}`).join('\n  - '),
+      azubi_liste: '  - ' + g.azubis.map(a => this._nameLj(a)).join('\n  - '),
       azubi_block: this._azubiBlock(g.azubis, isDone),
       hinweis: this._betriebHinweis(isDone ? g.azubis : []),
-      azubi_namen: g.azubis.map(a => a.nachname + ', ' + a.vorname).join(' / '),
+      azubi_namen: g.azubis.map(a => this._nameLj(a, null, true)).join(' / '),
       frist: this._nachreichFrist(typ, g.azubis),
       rp_adresse: '', rp_name: '' }));
     // Helvetica in jsPDF kennt keine Pfeile/Häkchen – die Zeilen der Vorlage
@@ -1642,7 +1697,7 @@ const Workflows = {
     const anlass = App.query("SELECT notiz FROM wiedervorlage_notizen WHERE wiedervorlage_id=? AND notiz LIKE 'Anlass:%' ORDER BY id DESC LIMIT 1", [wvId]).map(r => r.notiz.replace(/^Anlass:\s*/, ''))[0] || (maengel.length ? maengelText : '  wiederholte Beanstandungen der Berichtsheftführung');
     const ctx = this._antwortCtx({ ...App.absenderCtx(prueferName), anrede: this._anrede(w.b_ap), azubi, maengel: maengelText,
       frist: App.wvFristSatz(w), frist_alt: App.wvFristSatz(w), frist_neu: formatDate(fristNeu),
-      azubi_block: '  - ' + w.nachname + ', ' + w.vorname, azubi_namen: w.nachname + ', ' + w.vorname,
+      azubi_block: '  - ' + this._nameLj({ ...w, id: w.schueler_id }), azubi_namen: this._nameLj({ ...w, id: w.schueler_id }, null, true),
       betrieb: w.b_name || w.ausbildungsstaette || '', anlass,
       datum: formatDate(w.kt_datum || ''), schule: ktSchule ? ktSchule.name : '' });
     // Nachholungs-WV (am Kontrolltag abwesend) bekommt die Nachhol-Aufforderung,
@@ -1737,7 +1792,7 @@ const Workflows = {
     const n = this._nachholung; if (!n) return;
     const g = n.betroffen[idx];
     const ctx = this._antwortCtx({ ...n.t.ctx, anrede: this._anrede(g.ap), azubi_block: this._azubiBlock(g.azubis, false),
-      azubi_namen: g.azubis.map(a => a.nachname + ', ' + a.vorname).join(' / '), frist: n.fristTxt });
+      azubi_namen: g.azubis.map(a => this._nameLj(a, null, true)).join(' / '), frist: n.fristTxt });
     const { betreff, body } = this._mailVorlage(n.typ || 'nachholung', ctx);
     this.openMailto(g.email, betreff, body);
   },
