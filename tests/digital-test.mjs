@@ -213,7 +213,7 @@ console.log('\n══ E-Mails und Briefe: „Berichtsheft digital nachreichen“
   check(WF._nachreichFrist('digital_nachreichen', [g('Blumen Zeh').azubis.find(a => a.id === 3)]) === '04.12.2026', 'Frist im Schreiben = Frist der Wiedervorlage');
   check(WF._nachreichFrist('nachholung', []) === sandbox.formatDate(plusTage(21)), 'Nachhol-Aufforderung behält ihre Frist');
   const block = WF._azubiBlock(g('Blumen Zeh').azubis, true);
-  check(/Conrad, Cora: Berichtsheft lag nicht vor – wird digital nachgereicht/.test(block), 'Azubi-Block im Schreiben an den Betrieb nennt die Verabredung');
+  check(/Conrad, Cora(?: \(\d\. Lehrjahr\))?: Berichtsheft lag nicht vor – wird digital nachgereicht/.test(block), 'Azubi-Block im Schreiben an den Betrieb nennt die Verabredung');
   check(WF._wvVorlageTyp({ art: 'digital_nachreichen' }, false) === 'digital_nachreichen' && WF._wvVorlageTyp({ art: 'digital_nachreichen' }, true) === 'wv_erinnerung', 'Wiedervorlage: Bitte um die PDF, überfällig die Erinnerung');
   const ctx = WF._antwortCtx({ ...App.absenderCtx('Pix'), anrede: '', azubi_block: '  - Conrad, Cora', azubi_namen: 'Conrad, Cora', datum: '20.11.2026', schule: 'Schule A', frist: '04.12.2026' });
   const r = WF._mailVorlage('digital_nachreichen', ctx);

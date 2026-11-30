@@ -10788,11 +10788,13 @@ Mit freundlichen Grüßen
 {pruefer}
 {rp_adresse}` },
     betrieb_bcc: { titel: 'Betriebe: Serien-E-Mail Terminankündigung (BCC)',
-      platzhalter: ['datum','schule','schule_ort','fachrichtung','klassen','pruefer','pruefer_email','rp_adresse','digital_hinweis'],
-      betreff: 'Berichtsheftdurchsicht am {datum} – {schule}',
+      platzhalter: ['datum','schule','schule_ort','fachrichtung','klassen','lehrjahr','lehrjahr_satz','lehrjahr_betreff','pruefer','pruefer_email','rp_adresse','digital_hinweis'],
+      betreff: 'Berichtsheftdurchsicht am {datum} – {schule}{lehrjahr_betreff}',
       body: `Sehr geehrte Ausbilderinnen und Ausbilder,
 
 im Rahmen der Berufsausbildung zum/zur {fachrichtung} findet am {datum} an der {schule}{schule_ort} eine Durchsicht der Berichtshefte (Ausbildungsnachweise) statt.
+
+{lehrjahr_satz}
 
 Bitte stellen Sie sicher, dass Ihr Auszubildender/Ihre Auszubildende das Berichtsheft vollständig und ordnungsgemäß geführt zur Durchsicht mitbringt.
 
@@ -10812,11 +10814,13 @@ Mit freundlichen Grüßen
 {pruefer}
 {rp_adresse}` },
     azubi_bcc: { titel: 'Azubis: Serien-E-Mail Terminankündigung (BCC)',
-      platzhalter: ['datum','schule','schule_ort','fachrichtung','klassen','pruefer','pruefer_email','rp_adresse','digital_hinweis'],
-      betreff: 'Berichtsheftdurchsicht am {datum} – bitte Berichtsheft mitbringen',
+      platzhalter: ['datum','schule','schule_ort','fachrichtung','klassen','lehrjahr','lehrjahr_satz','lehrjahr_betreff','pruefer','pruefer_email','rp_adresse','digital_hinweis'],
+      betreff: 'Berichtsheftdurchsicht am {datum}{lehrjahr_betreff} – bitte Berichtsheft mitbringen',
       body: `Guten Tag,
 
 am {datum} findet an der {schule}{schule_ort} die Durchsicht der Berichtshefte (Ausbildungsnachweise) statt.
+
+{lehrjahr_satz}
 
 Bitte bringen Sie Ihr Berichtsheft an diesem Tag vollständig geführt und mit allen erforderlichen Unterschriften mit.
 
@@ -10838,11 +10842,11 @@ Mit freundlichen Grüßen
 {pruefer}
 {rp_adresse}` },
     betrieb_ankuendigung: { titel: 'Betrieb: Terminankündigung (individuell)',
-      platzhalter: ['anrede','datum','schule','schule_ort','fachrichtung','klassen','azubi_block','pruefer','pruefer_email','rp_adresse','digital_hinweis'],
+      platzhalter: ['anrede','datum','schule','schule_ort','fachrichtung','klassen','lehrjahr','lehrjahr_klammer','azubi_block','pruefer','pruefer_email','rp_adresse','digital_hinweis'],
       betreff: 'Berichtsheftkontrolle am {datum} – {azubi_namen}',
       body: `Sehr geehrte Damen und Herren,{anrede}
 
-am {datum} findet an der {schule}{schule_ort} die Berichtsheftkontrolle für {fachrichtung} ({klassen}) statt.
+am {datum} findet an der {schule}{schule_ort} die Berichtsheftkontrolle für {fachrichtung} ({klassen}{lehrjahr_klammer}) statt.
 
 Folgende Ihrer Auszubildenden sind betroffen:
 {azubi_block}
@@ -10998,11 +11002,11 @@ Mit freundlichen Grüßen
 {pruefer_email}
 {rp_adresse}` },
     brief_betrieb: { titel: 'Betrieb: Anschreiben als Brief (PDF-Seriendruck)',
-      platzhalter: ['datum','schule','schule_ort','klassen','fachrichtung','azubi_liste','pruefer','rp_name','digital_hinweis'],
+      platzhalter: ['datum','schule','schule_ort','klassen','fachrichtung','lehrjahr','lehrjahr_klammer','azubi_liste','pruefer','rp_name','digital_hinweis'],
       betreff: 'Berichtsheftkontrolle am {datum}',
       body: `Sehr geehrte Damen und Herren,
 
-am {datum} findet an der {schule}{schule_ort} die Berichtsheftkontrolle für die Klasse(n) {klassen} ({fachrichtung}) statt.
+am {datum} findet an der {schule}{schule_ort} die Berichtsheftkontrolle für die Klasse(n) {klassen} ({fachrichtung}{lehrjahr_klammer}) statt.
 
 Folgende Ihrer Auszubildenden sind betroffen:
 {azubi_liste}
