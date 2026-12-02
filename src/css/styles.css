@@ -952,6 +952,9 @@ textarea.form-control { resize: vertical; min-height: 80px; }
 .azubi-sticky .as-name { font-size: 14px; font-weight: 700; color: var(--clr-forest-dark); overflow: hidden; text-overflow: ellipsis; }
 .azubi-sticky .as-nr { font-variant-numeric: tabular-nums; padding: 1px 7px; border-radius: 10px; background: var(--clr-warm); color: var(--clr-text); font-weight: 600; }
 .azubi-sticky .as-meta { overflow: hidden; text-overflow: ellipsis; }
+/* Wie weit ist das Heft lückenlos kontrolliert? (Chip im Azubi-Kopf) */
+.azubi-sticky .as-geprueft { flex-shrink: 0; font-size: 12px; padding: 1px 8px; border-radius: var(--radius-rund); border: 1px solid var(--clr-amber); color: var(--clr-amber); background: var(--clr-amber-light); white-space: nowrap; }
+.azubi-sticky .as-geprueft.voll { border-color: var(--clr-green); color: var(--clr-green); background: var(--clr-green-light); }
 .azubi-sticky .as-nav { margin-left: auto; display: flex; gap: 4px; flex-shrink: 0; }
 .azubi-sticky .as-nav .btn { padding: 1px 8px; font-size: 12px; }
 .azubi-sticky .as-gesichert { display: inline-flex; align-items: center; cursor: pointer; padding: 0 4px; flex-shrink: 0; }

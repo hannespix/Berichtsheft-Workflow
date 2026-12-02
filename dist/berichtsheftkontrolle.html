@@ -6672,6 +6672,9 @@ textarea.form-control { resize: vertical; min-height: 80px; }
 .azubi-sticky .as-name { font-size: 14px; font-weight: 700; color: var(--clr-forest-dark); overflow: hidden; text-overflow: ellipsis; }
 .azubi-sticky .as-nr { font-variant-numeric: tabular-nums; padding: 1px 7px; border-radius: 10px; background: var(--clr-warm); color: var(--clr-text); font-weight: 600; }
 .azubi-sticky .as-meta { overflow: hidden; text-overflow: ellipsis; }
+/* Wie weit ist das Heft lückenlos kontrolliert? (Chip im Azubi-Kopf) */
+.azubi-sticky .as-geprueft { flex-shrink: 0; font-size: 12px; padding: 1px 8px; border-radius: var(--radius-rund); border: 1px solid var(--clr-amber); color: var(--clr-amber); background: var(--clr-amber-light); white-space: nowrap; }
+.azubi-sticky .as-geprueft.voll { border-color: var(--clr-green); color: var(--clr-green); background: var(--clr-green-light); }
 .azubi-sticky .as-nav { margin-left: auto; display: flex; gap: 4px; flex-shrink: 0; }
 .azubi-sticky .as-nav .btn { padding: 1px 8px; font-size: 12px; }
 .azubi-sticky .as-gesichert { display: inline-flex; align-items: center; cursor: pointer; padding: 0 4px; flex-shrink: 0; }
@@ -8026,7 +8029,7 @@ const App = {
   // Programmstand: build.sh setzt hier den Zeitpunkt des Builds ein. Zwei
   // Rechner mit verschiedenen Ständen der HTML-Datei sehen sich sonst nie an –
   // die Kennung steht im Zustandsbild und unter Wartung → Verbindung.
-  BUILD: '2026-11-30 15:19 UTC',
+  BUILD: '2026-12-02 11:29 UTC',
   db: null,
   dbFileHandle: null,
   dbLastModified: null,
@@ -23113,6 +23116,7 @@ const Views = {
           <div class="help-abschnitt">
             <h4 class="help-untertitel">KW-Raster & Bulk-Editing</h4>
             <p>Das KW-Raster bildet alle Kalenderwochen der Ausbildung ab. <strong>Jeder Block ist ein Lehrjahr. Das erste beginnt mit der Kalenderwoche des Ausbildungsbeginns aus den Stammdaten</strong> (Beginn 1.9. = KW 36; fällt der Beginn auf ein Wochenende, zählt die folgende Woche). Beginnt der Vertrag früher, etwa am 1.8., stehen diese Wochen (KW 31–35) als kurze Zeile <em>vor</em> dem ersten Schuljahr und zählen zum 1. Lehrjahr; beginnt er später, ist das 1. Lehrjahr entsprechend kürzer. <strong>Jedes weitere Lehrjahr beginnt mit dem Schuljahr in KW 36</strong>, das letzte endet mit der Woche des Ausbildungsendes laut Stammdaten bzw. Ausbildungsverlauf – so stimmt die Zahl der Wochen insgesamt. Kommt eine Kalenderwoche in einem Lehrjahr zweimal vor (KW 31–35 bei Beginn 1.8.), nennen Bemerkung und Anschreiben das Jahr dazu („KW 33/2025“). Unterbrechungen sind grau. Stimmt der Anfang des Rasters nicht, bitte den Ausbildungsbeginn in den Stammdaten prüfen.</p>
+            <p><strong>Grün = geprüft.</strong> Jede geprüfte Woche bleibt grün – auch nach dem Verlassen und Wiederöffnen der Durchsicht. Ein goldener Rahmen zeigt zusätzlich die Wochen, die in <em>dieser</em> Durchsicht geprüft wurden. Im Azubi-Kopf steht, wie weit das Heft lückenlos kontrolliert ist: „geprüft bis KW 12 (2. Lj.) · 3 Wochen bis zum Termin ungeprüft“ (orange) bzw. „✓ lückenlos geprüft bis …“ (grün). Gezählt werden die Wochen vom Ausbildungsbeginn bis zum Termin (bei künftigen Terminen bis heute); eine Woche mit Mangel oder Fehltagen gilt als kontrolliert. Vollständig geprüfte frühere Lehrjahre sind eingeklappt – ein Klick auf den Kopf zeigt sie wieder.</p>
             <p>Je Kalenderwoche können folgende Mängelcodes vergeben werden:</p>
             <div style="display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:12px;margin:8px 0">
               <strong>A</strong><span>Unterschrift des Auszubildenden fehlt</span>
@@ -31805,6 +31809,58 @@ const KontrolleHandler = {
     App.toast(`${nachname}, ${vorname} neu angelegt und zur Kontrolle hinzugefügt`, 'success');
   },
 
+  // Wie weit ist das Heft lückenlos kontrolliert? Eine Woche zählt als
+  // kontrolliert, wenn sie geprüft ist (früher oder in dieser Durchsicht) oder
+  // einen Eintrag trägt (Mangel, behoben, Fehltage). Gezählt werden die aktiven
+  // Wochen vom Ausbildungsbeginn bis heute.
+  // → { bis: Zelle|null, bisText, lueckenlos, geprueft, faellig, luecken }
+  geprueftStand(sid, keId) {
+    const info = App.rasterInfo(sid);
+    if (!info || !info.wochen || !info.wochen.length) return null;
+    const kwData = new Map();
+    App.query('SELECT ausbildungsjahr aj, kalenderwoche kw, maengel_codes, behobene_codes, fehltage, geprueft FROM kw_status WHERE schueler_id=?', [sid])
+      .forEach(r => kwData.set(r.aj + '_' + r.kw, r));
+    let sess = {}, tDatum = '';
+    if (keId) {
+      const k = App.query('SELECT ke.geprueft_kws, kt.geplant_datum FROM kontrollergebnisse ke LEFT JOIN kontrolltermine kt ON kt.id=ke.kontrolltermin_id WHERE ke.id=?', [keId])[0] || {};
+      try { sess = JSON.parse(k.geprueft_kws || '{}'); } catch(e) {}
+      tDatum = k.geplant_datum || '';
+    }
+    const kontrolliert = (z) => {
+      const d = kwData.get(z.aj + '_' + z.kw);
+      return !!((d && (d.geprueft || d.maengel_codes || d.behobene_codes || d.fehltage)) || (sess[z.aj] || []).includes(z.kw));
+    };
+    // Bis zum Termin (eine ältere Durchsicht kann nur bis dahin vollständig
+    // sein), höchstens bis heute
+    const heuteIso = App._heuteIso ? App._heuteIso() : new Date().toISOString().slice(0, 10);
+    const bisTermin = !!(tDatum && tDatum < heuteIso);
+    const heute = App.rasterZelleAm(sid, bisTermin ? tDatum : new Date());
+    const grenze = heute ? heute.pos : Infinity;
+    const faelligListe = info.wochen.filter(z => z.aktiv && z.pos <= grenze);
+    let bis = null, lueckenlos = 0;
+    for (const z of faelligListe) { if (!kontrolliert(z)) break; bis = z; lueckenlos++; }
+    const geprueft = faelligListe.filter(kontrolliert).length;
+    return { bis, lueckenlos, geprueft, faellig: faelligListe.length, luecken: faelligListe.length - geprueft, bisWann: bisTermin ? 'bis zum Termin' : 'bis heute',
+      bisText: bis ? `KW ${App.kwText(sid, bis.aj, bis.kw)} (${App.jahrNr(sid, bis.aj, bis.kw)}. Lj.)` : '' };
+  },
+  _geprueftChipHtml(sid, keId) {
+    const st = this.geprueftStand(sid, keId);
+    if (!st || !st.faellig) return '';
+    const voll = st.geprueft >= st.faellig;
+    const text = !st.bis ? 'noch keine Woche geprüft'
+      : voll ? `✓ lückenlos geprüft bis ${st.bisText}`
+      : `geprüft bis ${st.bisText}${st.luecken ? ` · ${st.luecken} ${st.luecken === 1 ? 'Woche' : 'Wochen'} ${st.bisWann} ungeprüft` : ''}`;
+    const title = `${st.geprueft} von ${st.faellig} Wochen ${st.bisWann} kontrolliert (geprüft oder mit Eintrag)` + (st.bis && !voll ? ` – lückenlos bis ${st.bisText}, danach ${st.luecken} ungeprüfte Woche(n)` : '');
+    return `<span id="keGeprueftStand" class="as-geprueft${voll ? ' voll' : ''}" title="${esc(title)}" role="status">${esc(text)}</span>`;
+  },
+  // nach „geprüft bis hier“ / Tasten ohne Neuzeichnen nachführen
+  _geprueftChipAuffrischen() {
+    const el = typeof document !== 'undefined' && document.getElementById ? document.getElementById('keGeprueftStand') : null;
+    const s = this.currentSchuelerList && this.currentSchuelerList[this.currentIndex];
+    if (!el || !s || !this._aktuellesKE) return;
+    const neu = this._geprueftChipHtml(s.id, this._aktuellesKE.id);
+    if (neu) el.outerHTML = neu;
+  },
   renderSchueler() {
     // Null-safe: Undo/Redo-Closures rufen renderSchueler auch außerhalb der Kontrolle-View auf
     if (!document.getElementById('kontrolleContent')) return;
@@ -31950,7 +32006,9 @@ const KontrolleHandler = {
       if (hasZulMangel) cls = 'kw-issue';
       else if (hasRealMaengel) cls = 'kw-hinweis';
       else if (hasBehoben) cls = 'kw-behoben';
-      else if (isPastPruef || isHOnly) cls = 'kw-ok';
+      // Geprüfte Wochen sind grün – auch die aus dieser Durchsicht (vorher bekamen
+      // sie nach dem Neuzeichnen nur den Rahmen „diese Sitzung“, das Grün war weg)
+      else if (isPastPruef || isSessionKW || isHOnly) cls = 'kw-ok';
       if (fehl > 0 && !hasRealMaengel) cls += ' kw-fehltage-only';
       if (isSessionKW) cls += ' kw-session';
       const fehlDisplay = fehl > 0 && !(hasCodes && codeStr.includes('H')) ? `<span class="kw-fehltage">${fehl}</span>` : '';
@@ -32016,6 +32074,7 @@ const KontrolleHandler = {
       <span class="as-name">${esc(s.nachname)}, ${esc(s.vorname)}</span>
       ${ergStk}
       <span class="as-meta">${[s.ausbildungsstaette, klasseStk.klassenbezeichnung, klasseStk.schule].filter(Boolean).map(esc).join(' · ')}</span>
+      ${this._geprueftChipHtml(s.id, ke.id)}
       <span id="keGesichert" class="as-gesichert${App.azubiGesichert(s.id) ? '' : ' offen'}" onclick="App.wartendeAenderungenDialog()" title="${App.azubiGesichert(s.id) ? 'Alle Änderungen an diesem Azubi sind auf dem Netzlaufwerk (Klick: Details)' : 'Änderungen an diesem Azubi werden gerade geschrieben (Klick: Details)'}" role="status"><i class="punkt"></i><span class="sr-only">${App.azubiGesichert(s.id) ? '✓ auf dem Netzlaufwerk' : '⏳ wird geschrieben…'}</span></span>
       <span class="as-nav">
         <button class="btn btn-secondary" onclick="KontrolleHandler.prev()" title="Vorheriger Azubi (Strg+←)" aria-label="Vorheriger Azubi" ${this._nachbarIndex(-1) < 0 ? 'disabled' : ''}>‹</button>
@@ -34529,6 +34588,8 @@ const KWNav = {
       const betroffen = [...new Set([...alteCodes, ...neueCodes])].filter(c => alteCodes.includes(c) !== neueCodes.includes(c));
       if (betroffen.length) { try { KontrolleHandler.autoHinweiseCodesNachziehen(keId, sid, betroffen); } catch(e) {} }
     }
+    // Anzeige „geprüft bis …“ im Azubi-Kopf nachführen
+    try { if (KontrolleHandler._geprueftChipAuffrischen) KontrolleHandler._geprueftChipAuffrischen(); } catch(e) {}
 
     // ── kw_maengel (backward compat per kontrollergebnis) ──
     const exM = App.query('SELECT * FROM kw_maengel WHERE kontrollergebnis_id=? AND ausbildungsjahr=? AND kalenderwoche=?', [keId, aj, kw]);
@@ -34603,6 +34664,7 @@ const KWNav = {
           if (!cell.dataset.codes) cell.classList.add('kw-ok');
         }
       });
+      if (typeof KontrolleHandler !== 'undefined' && KontrolleHandler._geprueftChipAuffrischen) KontrolleHandler._geprueftChipAuffrischen();
       // Bei größeren Sprüngen kurz sagen, was passiert ist (nur einmal pro Sitzung/Azubi nötig)
       if (newlyFilled.length >= 8 && typeof App !== 'undefined' && App.toast) {
         const ajs = [...new Set(newlyFilled.map(x => s ? App.jahrNr(s.id, x.aj, x.kw) : x.aj))].sort();

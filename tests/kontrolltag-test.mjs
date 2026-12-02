@@ -727,5 +727,41 @@ console.log('\n══ Wiedervorlage „nächste Durchsicht“ ohne Datum ══'
   check(/Leertaste\/Enter<\/strong> bei Auswahl/.test(read('src/js/modules/views.js')) && /<strong>H<\/strong> bei Auswahl/.test(read('src/js/modules/views.js')), 'Hilfe beschreibt H und das KW-Fenster bei Mehrfachauswahl');
 }
 
+console.log('\n══ Geprüfte Wochen bleiben grün, „geprüft bis“ im Azubi-Kopf ══');
+{
+  // Rückmeldung: „Markierungen (OK) bleiben nicht grün, wenn man raus und wieder rein geht“
+  const SRC = read('src/js/modules/kontrolle.js');
+  check(/else if \(isPastPruef \|\| isSessionKW \|\| isHOnly\) cls = 'kw-ok';/.test(SRC), 'Raster: in dieser Durchsicht geprüfte Wochen bekommen beim Neuzeichnen wieder die grüne Fläche (kw-ok), nicht nur den Rahmen');
+  db.run(`INSERT INTO schueler (id,nachname,vorname,aktiv,ausbildungsbeginn,ausbildungsende) VALUES (40,'Vier','Vera',1,'2025-09-01','2028-08-31')`);
+  db.run(`INSERT INTO kontrollergebnisse (id,kontrolltermin_id,schueler_id,geprueft_kws) VALUES (400,10,40,'{}')`);
+  const leer = KH.geprueftStand(40, 400);
+  check(leer && leer.bis === null && leer.lueckenlos === 0 && leer.faellig > 0, `Noch nichts geprüft: kein „bis“ (${leer && leer.faellig} Wochen bis zum Termin fällig)`);
+  check(/noch keine Woche geprüft/.test(KH._geprueftChipHtml(40, 400)), 'Chip: „noch keine Woche geprüft“');
+  KWNav.trackSessionKW(400, 1, 45, 40);   // „geprüft bis hier“ = KW 36 … 45
+  const st = KH.geprueftStand(40, 400);
+  check(st.bis && st.bis.kw === 45 && st.lueckenlos === 10 && st.geprueft === 10, `Nach „geprüft bis KW 45“: lückenlos 10 Wochen bis KW 45 (${st.lueckenlos}, bis KW ${st.bis && st.bis.kw})`);
+  check(App.scalar('SELECT COUNT(*) FROM kw_status WHERE schueler_id=40 AND geprueft=1') === 10, 'Die zehn Wochen sind dauerhaft als geprüft gespeichert (kw_status.geprueft)');
+  const chip = KH._geprueftChipHtml(40, 400);
+  check(/id="keGeprueftStand"/.test(chip) && /geprüft bis KW 45 \(1\. Lj\.\)/.test(chip) && /bis zum Termin ungeprüft/.test(chip) && !/ voll"/.test(chip), `Chip: „geprüft bis KW 45 (1. Lj.) · n Wochen bis zum Termin ungeprüft“`);
+  // Eine Lücke: Woche mit Mangel nach der Lücke zählt als kontrolliert, „lückenlos bis“ endet vor der Lücke
+  // (eine Eingabe im Raster kaskadiert „geprüft bis hier“ – hier ein Eintrag von früher, z. B. aus der Nacherfassung)
+  db.run(`INSERT INTO kw_status (schueler_id,ausbildungsjahr,kalenderwoche,maengel_codes,fehltage,geprueft) VALUES (40,1,48,'A',0,0)`);
+  const st2 = KH.geprueftStand(40, 400);
+  check(st2.bis.kw === 45 && st2.geprueft === 11, 'Woche mit Eintrag nach einer Lücke zählt als kontrolliert, „lückenlos bis“ bleibt vor der Lücke');
+  // Alles bis heute geprüft → grün „lückenlos“
+  const info = App.rasterInfo(40);
+  const heute = App.rasterZelleAm(40, '2026-03-10');
+  if (heute) {
+    KWNav.trackSessionKW(400, heute.aj, heute.kw, 40);
+    const st3 = KH.geprueftStand(40, 400);
+    check(st3.luecken === 0 && st3.geprueft === st3.faellig && / voll"/.test(KH._geprueftChipHtml(40, 400)) && /✓ lückenlos geprüft bis/.test(KH._geprueftChipHtml(40, 400)), `Bis zum Termin alles kontrolliert: „✓ lückenlos geprüft bis …“ (${st3.geprueft}/${st3.faellig})`);
+  } else check(info.wochen.length > 0, 'Heute liegt außerhalb der Ausbildungszeit – „lückenlos“ nicht prüfbar');
+  // Termin am 10.03.2026 liegt vor heute: gerechnet wird bis zum Termin, nicht bis heute
+  const bisT = KH.geprueftStand(40, 400);
+  check(bisT.bisWann === 'bis zum Termin' && bisT.faellig === App.rasterInfo(40).wochen.filter(z => z.aktiv && z.pos <= App.rasterZelleAm(40, '2026-03-10').pos).length, `Stand rechnet bis zum Termin, nicht bis heute (${bisT.faellig} Wochen bis 10.03.2026)`);
+  check(/KontrolleHandler\._geprueftChipAuffrischen\(\)/.test(read('src/js/modules/kw-nav.js')) && /\$\{this\._geprueftChipHtml\(s\.id, ke\.id\)\}/.test(SRC), 'Chip steht im Azubi-Kopf und folgt jeder Eingabe im Raster');
+  check(/\.azubi-sticky \.as-geprueft \{[^}]*font-size: 12px/.test(read('src/css/styles.css')), 'Chip mit 12 px Schrift');
+}
+
 console.log(`\n═══ Ergebnis: ${passed} OK, ${failed} Fehler ═══`);
 process.exit(failed ? 1 : 0);

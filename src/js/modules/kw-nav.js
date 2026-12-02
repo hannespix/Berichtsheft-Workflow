@@ -413,6 +413,8 @@ const KWNav = {
       const betroffen = [...new Set([...alteCodes, ...neueCodes])].filter(c => alteCodes.includes(c) !== neueCodes.includes(c));
       if (betroffen.length) { try { KontrolleHandler.autoHinweiseCodesNachziehen(keId, sid, betroffen); } catch(e) {} }
     }
+    // Anzeige „geprüft bis …“ im Azubi-Kopf nachführen
+    try { if (KontrolleHandler._geprueftChipAuffrischen) KontrolleHandler._geprueftChipAuffrischen(); } catch(e) {}
 
     // ── kw_maengel (backward compat per kontrollergebnis) ──
     const exM = App.query('SELECT * FROM kw_maengel WHERE kontrollergebnis_id=? AND ausbildungsjahr=? AND kalenderwoche=?', [keId, aj, kw]);
@@ -487,6 +489,7 @@ const KWNav = {
           if (!cell.dataset.codes) cell.classList.add('kw-ok');
         }
       });
+      if (typeof KontrolleHandler !== 'undefined' && KontrolleHandler._geprueftChipAuffrischen) KontrolleHandler._geprueftChipAuffrischen();
       // Bei größeren Sprüngen kurz sagen, was passiert ist (nur einmal pro Sitzung/Azubi nötig)
       if (newlyFilled.length >= 8 && typeof App !== 'undefined' && App.toast) {
         const ajs = [...new Set(newlyFilled.map(x => s ? App.jahrNr(s.id, x.aj, x.kw) : x.aj))].sort();

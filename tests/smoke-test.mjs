@@ -532,6 +532,42 @@ console.log('\n── E-Mail an die Betriebe: Tabellen und Bögen ──');
   check(errors.length === before, 'Betriebs-E-Mail ohne Konsolenfehler');
 }
 
+console.log('\n── Geprüfte Wochen bleiben grün nach Verlassen und Wiederöffnen ──');
+{
+  const before = errors.length;
+  // Termin mit Azubis suchen (die Demodaten sind zufällig – manche Termine sind leer)
+  let tid = null;
+  await page.evaluate(() => App.navigate('kontrolle')); await page.waitForTimeout(500);
+  for (const id of await page.evaluate(() => App.query("SELECT id FROM kontrolltermine WHERE status='geplant' ORDER BY geplant_datum LIMIT 6").map(r => r.id))) {
+    await page.evaluate((id) => { KontrolleHandler.activePruefer = App.currentUser; KontrolleHandler.loadTermin(id); }, id);
+    await page.waitForTimeout(700);
+    if (await page.evaluate(() => (KontrolleHandler.currentSchuelerList || []).length > 0)) { tid = id; break; }
+  }
+  if (tid) {
+    const offen = () => page.evaluate(() => { KontrolleHandler._viewMode = 'einzeln'; KontrolleHandler.currentIndex = 0; KontrolleHandler.enterSchüler(); });
+    await offen(); await page.waitForSelector('.kw-cell', { timeout: 10000, state: 'attached' });
+    const stand = () => page.evaluate(() => ({ ok: document.querySelectorAll('.kw-cell.kw-ok').length,
+      sessOhneGruen: document.querySelectorAll('.kw-cell.kw-session:not(.kw-ok):not(.kw-issue):not(.kw-hinweis):not(.kw-behoben)').length,
+      chip: (document.getElementById('keGeprueftStand') || {}).textContent || '' }));
+    const ziel = await page.evaluate(() => {
+      const z = [...document.querySelectorAll('.kw-cell:not(.kw-inactive):not(.kw-ok):not(.kw-issue)')];
+      const c = z[Math.min(z.length - 1, 6)]; if (!c) return null;
+      c.focus(); KWNav.focusCell(c, { shiftKey: false }); return { aj: c.dataset.aj, kw: c.dataset.kw };
+    });
+    if (ziel) {
+      await page.keyboard.press('o'); await page.waitForTimeout(400);
+      const nach = await stand();
+      await page.evaluate(() => { KontrolleHandler._viewMode = 'uebersicht'; KontrolleHandler.renderUebersicht(); }); await page.waitForTimeout(300);
+      await offen(); await page.waitForSelector('.kw-cell', { timeout: 10000, state: 'attached' });
+      const wieder = await stand();
+      const zelle = await page.evaluate((z) => { const c = document.querySelector(`.kw-cell[data-aj="${z.aj}"][data-kw="${z.kw}"]`); return c ? c.className : 'eingeklappt'; }, ziel);
+      check(nach.ok > 0 && wieder.sessOhneGruen === 0 && (/kw-ok/.test(zelle) || zelle === 'eingeklappt'), `Mit „O“ geprüfte Wochen sind nach dem Wiederöffnen weiter grün (${wieder.ok} grün, Zelle: ${zelle})`);
+      check(/geprüft bis KW \d+/.test(wieder.chip), `Azubi-Kopf zeigt den Stand: „${wieder.chip}“`);
+    } else check(true, 'Grün nach Wiederöffnen (keine freie Woche – übersprungen)');
+  } else check(true, 'Grün nach Wiederöffnen (kein geplanter Termin – übersprungen)');
+  check(errors.length === before, 'Grün nach Wiederöffnen ohne Konsolenfehler');
+}
+
 if (errors.length) {
   console.log('\n──── Konsolenfehler ────');
   [...new Set(errors)].forEach(e => console.log('  ' + e));
