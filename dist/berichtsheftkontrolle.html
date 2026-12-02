@@ -8029,7 +8029,7 @@ const App = {
   // Programmstand: build.sh setzt hier den Zeitpunkt des Builds ein. Zwei
   // Rechner mit verschiedenen Ständen der HTML-Datei sehen sich sonst nie an –
   // die Kennung steht im Zustandsbild und unter Wartung → Verbindung.
-  BUILD: '2026-12-02 11:29 UTC',
+  BUILD: '2026-12-02 11:52 UTC',
   db: null,
   dbFileHandle: null,
   dbLastModified: null,
@@ -11102,6 +11102,9 @@ const App = {
           else await this._pollSyncMarker();
           // Eigene Sperre, deren Freigabe scheiterte, erneut freigeben
           try { await this._sperreAufraeumen(); } catch(e) {}
+          // Übersicht, die beim Eintreffen fremder Änderungen nicht neu gezeichnet
+          // werden durfte (es wurde gerade getippt), jetzt nachziehen
+          try { this._uebersichtNachholen(); } catch(e) {}
         } else if (!this.offlineModus) {
           // Warum kein Abgleich? Der Grund gehört in die Spur – ein verdecktes
           // Fenster oder ein langes Anhängen sah sonst aus wie ein Netzproblem
@@ -11858,8 +11861,14 @@ const App = {
 
     if (this.currentView === 'kontrolle') {
       if (KontrolleHandler._viewMode === 'uebersicht' && !isEditing) {
+        KontrolleHandler._uebNachholen = false;
         KontrolleHandler.renderUebersicht();
         neuGezeichnet = true;
+      } else if (KontrolleHandler._viewMode === 'uebersicht') {
+        // Beim Tippen nicht neu zeichnen, aber merken: der nächste Abgleich-Takt
+        // holt es nach (vorher blieb die Übersicht bis zur nächsten fremden
+        // Änderung auf dem alten Stand – z. B. ohne die Klasse des Kollegen)
+        KontrolleHandler._uebNachholen = true;
       } else if (KontrolleHandler._viewMode === 'einzeln') {
         // Update quick-nav status (lock indicators, other prüfer positions)
         try { KontrolleHandler._updateQuickNavStatus(); } catch(e) {}
@@ -11897,6 +11906,19 @@ const App = {
     }
 
     this.updateBadges();
+  },
+
+  _uebersichtNachholen() {
+    if (typeof KontrolleHandler === 'undefined' || !KontrolleHandler._uebNachholen) return false;
+    if (this.currentView !== 'kontrolle' || KontrolleHandler._viewMode !== 'uebersicht') { KontrolleHandler._uebNachholen = false; return false; }
+    const active = document.activeElement;
+    if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')) return false;
+    KontrolleHandler._uebNachholen = false;
+    const mc = document.getElementById('mainContent');
+    const scrollY = mc ? mc.scrollTop : 0;
+    KontrolleHandler.renderUebersicht();
+    if (mc) { try { requestAnimationFrame(() => { mc.scrollTop = scrollY; }); } catch(e) { mc.scrollTop = scrollY; } }
+    return true;
   },
 
   markDirty() {
@@ -30868,6 +30890,32 @@ const KontrolleHandler = {
     this.renderUebersicht();
   },
 
+  // Stammdaten der geladenen Azubi-Liste aus der Datenbank nachziehen.
+  // currentSchuelerList entsteht einmal in loadTermin; ein Kollege, der die
+  // Klasse (schulklasse), den Betrieb oder den Namen ändert, schreibt über das
+  // Protokoll in die Datenbank, aber nicht in diese Liste. Die Objekte bleiben
+  // dieselben (Reihenfolge, Nummern, Positionen der Kollegen hängen daran),
+  // nur ihre Felder werden überschrieben. Rückgabe: Zahl geänderter Felder.
+  _stammdatenAuffrischen(liste) {
+    liste = liste || this.currentSchuelerList;
+    if (!liste || !liste.length) return 0;
+    const ids = liste.map(s => s && s.id).filter(id => id != null);
+    const frisch = {};
+    try {
+      for (let i = 0; i < ids.length; i += 400) {
+        const teil = ids.slice(i, i + 400);
+        App.query(`SELECT * FROM schueler WHERE id IN (${teil.map(() => '?').join(',')})`, teil).forEach(r => { frisch[r.id] = r; });
+      }
+    } catch(e) { return 0; }
+    let n = 0;
+    liste.forEach(s => {
+      const r = s && frisch[s.id];
+      if (!r) return;
+      Object.keys(r).forEach(k => { if (s[k] !== r[k]) { s[k] = r[k]; n++; } });
+    });
+    return n;
+  },
+
   renderUebersicht() {
     App._filterbalkenAnpassen('kontrolle', false);
     // Clean up our position when leaving Einzelansicht
@@ -30878,6 +30926,10 @@ const KontrolleHandler = {
     const klassenStr = klassen.map(k => k.klassenbezeichnung).join(' + ');
     const ortBs = App.getTerminSchule(terminId);
     const schuleName = ortBs ? ortBs.name : (klassen.length ? klassen[0].schule : '');
+    // Stammdaten (Klasse, Name, Betrieb …) frisch aus der Datenbank – die Liste
+    // wurde beim Öffnen des Termins gelesen, Änderungen eines Kollegen kamen
+    // sonst nie in der Anzeige an
+    this._stammdatenAuffrischen();
     const schueler = this.currentSchuelerList;
 
     // Fachrichtung-Lookup
@@ -31473,6 +31525,7 @@ const KontrolleHandler = {
     const isEinsendung = termin.typ === 'einsendung';
     const ortBs = App.getTerminSchule(terminId);
     const schule = ortBs ? ortBs.name : (klassen.length ? klassen[0].schule : (isEinsendung ? 'Einsendung' : '–'));
+    if (!terminIdOverride) this._stammdatenAuffrischen();
     const schueler = terminIdOverride ? App.getTerminSchueler(terminId) : this.currentSchuelerList;
     const alleKE = {};
     App.query('SELECT * FROM kontrollergebnisse WHERE kontrolltermin_id=?', [terminId]).forEach(ke => { alleKE[ke.schueler_id] = ke; });
@@ -31870,6 +31923,7 @@ const KontrolleHandler = {
     }
     const s = this.currentSchuelerList[this.currentIndex];
     if (!s) return;
+    this._stammdatenAuffrischen([s]);
     const total = this.currentSchuelerList.length;
     const termin = App.query('SELECT * FROM kontrolltermine WHERE id=?', [this.currentTerminId])[0];
     const ergebnisLabels = {in_ordnung:'In Ordnung',nachholung_naechste_durchsicht:'Nachholung',sachberichte_wetter_email:'Erfahrungsberichte (E-Mail)',berichte_bis_termin_email:'Berichte (E-Mail)',persoenliche_vorlage_rp:'Vorlage RP',post_an_rp:'Post RP'};

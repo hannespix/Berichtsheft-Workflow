@@ -886,6 +886,32 @@ const KontrolleHandler = {
     this.renderUebersicht();
   },
 
+  // Stammdaten der geladenen Azubi-Liste aus der Datenbank nachziehen.
+  // currentSchuelerList entsteht einmal in loadTermin; ein Kollege, der die
+  // Klasse (schulklasse), den Betrieb oder den Namen ändert, schreibt über das
+  // Protokoll in die Datenbank, aber nicht in diese Liste. Die Objekte bleiben
+  // dieselben (Reihenfolge, Nummern, Positionen der Kollegen hängen daran),
+  // nur ihre Felder werden überschrieben. Rückgabe: Zahl geänderter Felder.
+  _stammdatenAuffrischen(liste) {
+    liste = liste || this.currentSchuelerList;
+    if (!liste || !liste.length) return 0;
+    const ids = liste.map(s => s && s.id).filter(id => id != null);
+    const frisch = {};
+    try {
+      for (let i = 0; i < ids.length; i += 400) {
+        const teil = ids.slice(i, i + 400);
+        App.query(`SELECT * FROM schueler WHERE id IN (${teil.map(() => '?').join(',')})`, teil).forEach(r => { frisch[r.id] = r; });
+      }
+    } catch(e) { return 0; }
+    let n = 0;
+    liste.forEach(s => {
+      const r = s && frisch[s.id];
+      if (!r) return;
+      Object.keys(r).forEach(k => { if (s[k] !== r[k]) { s[k] = r[k]; n++; } });
+    });
+    return n;
+  },
+
   renderUebersicht() {
     App._filterbalkenAnpassen('kontrolle', false);
     // Clean up our position when leaving Einzelansicht
@@ -896,6 +922,10 @@ const KontrolleHandler = {
     const klassenStr = klassen.map(k => k.klassenbezeichnung).join(' + ');
     const ortBs = App.getTerminSchule(terminId);
     const schuleName = ortBs ? ortBs.name : (klassen.length ? klassen[0].schule : '');
+    // Stammdaten (Klasse, Name, Betrieb …) frisch aus der Datenbank – die Liste
+    // wurde beim Öffnen des Termins gelesen, Änderungen eines Kollegen kamen
+    // sonst nie in der Anzeige an
+    this._stammdatenAuffrischen();
     const schueler = this.currentSchuelerList;
 
     // Fachrichtung-Lookup
@@ -1491,6 +1521,7 @@ const KontrolleHandler = {
     const isEinsendung = termin.typ === 'einsendung';
     const ortBs = App.getTerminSchule(terminId);
     const schule = ortBs ? ortBs.name : (klassen.length ? klassen[0].schule : (isEinsendung ? 'Einsendung' : '–'));
+    if (!terminIdOverride) this._stammdatenAuffrischen();
     const schueler = terminIdOverride ? App.getTerminSchueler(terminId) : this.currentSchuelerList;
     const alleKE = {};
     App.query('SELECT * FROM kontrollergebnisse WHERE kontrolltermin_id=?', [terminId]).forEach(ke => { alleKE[ke.schueler_id] = ke; });
@@ -1888,6 +1919,7 @@ const KontrolleHandler = {
     }
     const s = this.currentSchuelerList[this.currentIndex];
     if (!s) return;
+    this._stammdatenAuffrischen([s]);
     const total = this.currentSchuelerList.length;
     const termin = App.query('SELECT * FROM kontrolltermine WHERE id=?', [this.currentTerminId])[0];
     const ergebnisLabels = {in_ordnung:'In Ordnung',nachholung_naechste_durchsicht:'Nachholung',sachberichte_wetter_email:'Erfahrungsberichte (E-Mail)',berichte_bis_termin_email:'Berichte (E-Mail)',persoenliche_vorlage_rp:'Vorlage RP',post_an_rp:'Post RP'};
