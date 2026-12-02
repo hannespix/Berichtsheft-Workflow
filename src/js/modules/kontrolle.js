@@ -1827,6 +1827,58 @@ const KontrolleHandler = {
     App.toast(`${nachname}, ${vorname} neu angelegt und zur Kontrolle hinzugefügt`, 'success');
   },
 
+  // Wie weit ist das Heft lückenlos kontrolliert? Eine Woche zählt als
+  // kontrolliert, wenn sie geprüft ist (früher oder in dieser Durchsicht) oder
+  // einen Eintrag trägt (Mangel, behoben, Fehltage). Gezählt werden die aktiven
+  // Wochen vom Ausbildungsbeginn bis heute.
+  // → { bis: Zelle|null, bisText, lueckenlos, geprueft, faellig, luecken }
+  geprueftStand(sid, keId) {
+    const info = App.rasterInfo(sid);
+    if (!info || !info.wochen || !info.wochen.length) return null;
+    const kwData = new Map();
+    App.query('SELECT ausbildungsjahr aj, kalenderwoche kw, maengel_codes, behobene_codes, fehltage, geprueft FROM kw_status WHERE schueler_id=?', [sid])
+      .forEach(r => kwData.set(r.aj + '_' + r.kw, r));
+    let sess = {}, tDatum = '';
+    if (keId) {
+      const k = App.query('SELECT ke.geprueft_kws, kt.geplant_datum FROM kontrollergebnisse ke LEFT JOIN kontrolltermine kt ON kt.id=ke.kontrolltermin_id WHERE ke.id=?', [keId])[0] || {};
+      try { sess = JSON.parse(k.geprueft_kws || '{}'); } catch(e) {}
+      tDatum = k.geplant_datum || '';
+    }
+    const kontrolliert = (z) => {
+      const d = kwData.get(z.aj + '_' + z.kw);
+      return !!((d && (d.geprueft || d.maengel_codes || d.behobene_codes || d.fehltage)) || (sess[z.aj] || []).includes(z.kw));
+    };
+    // Bis zum Termin (eine ältere Durchsicht kann nur bis dahin vollständig
+    // sein), höchstens bis heute
+    const heuteIso = App._heuteIso ? App._heuteIso() : new Date().toISOString().slice(0, 10);
+    const bisTermin = !!(tDatum && tDatum < heuteIso);
+    const heute = App.rasterZelleAm(sid, bisTermin ? tDatum : new Date());
+    const grenze = heute ? heute.pos : Infinity;
+    const faelligListe = info.wochen.filter(z => z.aktiv && z.pos <= grenze);
+    let bis = null, lueckenlos = 0;
+    for (const z of faelligListe) { if (!kontrolliert(z)) break; bis = z; lueckenlos++; }
+    const geprueft = faelligListe.filter(kontrolliert).length;
+    return { bis, lueckenlos, geprueft, faellig: faelligListe.length, luecken: faelligListe.length - geprueft, bisWann: bisTermin ? 'bis zum Termin' : 'bis heute',
+      bisText: bis ? `KW ${App.kwText(sid, bis.aj, bis.kw)} (${App.jahrNr(sid, bis.aj, bis.kw)}. Lj.)` : '' };
+  },
+  _geprueftChipHtml(sid, keId) {
+    const st = this.geprueftStand(sid, keId);
+    if (!st || !st.faellig) return '';
+    const voll = st.geprueft >= st.faellig;
+    const text = !st.bis ? 'noch keine Woche geprüft'
+      : voll ? `✓ lückenlos geprüft bis ${st.bisText}`
+      : `geprüft bis ${st.bisText}${st.luecken ? ` · ${st.luecken} ${st.luecken === 1 ? 'Woche' : 'Wochen'} ${st.bisWann} ungeprüft` : ''}`;
+    const title = `${st.geprueft} von ${st.faellig} Wochen ${st.bisWann} kontrolliert (geprüft oder mit Eintrag)` + (st.bis && !voll ? ` – lückenlos bis ${st.bisText}, danach ${st.luecken} ungeprüfte Woche(n)` : '');
+    return `<span id="keGeprueftStand" class="as-geprueft${voll ? ' voll' : ''}" title="${esc(title)}" role="status">${esc(text)}</span>`;
+  },
+  // nach „geprüft bis hier“ / Tasten ohne Neuzeichnen nachführen
+  _geprueftChipAuffrischen() {
+    const el = typeof document !== 'undefined' && document.getElementById ? document.getElementById('keGeprueftStand') : null;
+    const s = this.currentSchuelerList && this.currentSchuelerList[this.currentIndex];
+    if (!el || !s || !this._aktuellesKE) return;
+    const neu = this._geprueftChipHtml(s.id, this._aktuellesKE.id);
+    if (neu) el.outerHTML = neu;
+  },
   renderSchueler() {
     // Null-safe: Undo/Redo-Closures rufen renderSchueler auch außerhalb der Kontrolle-View auf
     if (!document.getElementById('kontrolleContent')) return;
@@ -1972,7 +2024,9 @@ const KontrolleHandler = {
       if (hasZulMangel) cls = 'kw-issue';
       else if (hasRealMaengel) cls = 'kw-hinweis';
       else if (hasBehoben) cls = 'kw-behoben';
-      else if (isPastPruef || isHOnly) cls = 'kw-ok';
+      // Geprüfte Wochen sind grün – auch die aus dieser Durchsicht (vorher bekamen
+      // sie nach dem Neuzeichnen nur den Rahmen „diese Sitzung“, das Grün war weg)
+      else if (isPastPruef || isSessionKW || isHOnly) cls = 'kw-ok';
       if (fehl > 0 && !hasRealMaengel) cls += ' kw-fehltage-only';
       if (isSessionKW) cls += ' kw-session';
       const fehlDisplay = fehl > 0 && !(hasCodes && codeStr.includes('H')) ? `<span class="kw-fehltage">${fehl}</span>` : '';
@@ -2038,6 +2092,7 @@ const KontrolleHandler = {
       <span class="as-name">${esc(s.nachname)}, ${esc(s.vorname)}</span>
       ${ergStk}
       <span class="as-meta">${[s.ausbildungsstaette, klasseStk.klassenbezeichnung, klasseStk.schule].filter(Boolean).map(esc).join(' · ')}</span>
+      ${this._geprueftChipHtml(s.id, ke.id)}
       <span id="keGesichert" class="as-gesichert${App.azubiGesichert(s.id) ? '' : ' offen'}" onclick="App.wartendeAenderungenDialog()" title="${App.azubiGesichert(s.id) ? 'Alle Änderungen an diesem Azubi sind auf dem Netzlaufwerk (Klick: Details)' : 'Änderungen an diesem Azubi werden gerade geschrieben (Klick: Details)'}" role="status"><i class="punkt"></i><span class="sr-only">${App.azubiGesichert(s.id) ? '✓ auf dem Netzlaufwerk' : '⏳ wird geschrieben…'}</span></span>
       <span class="as-nav">
         <button class="btn btn-secondary" onclick="KontrolleHandler.prev()" title="Vorheriger Azubi (Strg+←)" aria-label="Vorheriger Azubi" ${this._nachbarIndex(-1) < 0 ? 'disabled' : ''}>‹</button>
