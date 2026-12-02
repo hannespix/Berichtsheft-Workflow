@@ -290,6 +290,47 @@ console.log('\n══ Einzelnen Azubi einem Termin zuweisen (Azubi-Seite, Einzel
   App.openModal = openAlt; App.toast = toastAlt; App.invalidateTerminCache();
 }
 
+console.log('\n══ Klasse eines Kollegen erscheint in der offenen Durchsicht ══');
+{
+  // Feldfall Dez. 2026: Kollege trägt die Klasse ein, hier ist derselbe Termin
+  // offen – die Liste stammt aus loadTermin und kannte die Klasse nie.
+  KH.currentTerminId = 10;
+  KH.currentSchuelerList = App.getTerminSchueler(10);
+  const s = KH.currentSchuelerList.find(x => x.id === 3);
+  const objVorher = s, reihenfolge = KH.currentSchuelerList.map(x => x.id).join(',');
+  // fremde Op: direkt in die Datenbank, nicht über klasseSetzen
+  db.run("UPDATE schueler SET schulklasse='GL 2b', ausbildungsstaette='Blumen Zeh KG' WHERE id=3");
+  check(App.schulklasseNormal(s.schulklasse) !== 'GL 2b', 'Ausgangslage: die geladene Liste kennt die Klasse des Kollegen nicht');
+  const n = KH._stammdatenAuffrischen();
+  check(n >= 2 && s.schulklasse === 'GL 2b' && s.ausbildungsstaette === 'Blumen Zeh KG', '_stammdatenAuffrischen holt Klasse und Betrieb aus der Datenbank');
+  check(KH.currentSchuelerList.find(x => x.id === 3) === objVorher && KH.currentSchuelerList.map(x => x.id).join(',') === reihenfolge, 'dieselben Objekte, dieselbe Reihenfolge (Nummern und Bereiche bleiben)');
+  check(KH._stammdatenAuffrischen() === 0, 'zweiter Lauf ändert nichts');
+  check(KH._stammdatenAuffrischen([]) === 0, 'leere Liste: nichts zu tun');
+  const K = read('src/js/modules/kontrolle.js');
+  const ue = K.split('  renderUebersicht() {')[1].split('const schueler = this.currentSchuelerList;')[0];
+  check(/this\._stammdatenAuffrischen\(\);/.test(ue), 'Übersicht frischt vor jedem Zeichnen auf');
+  check(/if \(!s\) return;\n    this\._stammdatenAuffrischen\(\[s\]\);/.test(K), 'Einzelansicht frischt den gezeigten Azubi auf');
+  check(/if \(!terminIdOverride\) this\._stammdatenAuffrischen\(\);/.test(K), 'Druckliste frischt auf');
+  // Beim Tippen übersprungenes Neuzeichnen wird nachgeholt
+  let gezeichnet = 0; const renderAlt = KH.renderUebersicht; KH.renderUebersicht = () => { gezeichnet++; };
+  const viewAlt = App.currentView, modeAlt = KH._viewMode, docAlt = sandbox.document.activeElement;
+  App.currentView = 'kontrolle'; KH._viewMode = 'uebersicht';
+  App.updateBadges = App.updateBadges || (() => {});
+  const badgesAlt = App.updateBadges; App.updateBadges = () => {};
+  sandbox.document.activeElement = { tagName: 'INPUT' };
+  App._smartRefresh();
+  check(gezeichnet === 0 && KH._uebNachholen === true, 'beim Tippen: nicht neu gezeichnet, aber vorgemerkt');
+  check(App._uebersichtNachholen() === false && gezeichnet === 0, 'Takt während des Tippens: wartet weiter');
+  sandbox.document.activeElement = null;
+  check(App._uebersichtNachholen() === true && gezeichnet === 1 && KH._uebNachholen === false, 'nächster Takt ohne Eingabe: Übersicht neu gezeichnet');
+  check(App._uebersichtNachholen() === false && gezeichnet === 1, 'danach nichts mehr offen');
+  App._smartRefresh();
+  check(gezeichnet === 2 && KH._uebNachholen === false, 'ohne Eingabe zeichnet der Abgleich sofort');
+  check(/try \{ this\._uebersichtNachholen\(\); \} catch\(e\) \{\}/.test(APP_SRC), 'Abgleich-Takt ruft das Nachholen auf');
+  KH.renderUebersicht = renderAlt; App.currentView = viewAlt; KH._viewMode = modeAlt; sandbox.document.activeElement = docAlt; App.updateBadges = badgesAlt;
+  db.run("UPDATE schueler SET schulklasse='', ausbildungsstaette='Blumen Zeh' WHERE id=3");
+}
+
 console.log('\n══ Verdrahtung ══');
 {
   const K = read('src/js/modules/kontrolle.js'), C = read('src/css/styles.css'), B = read('src/js/modules/berichte.js'), I = read('src/js/modules/import-handler.js'), T = read('src/js/modules/table-sort.js'), V = read('src/js/modules/views.js');

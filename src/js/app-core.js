@@ -3321,6 +3321,9 @@ const App = {
           else await this._pollSyncMarker();
           // Eigene Sperre, deren Freigabe scheiterte, erneut freigeben
           try { await this._sperreAufraeumen(); } catch(e) {}
+          // Übersicht, die beim Eintreffen fremder Änderungen nicht neu gezeichnet
+          // werden durfte (es wurde gerade getippt), jetzt nachziehen
+          try { this._uebersichtNachholen(); } catch(e) {}
         } else if (!this.offlineModus) {
           // Warum kein Abgleich? Der Grund gehört in die Spur – ein verdecktes
           // Fenster oder ein langes Anhängen sah sonst aus wie ein Netzproblem
@@ -4077,8 +4080,14 @@ const App = {
 
     if (this.currentView === 'kontrolle') {
       if (KontrolleHandler._viewMode === 'uebersicht' && !isEditing) {
+        KontrolleHandler._uebNachholen = false;
         KontrolleHandler.renderUebersicht();
         neuGezeichnet = true;
+      } else if (KontrolleHandler._viewMode === 'uebersicht') {
+        // Beim Tippen nicht neu zeichnen, aber merken: der nächste Abgleich-Takt
+        // holt es nach (vorher blieb die Übersicht bis zur nächsten fremden
+        // Änderung auf dem alten Stand – z. B. ohne die Klasse des Kollegen)
+        KontrolleHandler._uebNachholen = true;
       } else if (KontrolleHandler._viewMode === 'einzeln') {
         // Update quick-nav status (lock indicators, other prüfer positions)
         try { KontrolleHandler._updateQuickNavStatus(); } catch(e) {}
@@ -4116,6 +4125,19 @@ const App = {
     }
 
     this.updateBadges();
+  },
+
+  _uebersichtNachholen() {
+    if (typeof KontrolleHandler === 'undefined' || !KontrolleHandler._uebNachholen) return false;
+    if (this.currentView !== 'kontrolle' || KontrolleHandler._viewMode !== 'uebersicht') { KontrolleHandler._uebNachholen = false; return false; }
+    const active = document.activeElement;
+    if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')) return false;
+    KontrolleHandler._uebNachholen = false;
+    const mc = document.getElementById('mainContent');
+    const scrollY = mc ? mc.scrollTop : 0;
+    KontrolleHandler.renderUebersicht();
+    if (mc) { try { requestAnimationFrame(() => { mc.scrollTop = scrollY; }); } catch(e) { mc.scrollTop = scrollY; } }
+    return true;
   },
 
   markDirty() {
