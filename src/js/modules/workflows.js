@@ -694,15 +694,21 @@ const Workflows = {
     // Von Hand gewählte Vorlagen bleiben beim erneuten Öffnen desselben Termins
     const altV = this._individualData && this._individualData.terminId === terminId ? this._individualData : null;
     this._individualData = { terminId, betriebe, t, isDone, status: alt || {}, statusAzubi: altAzubi || {}, opts: this._betriebMailOptsLaden(),
-      vorlageAlle: (altV && altV.vorlageAlle) || '', vorlage: (altV && altV.vorlage) || {}, vorlageAzubi: (altV && altV.vorlageAzubi) || {} };
+      vorlageAlle: (altV && altV.vorlageAlle) || '', vorlage: (altV && altV.vorlage) || {}, vorlageAzubi: (altV && altV.vorlageAzubi) || {},
+      versand: (altV && altV.versand) || {} };
+    const mitVersand = typeof VersandPaket !== 'undefined';
     const withEmail = betriebe.filter(g => g.email).length;
     App.openModal('✉︎ E-Mails an ' + betriebe.length + ' Betriebe', `
       <div style="margin-bottom:8px;font-size:13px"><strong>${withEmail}</strong> Betriebe mit E-Mail${betriebe.length - withEmail ? ` · <span style="color:var(--clr-red)">${betriebe.length - withEmail} ohne E-Mail → Brief</span>` : ''}</div>
       ${this._betriebMailOptionenHtml()}
+      ${mitVersand ? `<div id="versandBox">${VersandPaket.boxHtml()}</div>` : ''}
       <div id="betriebMailListe" style="max-height:min(460px,44vh);overflow-y:auto">${this._betriebMailListeHtml()}</div>
-      <details class="mail-hinweise"><summary>So funktioniert die Liste</summary><div>Je Betrieb wird automatisch die passende Vorlage gewählt: Terminankündigung, Mängelmitteilung, Nachhol-Aufforderung (Azubi abwesend) oder Bestätigung „ohne Beanstandung“ – bei Bedarf lässt sie sich oben für alle oder in der Zeile je Betrieb und je Azubi von Hand wählen. „Öffnen“ startet Outlook mit Empfänger, Betreff und Text; ist der Text zu lang für den Link, liegt er in der Zwischenablage und wird in Outlook mit Strg+V eingefügt – die Zeile sagt es. <strong>„Alle als Outlook-Entwürfe (ZIP)“</strong> erzeugt stattdessen je Betrieb eine .eml-Datei${isDone ? ' mit den Durchsichtsbögen als Anhang' : ''}: entpacken, doppelklicken, in Outlook senden – ohne Längengrenze.${isDone ? ' Beides wird als Versand an den Wiedervorlagen der Azubis vermerkt.' : ''} <strong>Datenschutz:</strong> Niemand steht in Kopie – der Betrieb und jeder Azubi mit E-Mail-Adresse bekommen je einen <strong>eigenen Entwurf</strong> (Azubi: nur das eigene Ergebnis, der eigene Bogen und der Hinweis, dass der Betrieb ebenfalls informiert wurde).</div></details>`,
+      <details class="mail-hinweise"><summary>So funktioniert die Liste</summary><div>Je Betrieb wird automatisch die passende Vorlage gewählt: Terminankündigung, Mängelmitteilung, Nachhol-Aufforderung (Azubi abwesend) oder Bestätigung „ohne Beanstandung“ – bei Bedarf lässt sie sich oben für alle oder in der Zeile je Betrieb und je Azubi von Hand wählen. „Öffnen“ startet Outlook mit Empfänger, Betreff und Text; ist der Text zu lang für den Link, liegt er in der Zwischenablage und wird in Outlook mit Strg+V eingefügt – die Zeile sagt es. <strong>„Alle als Outlook-Entwürfe (ZIP)“</strong> erzeugt stattdessen je Betrieb eine .eml-Datei${isDone ? ' mit den Durchsichtsbögen als Anhang' : ''}: entpacken, doppelklicken, in Outlook senden – ohne Längengrenze.${isDone ? ' Beides wird als Versand an den Wiedervorlagen der Azubis vermerkt.' : ''}${mitVersand ? ' <strong>„Versandpaket schreiben“</strong> spart das Öffnen jeder einzelnen E-Mail: Das Tool legt alle E-Mails samt Anhängen in den Ordner „Versand“ des Arbeitsordners, das Outlook-Makro „BerichtsheftVersand“ (einmal einrichten) sendet sie mit einem Start – jede einzeln an genau einen Empfänger. „Stand einlesen“ holt zurück, was gesendet wurde.' : ''} <strong>Datenschutz:</strong> Niemand steht in Kopie – der Betrieb und jeder Azubi mit E-Mail-Adresse bekommen je einen <strong>eigenen Entwurf</strong> (Azubi: nur das eigene Ergebnis, der eigene Bogen und der Hinweis, dass der Betrieb ebenfalls informiert wurde).</div></details>`,
       `<button class="btn btn-secondary" onclick="App.closeModal()">Schließen</button>
        <span id="betriebMailFuss" class="mail-fuss">${this._betriebMailFussHtml()}</span>`);
+    // Was Outlook inzwischen gesendet hat (Versandpakete im Arbeitsordner) –
+    // nur beim Öffnen der Liste und auf Knopfdruck, kein eigener Takt
+    if (mitVersand && !App.demoMode && App.dirHandle) VersandPaket.aktualisieren(true);
   },
   _betriebMailOffen() {
     const d = this._individualData; if (!d) return [];
@@ -1184,7 +1190,7 @@ const Workflows = {
         x += `<div style="font-size:12px;padding-left:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
           <span title="Eigener Entwurf nur mit den Angaben dieses Azubis${isDone ? ' und dem eigenen Bogen (ZIP)' : ''}">✉︎ eigene E-Mail an ${esc(this._azubiMailAdresse(a))}</span>
           ${this._vorlageWahlHtml(this._azubiVorlageLabel, Object.keys(this._azubiVorlageLabel), (d.vorlageAzubi && d.vorlageAzubi[idx + '_' + ai]) || '', this.BETRIEB_VORLAGEN.includes(d.vorlageAlle) ? this.AZUBI_VORLAGE[d.vorlageAlle] : this.AZUBI_VORLAGE[this._betriebVorlageTyp({ azubis: [a] }, isDone)], `Workflows.azubiVorlageSetzen(${idx},${ai},this.value)`, `Vorlage der E-Mail an ${a.vorname} ${a.nachname}`)}
-          ${sa ? `<span style="color:var(--clr-green);font-weight:600">✓ ${sa.entwurf ? 'Entwurf (.eml) erzeugt' : 'geöffnet'} ${esc(sa.zeit)}</span>${sa.veraltet ? ' <span style="color:var(--clr-amber)">Vorlage seither geändert</span>' : ''}` : ''}
+          ${sa ? `<span style="color:var(--clr-green);font-weight:600">✓ ${sa.outlook ? VersandPaket.statusText(sa) : sa.entwurf ? 'Entwurf (.eml) erzeugt' : 'geöffnet'} ${esc(sa.zeit)}</span>${sa.veraltet ? ' <span style="color:var(--clr-amber)">Vorlage seither geändert</span>' : ''}` : (typeof VersandPaket !== 'undefined' ? VersandPaket.zeilenHinweis('A', a.id) : '')}
           <button class="btn btn-sm btn-secondary" style="padding:1px 7px;font-size:12px" onclick="Workflows._openAzubiEmail(${idx},${ai})" title="Einzeln in Outlook öffnen (ohne Anhang – der Bogen hängt am ZIP-Entwurf)" aria-label="E-Mail an ${esc(a.vorname)} ${esc(a.nachname)} öffnen">Öffnen</button>
           <button class="btn btn-sm btn-secondary" style="padding:1px 7px;font-size:12px" onclick="Workflows._azubiMailVorschau(${idx},${ai})" aria-label="Vorschau der E-Mail an ${esc(a.vorname)} ${esc(a.nachname)}">Vorschau</button>
         </div>`;
@@ -1196,7 +1202,10 @@ const Workflows = {
       : `<span style="font-size:12px;color:var(--clr-text-light)">${esc(this._betriebVorlageLabel[this._betriebVorlageTyp(g, isDone)])}</span>`;
     const passt = g.email ? this._betriebMailPasst(idx) : true;
     let status = '';
-    if (st && st.veraltet) status = `<span style="color:var(--clr-green);font-weight:600">✓ ${st.entwurf ? 'Entwurf (.eml) erzeugt' : 'geöffnet'} ${esc(st.zeit)}</span> · <span style="color:var(--clr-amber)">Vorlage seither geändert – ${st.entwurf ? 'Entwürfe neu erzeugen' : 'erneut öffnen'}</span>`;
+    const paketHinweis = !st && g.email && typeof VersandPaket !== 'undefined' ? VersandPaket.zeilenHinweis('B', g.key) : '';
+    if (st && st.outlook) status = `<span style="color:var(--clr-green);font-weight:600">✓ ${VersandPaket.statusText(st)} ${esc(st.zeit)}</span>${st.outlook === 'ENTWURF' ? ' · in Outlook unter „Entwürfe“ durchsehen und senden' : ''}${st.veraltet ? ' · <span style="color:var(--clr-amber)">Vorlage seither geändert</span>' : ''}`;
+    else if (paketHinweis) status = paketHinweis;
+    else if (st && st.veraltet) status = `<span style="color:var(--clr-green);font-weight:600">✓ ${st.entwurf ? 'Entwurf (.eml) erzeugt' : 'geöffnet'} ${esc(st.zeit)}</span> · <span style="color:var(--clr-amber)">Vorlage seither geändert – ${st.entwurf ? 'Entwürfe neu erzeugen' : 'erneut öffnen'}</span>`;
     else if (st && st.entwurf) status = `<span style="color:var(--clr-green);font-weight:600">✓ Entwurf (.eml) erzeugt ${esc(st.zeit)}</span> · in Outlook öffnen und senden`;
     else if (st) status = `<span style="color:var(--clr-green);font-weight:600">✓ geöffnet ${esc(st.zeit)}</span>${st.zwischenablage ? ' · <span style="color:var(--clr-amber)">Text liegt in der Zwischenablage – in Outlook mit Strg+V einfügen</span>' : ''}`;
     else if (g.email && !passt) status = '<span style="color:var(--clr-amber)" title="Der Text ist zu lang für den E-Mail-Link. Beim Öffnen startet Outlook mit Empfänger und Betreff, der Text wird in die Zwischenablage kopiert.">Text zu lang für den Link → wird beim Öffnen kopiert (Strg+V in Outlook)</span>';

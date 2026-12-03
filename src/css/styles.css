@@ -773,6 +773,14 @@ textarea.form-control { resize: vertical; min-height: 80px; }
 .mail-hinweise { margin-top: 8px; font-size: 12px; color: var(--clr-text-light); }
 .mail-hinweise summary { cursor: pointer; font-weight: 600; }
 .mail-hinweise > div { margin-top: 4px; }
+/* Serienversand über Outlook (Versandpaket + Makro) in der E-Mail-Liste */
+.versand-box { padding: 8px 10px; margin-bottom: 8px; border: 1px solid var(--clr-sand); border-left: 4px solid var(--clr-forest); border-radius: var(--radius); background: var(--clr-white); font-size: 12px; line-height: 1.45; }
+.versand-knoepfe { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 6px; }
+.versand-hinweis { margin-top: 6px; padding: 5px 8px; background: var(--clr-amber-light); border-radius: var(--radius); }
+.versand-pakete { margin-top: 6px; max-height: 110px; overflow-y: auto; }
+.versand-paket { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding: 3px 0; border-top: 1px solid var(--clr-sand); }
+.versand-paket details { font-size: 12px; }
+.versand-paket summary { cursor: pointer; }
 /* Vorlagenwahl je E-Mail in der Arbeitsliste: leise, solange „Standard“ gilt */
 .mail-vorlage { font-family: inherit; font-size: 12px; padding: 1px 4px; min-height: 24px; max-width: 100%; color: var(--clr-text-light); background: transparent; border: 1px solid var(--clr-sand); border-radius: 3px; cursor: pointer; }
 .mail-vorlage.von-hand { color: var(--clr-text); background: var(--clr-white); border-color: var(--clr-text); font-weight: 600; }
