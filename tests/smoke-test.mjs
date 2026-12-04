@@ -571,6 +571,109 @@ console.log('\n── Geprüfte Wochen bleiben grün nach Verlassen und Wiederö
   check(errors.length === before, 'Grün nach Wiederöffnen ohne Konsolenfehler');
 }
 
+// ── Berichtsheft-PDF automatisch prüfen: PDF mit jsPDF im Vordruck-Aufbau erzeugen,
+//    ins Fenster „ziehen“, zuordnen, Vorschau, übernehmen (pdf.js im echten Browser) ──
+console.log('\n══ Berichtsheft-PDF automatisch prüfen ══');
+{
+  const before = errors.length;
+  await page.evaluate(() => { try { App.closeModal(); } catch (e) {} if (!App.currentUser) App.switchUser(App.query('SELECT name FROM pruefer WHERE aktiv=1 LIMIT 1')[0].name); KontrolleHandler.activePruefer = App.currentUser; App.navigate('dashboard'); });
+  await page.waitForTimeout(400);
+  const vorbereitet = await page.evaluate(() => {
+    const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const de = d => `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}`;
+    const heute = new Date(); heute.setHours(12, 0, 0, 0);
+    // Azubi mit eindeutigem Namen, mitten in der Ausbildung
+    const s = App.query('SELECT id FROM schueler WHERE aktiv=1 ORDER BY id LIMIT 1')[0];
+    const beginn = new Date(heute); beginn.setMonth(beginn.getMonth() - 14); beginn.setDate(1);
+    const ende = new Date(beginn); ende.setFullYear(ende.getFullYear() + 3); ende.setDate(ende.getDate() - 1);
+    App.run("UPDATE schueler SET nachname='Pdftest', vorname='Paula', ausbildungsbeginn=?, ausbildungsende=? WHERE id=?", [iso(beginn), iso(ende), s.id]);
+    // Die Demo-Daten würfeln Wochen-Einträge – für einen festen Vergleich leeren
+    App.run('DELETE FROM kw_status WHERE schueler_id=?', [s.id]);
+    try { App._rasterCache && App._rasterCache.clear(); } catch (e) {}
+    // Vier volle Wochen vor der laufenden: in Ordnung · Mi ohne Bericht · Di ohne Wetter · zwei Tage krank
+    const montag = new Date(heute); montag.setDate(montag.getDate() - ((montag.getDay() + 6) % 7));
+    const wochen = [1, 2, 3, 4].map(n => { const m = new Date(montag); m.setDate(m.getDate() - 7 * n); return m; });
+    const feiertag = d => !!HeftPdf.feiertagAm(d);
+    const START = [287.7, 368.4, 448.1, 528.5, 608.1], TAGE = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
+    const doc = new window.jspdf.jsPDF({ unit: 'pt', format: 'a4' });
+    doc.setFontSize(11); doc.text('Pdftest, Paula', 60, 73.7);
+    doc.setFontSize(30); doc.text('Berichtsheft / Ausbildungsnachweis', 60, 300);
+    const erwartet = [];
+    wochen.forEach((m, wi) => {
+      doc.addPage();
+      const so = new Date(m); so.setDate(so.getDate() + 6);
+      doc.setFontSize(12); doc.text('Ausbildungsnachweis (Tagesberichte)', 308.9, 39.7);
+      doc.setFontSize(14); doc.text('Tagesberichte für die', 56.7, 81.2); doc.text('Kalenderwoche vom', 229.1, 81.2); doc.text('bis', 443, 81.2);
+      doc.setFontSize(11); doc.text('Wetter', 71.3, 107.8); doc.text('Niederschlag', 125.5, 101.4); doc.text('Wetterbeschreibung', 420.5, 114.6);
+      TAGE.forEach((n, i) => doc.text(n, 56.7, 131 + 15.67 * i)); doc.text('Sonntag', 56.7, 225);
+      doc.text('Baustelle: Persönlich ausgeführte Tätigkeiten,', 93.5, 251.2);
+      [['Montag', 326.7], ['Dienstag', 409.7], ['Mittwoch', 491.1], ['Donnerstag', 576.1], ['Freitag', 646.3]].forEach(([n, y]) => doc.text(n, 76.3, y, { angle: 90 }));
+      doc.text('Samstag /', 70.8, 733, { angle: 90 });
+      doc.setFontSize(12); doc.text('Unterschriften:', 56.7, 767.5);
+      doc.setFontSize(10); doc.text(HeftPdf._isoKW(m).kw + '.', 202.7, 80.7); doc.text(de(m), 373.4, 80.7); doc.text(de(so), 472.1, 80.7);
+      const codes = [];
+      for (let i = 0; i < 5; i++) {
+        const d = new Date(m); d.setDate(d.getDate() + i);
+        const ohneBericht = wi === 1 && i === 2, ohneWetter = wi === 2 && i === 1, krank = wi === 3 && i < 2;
+        if (!ohneBericht) { doc.setFontSize(10); (krank ? ['Krank'] : ['Baustelle Musterstadt: Pflaster verlegt', 'und abgerüttelt, Fugen eingekehrt']).forEach((z, n) => doc.text(z, 100.1, START[i] + n * 13.54)); }
+        else if (!feiertag(d)) codes.push('E');
+        if (!ohneWetter) { doc.setFontSize(9); ['0l/m2', '12°C', '4°C', 'Bewölkt'].forEach((x, sp) => doc.text(x, [123.9, 203.3, 282.6, 362][sp], 130.7 + 15.67 * i)); }
+        else if (!feiertag(d)) codes.push('D');
+      }
+      erwartet.push({ montag: iso(m), codes: codes.join(','), fehltage: wi === 3 ? 2 : 0 });
+    });
+    window.__heftPdf = new File([doc.output('arraybuffer')], 'Berichtsheft_Pdftest.pdf', { type: 'application/pdf' });
+    return { sid: s.id, erwartet };
+  });
+  // Ablegen wie mit der Maus: dragover zeigt die Ablagefläche, drop startet die Prüfung
+  const flaeche = await page.evaluate(() => {
+    const dt = new DataTransfer(); dt.items.add(window.__heftPdf);
+    const ueber = new DragEvent('dragover', { dataTransfer: dt, bubbles: true, cancelable: true });
+    document.body.dispatchEvent(ueber);
+    const an = document.body.classList.contains('hp-ziehen') && ueber.defaultPrevented;
+    document.body.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true }));
+    return an;
+  });
+  check(flaeche, 'Datei über dem Fenster: Ablagefläche erscheint, der Browser öffnet die Datei nicht selbst');
+  await page.waitForFunction(() => document.querySelector('#modalOverlay.active #hpZiel, #modalOverlay.active #hpInhalt'), null, { timeout: 30000 }).catch(() => {});
+  const ziel = await page.evaluate(() => ({ titel: document.querySelector('#modalContent h3')?.textContent || '', text: document.getElementById('hpZiel')?.textContent || '', worker: typeof pdfjsLib !== 'undefined' ? String(pdfjsLib.GlobalWorkerOptions.workerSrc).slice(0, 5) : '' }));
+  check(ziel.titel === 'Berichtsheft zuordnen' && /Pdftest, Paula/.test(ziel.text) && /4 Wochen mit Tagesberichten/.test(ziel.text), `PDF gelesen (pdf.js, Worker „${ziel.worker}“): Zuordnung nennt Azubi und Wochen`);
+  check(/Neuer Einzeltermin heute/.test(ziel.text), 'Zuordnung bietet „Neuer Einzeltermin heute“');
+  await page.evaluate(() => { HeftPdf._z.termin = 'neu'; HeftPdf._zielOk(); });
+  await page.waitForFunction(() => document.querySelector('#modalOverlay.active #hpInhalt .hp-chips'), null, { timeout: 15000 }).catch(() => {});
+  const vor = await page.evaluate(() => ({
+    titel: document.querySelector('#modalContent h3')?.textContent || '', breit: document.getElementById('modalContent').classList.contains('hp-dialog'),
+    zeilen: HeftPdf._v ? HeftPdf._v.zeilen.map(z => ({ montag: z.W.montag, codes: z.codes.join(','), fehltage: z.fehltage, zelle: !!z.zelle })) : [],
+    tags: document.querySelectorAll('#hpInhalt .hp-tag').length, klein: [...document.querySelectorAll('#hpInhalt *')].filter(e => e.offsetParent && parseFloat(getComputedStyle(e).fontSize) < 12).map(e => e.tagName + '.' + e.className).join(' '),
+    einzel: KontrolleHandler._viewMode, azubi: (KontrolleHandler.currentSchuelerList[KontrolleHandler.currentIndex] || {}).nachname,
+  }));
+  check(/Berichtsheft prüfen – Pdftest, Paula/.test(vor.titel) && vor.breit && vor.einzel === 'einzeln' && vor.azubi === 'Pdftest', 'Einzeltermin angelegt, Einzelansicht geöffnet, Vorschau steht');
+  const soll = vorbereitet.erwartet.slice().sort((a, b) => a.montag < b.montag ? -1 : 1);
+  check(vor.zeilen.length === 4 && vor.zeilen.every(z => z.zelle) && JSON.stringify(vor.zeilen.map(z => [z.montag, z.codes, z.fehltage])) === JSON.stringify(soll.map(z => [z.montag, z.codes, z.fehltage])), `Befund je Woche wie im Heft (${vor.zeilen.map(z => (z.codes || 'ok') + (z.fehltage ? '+H' + z.fehltage : '')).join(' · ')})`);
+  check(vor.tags > 0 && vor.klein === '', `Vorschau zeigt die Tage; keine Schrift unter 12 px ${vor.klein}`);
+  await page.evaluate(() => HeftPdf.uebernehmen());
+  await page.waitForTimeout(900);
+  const nach = await page.evaluate((sid) => ({
+    offen: document.getElementById('modalOverlay').classList.contains('active'),
+    wochen: App.query("SELECT maengel_codes c, fehltage f, geprueft g FROM kw_status WHERE schueler_id=? ORDER BY id", [sid]),
+    ke: App.query('SELECT heft_form, heft_notiz, fehltage_gesamt FROM kontrollergebnisse WHERE schueler_id=? ORDER BY id DESC LIMIT 1', [sid])[0],
+    rot: document.querySelectorAll('.kw-cell.kw-issue').length, chip: document.getElementById('keGeprueftStand')?.textContent || '',
+    klasse: document.getElementById('modalContent').classList.contains('hp-dialog'),
+  }), vorbereitet.sid);
+  const mitCodes = soll.filter(z => z.codes).length;
+  check(!nach.offen && !nach.klasse && nach.wochen.filter(w => w.c && w.c !== 'H').length === mitCodes && nach.wochen.reduce((n, w) => n + w.f, 0) === 2, `Übernommen: ${mitCodes} Wochen mit Codes, 2 Fehltage im Raster`);
+  check(nach.ke.heft_form === 'digital' && /automatisch geprüft/.test(nach.ke.heft_notiz) && nach.rot >= 1, 'Heft steht auf „digital“, Notiz gesetzt, Raster zeigt die Mängel');
+  // Eine Datei, die keine PDF ist, wird freundlich abgewiesen (und nicht vom Browser geöffnet)
+  const fremd = await page.evaluate(() => {
+    const dt = new DataTransfer(); dt.items.add(new File(['a;b'], 'liste.csv', { type: 'text/csv' }));
+    const ev = new DragEvent('drop', { dataTransfer: dt, bubbles: true, cancelable: true });
+    document.body.dispatchEvent(ev);
+    return ev.defaultPrevented && !document.getElementById('modalOverlay').classList.contains('active');
+  });
+  check(fremd, 'Andere Datei abgelegt: abgefangen, keine Prüfung');
+  check(errors.length === before, 'Berichtsheft-PDF ohne Konsolenfehler');
+}
+
 if (errors.length) {
   console.log('\n──── Konsolenfehler ────');
   [...new Set(errors)].forEach(e => console.log('  ' + e));

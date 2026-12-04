@@ -12460,7 +12460,7 @@ Informationen zum Schutz personenbezogener Daten finden Sie auf unserer Internet
   },
   closeModal(fromPopstate = false) {
     document.getElementById('modalOverlay').classList.remove('active');
-    { const mc = document.getElementById('modalContent'); if (mc && mc.classList) { mc.classList.remove('modal-brief'); mc.classList.remove('kt-dialog'); } }
+    { const mc = document.getElementById('modalContent'); if (mc && mc.classList) { mc.classList.remove('modal-brief'); mc.classList.remove('kt-dialog'); mc.classList.remove('hp-dialog'); } }
     // Fokus zurück zum auslösenden Element
     this._modalHatFokus = false;
     const zurueck = this._modalVorherFokus; this._modalVorherFokus = null;

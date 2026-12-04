@@ -1,7 +1,7 @@
 // ═══════════════════════════════════════════════════════════════════
 //  Phasen (Ausbildungsverlauf): Phasen-Mathematik (Enden, Vertragsende,
 //  pauschale Fehltage, Konflikte, Validierung), Speicherung, Editor-Fenster;
-//  Kern ohne Tarife, Vergütung, Dashboard, Datei-Upload und pdf.js
+//  Kern ohne Tarife, Vergütung, Dashboard und Datei-Upload
 //  Ausführen:  node tests/phasen-test.mjs
 // ═══════════════════════════════════════════════════════════════════
 import vm from 'node:vm';
@@ -98,10 +98,10 @@ console.log('══ Editor-Fenster ══');
 console.log('══ Entfernte Bestandteile ══');
 {
   check(!/Tarif|BERUFE|Verguetung|urlaub/i.test(PHASEN_SRC.split('\n').slice(10).join('\n')), 'phasen.js ohne Tarif, Vergütung, Urlaub');
-  for (const f of ['src/js/modules/azubi-rechner.js', 'src/js/modules/azubi-dashboard.js', 'src/js/modules/blockplan-analyzer.js', 'src/js/modules/llm-helper.js', 'libs/pdf.min.js', 'libs/pdf.worker.min.js']) check(!fs.existsSync(path.join(ROOT, f)), 'entfernt: ' + f);
+  for (const f of ['src/js/modules/azubi-rechner.js', 'src/js/modules/azubi-dashboard.js', 'src/js/modules/blockplan-analyzer.js', 'src/js/modules/llm-helper.js']) check(!fs.existsSync(path.join(ROOT, f)), 'entfernt: ' + f);
   check(!/AzubiRechner|AzubiDashboard|_loadCustomTarife/.test(APP_SRC) && /statsEnabled\(\)/.test(APP_SRC), 'Kern ohne Rechner und Dashboard, Statistik-Schalter im Kern');
   const html = read('index.html'), build = read('build.sh'), views = read('src/js/modules/views.js'), imp = read('src/js/modules/import-handler.js');
-  check(/phasen\.js/.test(html) && /phasen\.js/.test(build) && !/pdf\.min|pdfjs|azubi-rechner|azubi-dashboard|llm-helper|blockplan-analyzer/.test(html + build), 'index.html und build.sh: phasen.js statt Rechner, Dashboard, Hüllen und pdf.js');
+  check(/phasen\.js/.test(html) && /phasen\.js/.test(build) && !/azubi-rechner|azubi-dashboard|llm-helper|blockplan-analyzer/.test(html + build) && !/<script[^>]*src="libs\/pdf/.test(html), 'index.html und build.sh: phasen.js statt Rechner, Dashboard und Hüllen; pdf.js (nur für die Berichtsheft-PDF-Prüfung) lädt nicht beim Start');
   check(!/Tariflöhne|openTarifModal|AzubiDashboard/.test(views) && /App\.statsEnabled\(\)/.test(views) && /Geschlechterquote/.test(views), 'Einstellungen ohne Tarif-Karte, Statistiken bleiben');
   check(!/Beruf \(Tarif\)|mSBerufId|beruf_id=\?/.test(imp) && /Phasen\.editor\(/.test(imp), 'Bearbeiten-Fenster ohne Tarif, mit Ausbildungsverlauf');
   const akte = read('src/js/modules/schueler-akte.js');
