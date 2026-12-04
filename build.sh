@@ -36,6 +36,10 @@ LIBS=(
   "libs/chart.umd.min.js"
 )
 WASM_FILE="libs/sql-wasm.wasm"
+# PDF-Leser (pdf.js) für die automatische Prüfung digitaler Berichtshefte: liegt als
+# Text in der Seite und wird erst geladen, wenn eine PDF abgelegt wird (heft-pdf.js)
+PDF_KERN="libs/pdf.min.js"
+PDF_WORKER="libs/pdf.worker.min.js"
 FONT_FILES=(
   "fonts/BaWueSansWeb-Regular.woff2"
   "fonts/BaWueSansWeb-RegularItalic.woff2"
@@ -78,11 +82,12 @@ APP_MODULES=(
   "src/js/modules/sammel.js"
   "src/js/modules/db-tools.js"
   "src/js/modules/konsole.js"
+  "src/js/modules/heft-pdf.js"
 )
 
 # Prüfe ob alle Dateien existieren
 MISSING=0
-for f in "$CSS_FILE" "${LIBS[@]}" "$WASM_FILE" "${FONT_FILES[@]}" "${LOGO_FILES[@]}" "${APP_MODULES[@]}"; do
+for f in "$CSS_FILE" "${LIBS[@]}" "$WASM_FILE" "$PDF_KERN" "$PDF_WORKER" "${FONT_FILES[@]}" "${LOGO_FILES[@]}" "${APP_MODULES[@]}"; do
   if [ ! -f "$f" ]; then
     echo "  FEHLT: $f"
     MISSING=1
@@ -97,7 +102,7 @@ fi
 echo "  Libraries:  ${#LIBS[@]} Dateien"
 echo "  App-Module: ${#APP_MODULES[@]} Dateien"
 echo "  WASM:       $(du -h "$WASM_FILE" | cut -f1)"
-echo "  PDF-Worker: $(du -h | cut -f1)"
+echo "  PDF-Leser:  $(du -ch "$PDF_KERN" "$PDF_WORKER" | tail -1 | cut -f1)"
 echo ""
 
 {
@@ -179,6 +184,15 @@ FONTS
           gsub(/assets\/logo\/rpf-logo\.png/, "data:image/png;base64," pos);
           print }'
   rm -f "$OUTPUT.logo-pos.b64" "$OUTPUT.logo-neg.b64"
+
+  # ── PDF-Leser als Text (wird nicht ausgeführt, bis HeftPdf ihn braucht) ──
+  for teil in "bhkPdfKern:$PDF_KERN" "bhkPdfWorker:$PDF_WORKER"; do
+    if grep -qi '</script' "${teil#*:}"; then echo "Abbruch: ${teil#*:} enthält </script" >&2; exit 1; fi
+    echo "<script type=\"text/plain\" id=\"${teil%%:*}\">"
+    cat "${teil#*:}"
+    echo ""
+    echo "</script>"
+  done
 
   # ── Embed App Modules ──
   echo "<script>"

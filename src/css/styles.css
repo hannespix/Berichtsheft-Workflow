@@ -1820,3 +1820,74 @@ body.dark-mode .aktionen-menue .menue-liste { background: var(--clr-white); bord
 .sm-bleibt { font-size: 12px; font-weight: 700; color: var(--clr-forest); min-width: 44px; text-align: right; }
 .sm-vorschau { margin-top: 10px; padding: 10px 12px; background: var(--clr-warm); border-radius: var(--radius); font-size: 13px; line-height: 1.6; }
 .sm-warn { color: var(--clr-amber); font-weight: 600; }
+
+/* ══════════════════════════════════════════════════════════════
+   Berichtsheft-PDF automatisch prüfen (heft-pdf.js)
+   ══════════════════════════════════════════════════════════════ */
+/* Ablagefläche: beim Ziehen einer Datei über das Fenster */
+body.hp-ziehen::after {
+  content: 'Berichtsheft-PDF hier ablegen – es wird automatisch geprüft';
+  position: fixed; inset: 12px; z-index: 900; pointer-events: none;
+  display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px;
+  font-family: var(--font-display); font-size: 22px; color: var(--clr-text);
+  background: var(--clr-gelb-soft); border: 3px dashed var(--clr-forest); border-radius: var(--radius-gross); opacity: 0.94;
+}
+.heft-pdf { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 8px; font-size: 13px; }
+.hp-leise { color: var(--clr-text-light); font-size: 12px; }
+.hp-label { display: block; font-weight: 600; font-size: 13px; margin-bottom: 4px; }
+.hp-warn, .hp-hinweis { margin: 8px 0; padding: 8px 12px; font-size: 13px; line-height: 1.45; border-left: 4px solid var(--clr-red); background: var(--clr-red-light); color: var(--clr-text); }
+.hp-hinweis { border-left-color: var(--clr-forest); background: var(--clr-warm); }
+.hp-ok { color: var(--clr-green); font-weight: 600; }
+.hp-fehlt { color: var(--clr-red); font-weight: 600; font-size: 13px; }
+/* Zuordnung: Azubi wählen */
+.hp-wahl { margin-top: 6px; max-height: 240px; overflow-y: auto; border: 1px solid var(--clr-sand); border-radius: 6px; }
+.hp-wahl-zeile { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; font-size: 13px; cursor: pointer; border-bottom: 1px solid var(--clr-sand); }
+.hp-wahl-zeile:last-child { border-bottom: 0; }
+.hp-wahl-zeile.an { background: var(--clr-gelb-soft); }
+.hp-wahl-zeile input { margin-top: 3px; }
+/* Vorschau */
+.modal.hp-dialog { max-width: 1040px; width: 96%; }
+.hp-kopf { font-size: 14px; line-height: 1.45; margin-bottom: 8px; }
+.hp-rahmen { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; margin: 10px 0; padding: 10px 12px; background: var(--clr-warm); border-radius: 6px; font-size: 13px; }
+.hp-rahmen label { display: inline-flex; align-items: center; gap: 6px; }
+.hp-rahmen input[type="date"] { width: auto; padding: 3px 6px; font-size: 13px; }
+.hp-haken { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+.hp-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
+.hp-chip { display: inline-flex; align-items: baseline; gap: 5px; padding: 4px 10px; border-radius: 14px; font-size: 13px; background: var(--clr-warm); border: 1px solid var(--clr-sand); color: var(--clr-text); }
+.hp-chip strong { font-size: 15px; }
+.hp-chip--ok { background: var(--clr-green-light); border-color: var(--clr-green); }
+.hp-chip--mangel { background: var(--clr-red-light); border-color: var(--clr-red); }
+.hp-chip--teil { background: var(--clr-amber-light); border-color: var(--clr-amber); }
+.hp-leiste { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 6px 0; font-size: 13px; font-weight: 600; }
+.hp-leiste .hp-legende { font-weight: 400; margin-left: auto; }
+.hp-legende sup { font-size: 12px; vertical-align: baseline; }
+.hp-tabelle-rahmen { max-height: 42vh; overflow-y: auto; border: 1px solid var(--clr-sand); border-radius: 6px; }
+.hp-tabelle { margin: 0; }
+.hp-tabelle th { position: sticky; top: 0; z-index: 1; font-size: 12px; }
+.hp-tabelle td { vertical-align: middle; padding: 6px 10px; font-size: 13px; }
+.hp-tabelle tr.hp-gleich td { background: var(--clr-cream); }
+.hp-tabelle tr.hp-ohne td { opacity: 0.7; }
+.hp-kw { white-space: nowrap; line-height: 1.25; }
+.hp-tage { white-space: nowrap; }
+.hp-tag { display: inline-flex; flex-direction: column; align-items: center; justify-content: center; position: relative; width: 34px; height: 36px; margin-right: 3px; border-radius: 5px; font-size: 14px; font-weight: 600; line-height: 1.1; cursor: help;
+  background: var(--clr-green-light); color: var(--clr-text); border: 1px solid var(--clr-green); }
+.hp-tag-n { font-size: 12px; font-weight: 400; color: var(--clr-text-light); }
+.hp-tag sup { position: absolute; top: 0; right: 2px; font-size: 12px; color: var(--clr-red); }
+.hp-tag--schule, .hp-tag--ueberb { background: var(--clr-blue-light); border-color: var(--clr-blue); }
+.hp-tag--urlaub, .hp-tag--feiertag, .hp-tag--aus { background: var(--clr-warm); border-color: var(--clr-sage-light); }
+.hp-tag--krank, .hp-tag--teil { background: var(--clr-amber-light); border-color: var(--clr-amber); }
+.hp-tag--mangel, .hp-tag--leer { background: var(--clr-red-light); border-color: var(--clr-red); }
+.hp-codes { white-space: nowrap; }
+.hp-code { min-width: 28px; height: 28px; margin-right: 3px; padding: 0 4px; border-radius: 5px; border: 1px solid var(--clr-sage-light); background: var(--clr-white); color: var(--clr-text-light); font-size: 13px; font-weight: 600; cursor: pointer; }
+.hp-code.an { background: var(--clr-red); border-color: var(--clr-red); color: #fff; }
+body.dark-mode .hp-code.an { color: #1F1D1B; }
+.hp-code:focus-visible, .hp-fehl input:focus-visible { outline: 3px solid var(--clr-gelb); outline-offset: 1px; }
+.hp-fehl { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; font-size: 13px; font-weight: 600; color: var(--clr-text-light); }
+.hp-fehl input { width: 44px; height: 28px; padding: 2px 4px; font-size: 13px; border: 1px solid var(--clr-sage-light); border-radius: 5px; background: var(--clr-white); color: var(--clr-text); }
+.hp-grund { line-height: 1.4; min-width: 220px; }
+.hp-zusatz { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+@media (max-width: 720px) {
+  .hp-leiste .hp-legende { margin-left: 0; }
+  .hp-tabelle-rahmen { max-height: none; }
+}
+@media print { body.hp-ziehen::after { display: none; } }

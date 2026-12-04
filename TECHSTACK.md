@@ -40,8 +40,8 @@
 | **SheetJS (xlsx)** | Excel-Export | ~400KB | .xlsx Erzeugung ohne Server |
 | **jsPDF** + autoTable | PDF-Erzeugung | ~300KB | DIN A4 PDFs direkt im Browser |
 | **PizZip + docxtemplater** | Word/DOCX-Templates | ~200KB | Serienbriefe mit Platzhaltern |
+| **pdf.js** 3.11 (Mozilla, Apache-2.0) | PDF lesen | ~1,4 MB | Liest eingesandte Berichtsheft-PDFs (`heft-pdf.js`); liegt als Text in der HTML-Datei und wird erst beim Ablegen einer PDF gestartet |
 | **FileSaver.js** | Datei-Download | ~5KB | Cross-Browser Blob-Download |
-| **pdf.js** | PDF-Lesen/Analyse | ~1.1MB | Blockplan-PDFs einlesen |
 | **Chart.js** | Diagramme | ~200KB | Einfache, responsive Charts |
 
 **Alle Libraries liegen als einzelne Dateien in `libs/`** — kein CDN, kein Internet noetig.

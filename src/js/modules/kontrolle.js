@@ -2339,6 +2339,10 @@ const KontrolleHandler = {
           <select id="keHeftForm" class="form-control ueb-heft${ke.heft_form ? ' ueb-heft--' + App.heftForm(ke.heft_form) : ''}" data-field="heft_form" onchange="KontrolleHandler.saveField('heft_form', this.value); this.className='form-control ueb-heft' + (this.value ? ' ueb-heft--' + this.value : '')">${App.HEFT_FORMEN.map(([k, l]) => `<option value="${k}" ${App.heftForm(ke.heft_form) === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
           <input type="text" id="keHeftNotiz" class="form-control" maxlength="${App.HEFT_NOTIZ_MAX}" value="${esc(ke.heft_notiz || '')}" placeholder="Notiz für die Übersicht (intern)" autocomplete="off" onchange="KontrolleHandler.saveField('heft_notiz', this.value)" aria-label="Notiz für die Übersicht – intern, steht nicht auf dem Bogen" title="Kurze interne Notiz, erscheint in der Übersicht des Termins – nicht auf dem Bogen, nicht an den Betrieb">
         </div>
+        <div class="heft-pdf">
+          <button type="button" class="btn btn-sm btn-secondary" onclick="HeftPdf.waehlen()" title="Per E-Mail eingesandtes Berichtsheft (PDF) automatisch prüfen: Tagesberichte, Wetter, Berufsschulthemen und Krankheitstage je Woche. Die Datei lässt sich auch einfach ins Fenster ziehen.">▤ Berichtsheft-PDF prüfen …</button>
+          <span class="hp-leise">oder die PDF ins Fenster ziehen</span>
+        </div>
       </div>
 
       <!-- Teil 1 des Berichtshefts: aufsteigend nach Nummern wie im Register -->
@@ -2561,6 +2565,8 @@ const KontrolleHandler = {
     // die erste ungeprüfte aktive KW. Bei Kollegen-Sperre gar nicht.
     // Ergebnisleiste: Bemerkung auf Textgröße bzw. gemerkte Höhe, Griff verdrahten
     try { this._leisteInit(); } catch(e) {}
+    // Abgelegtes Berichtsheft (PDF) wartet auf genau diese Einzelansicht
+    try { if (typeof HeftPdf !== 'undefined') HeftPdf.nachRender(); } catch(e) {}
     setTimeout(() => {
       if (this.currentLock) return;
       const c = (fokusVorher && document.querySelector(`.kw-cell[data-aj="${fokusVorher.aj}"][data-kw="${fokusVorher.kw}"]`))
