@@ -8037,7 +8037,7 @@ const App = {
   // Programmstand: build.sh setzt hier den Zeitpunkt des Builds ein. Zwei
   // Rechner mit verschiedenen Ständen der HTML-Datei sehen sich sonst nie an –
   // die Kennung steht im Zustandsbild und unter Wartung → Verbindung.
-  BUILD: '2026-12-03 14:09 UTC',
+  BUILD: '2026-12-04 09:12 UTC',
   db: null,
   dbFileHandle: null,
   dbLastModified: null,
@@ -38243,14 +38243,18 @@ const VersandPaket = {
   ORDNER: 'Versand',
   KENNUNG: 'BHK-VERSAND',
   FORMAT: 1,
-  MAKRO_FASSUNG: 1,
+  MAKRO_FASSUNG: 2,
   PROBE_MAX: 3,
-  // Windows (und damit VBA und Outlook) erlaubt höchstens 260 Zeichen je Pfad:
-  // Netzlaufwerk + Versand + Paket + Ordner der E-Mail + Anhang. Deshalb kurze
-  // Ordnernamen und Anhänge mit höchstens ANHANG_MAX Zeichen.
-  ANHANG_MAX: 90,
+  // Windows (und damit Chrome, VBA und Outlook) erlaubt höchstens 260 Zeichen
+  // je Pfad: Netzlaufwerk + Versand + Paket + Ordner der E-Mail + Datei. Der
+  // Arbeitsordner liegt in der Praxis schon 130 Zeichen tief (Feldfall: das
+  // Schreiben brach mit „file or directory could not be found“ ab). Deshalb
+  // heißen Anhänge IM PAKET nur a1.pdf, a2.pdf …; ihren richtigen Namen nennt
+  // die Liste anhang.txt im Ordner der E-Mail – das Makro kopiert sie unter
+  // diesem Namen in den TEMP-Ordner und hängt sie von dort an.
+  ANHANG_MAX: 120,        // Name des Anhangs in der E-Mail
   ORDNER_NAME_MAX: 12,
-  PFAD_MAX: 250,
+  PFAD_MAX: 255,
   MAKRO_DATEI: 'Makro_BerichtsheftVersand.txt',
   _stand: {},
   _laeuft: false,
@@ -38286,7 +38290,13 @@ const VersandPaket = {
     return m ? `${m[3]}.${m[2]}. ${m[4]}:${m[5]}` : String(t || '');
   },
 
-  // Dateiname eines Anhangs im Paket: ohne Umlaute, höchstens ANHANG_MAX
+  // Termin im Paketnamen: kleine Kennungen wie sie sind, die langen (16 Ziffern,
+  // App.newId) zur Basis 36 mit „x“ davor – kürzt den Pfad um sechs Zeichen
+  terminKennung(id) {
+    const n = Number(id);
+    return Number.isSafeInteger(n) && n >= 1e6 ? 'x' + n.toString(36) : String(id);
+  },
+  // Name eines Anhangs in der E-Mail: ohne Umlaute, höchstens ANHANG_MAX
   // Zeichen – Anfang (Ergebnis, Name) und Ende (Datum) bleiben stehen
   kurzName(name) {
     const n = App.emlAnhangName(name);
@@ -38353,19 +38363,21 @@ const VersandPaket = {
     mails.forEach((m, i) => {
       m.nr = String(i + 1).padStart(3, '0');
       m.ordner = `${m.nr}_${m.art}_${(App.safeFilename(m.name) || 'x').slice(0, this.ORDNER_NAME_MAX).replace(/[_.-]+$/, '') || 'x'}`;
-      // Anhänge mit eindeutigem Namen (zwei Azubis gleichen Namens im selben Betrieb)
-      const namen = new Set(['mail.htm', 'mail.txt']);
-      m.dateien = (m.anhaenge || []).map(a => {
+      // Anhänge: im Paket a1.pdf, a2.pdf … (kurzer Pfad), in der E-Mail mit ihrem
+      // richtigen, eindeutigen Namen (zwei Azubis gleichen Namens im selben Betrieb)
+      const namen = new Set();
+      m.dateien = (m.anhaenge || []).map((a, k0) => {
         const basis = this.kurzName(a.name);
         let n = basis, k = 2;
         while (namen.has(n.toLowerCase())) n = basis.replace(/(\.[A-Za-z0-9]+)$/, `_${k++}$1`);
         namen.add(n.toLowerCase());
-        return { name: n, bytes: a.bytes };
+        const endung = (n.match(/\.([A-Za-z0-9]+)$/) || [null, 'pdf'])[1].toLowerCase();
+        return { datei: `a${k0 + 1}.${endung}`, name: n, bytes: a.bytes };
       });
     });
     return {
       // ohne Schule im Namen (Pfadlänge) – sie steht als TITEL in der Liste
-      name: `${this._stempel(jetzt)}_T${d.terminId}${opts.probe ? '_Probe' : ''}`,
+      name: `${this._stempel(jetzt)}_T${this.terminKennung(d.terminId)}${opts.probe ? '_Probe' : ''}`,
       titel: `${d.t.ctx.schule} – ${d.t.ctx.datum}${opts.probe ? ' (Probelauf – geht nur an Sie)' : ''}`,
       modus: opts.entwurf ? 'ENTWURF' : 'SENDEN', probe: !!opts.probe, terminId: d.terminId,
       antwort: (App.antwortEmail && App.antwortEmail()) || '', von: App.currentUser || '', zeit: jetzt,
@@ -38389,7 +38401,9 @@ const VersandPaket = {
     p.mails.forEach(m => {
       liste.push({ ordner: m.ordner, name: 'mail.htm', bytes: this.utf16(m.html || '') });
       liste.push({ ordner: m.ordner, name: 'mail.txt', bytes: this.utf16(String(m.text || '').replace(/\r?\n/g, '\r\n')) });
-      m.dateien.forEach(a => liste.push({ ordner: m.ordner, name: a.name, bytes: a.bytes }));
+      m.dateien.forEach(a => liste.push({ ordner: m.ordner, name: a.datei, bytes: a.bytes }));
+      // Datei im Paket <Tab> Name in der E-Mail
+      if (m.dateien.length) liste.push({ ordner: m.ordner, name: 'anhang.txt', bytes: this.utf16(m.dateien.map(a => this._feld(a.datei) + '\t' + this._feld(a.name)).join('\r\n') + '\r\n') });
     });
     liste.push({ ordner: '', name: 'versand.txt', bytes: this.utf16(this.manifest(p)) });
     return liste;
@@ -38413,7 +38427,7 @@ const VersandPaket = {
   // Längster Pfad innerhalb des Ordners „Versand“ (Zeichen)
   laengsterPfad(p) {
     let max = 0;
-    p.mails.forEach(m => ['mail.htm', ...m.dateien.map(a => a.name)].forEach(n => { max = Math.max(max, p.name.length + 1 + m.ordner.length + 1 + n.length); }));
+    p.mails.forEach(m => ['anhang.txt', ...m.dateien.map(a => a.datei)].forEach(n => { max = Math.max(max, p.name.length + 1 + m.ordner.length + 1 + n.length); }));
     return max;
   },
   async schreiben(p, basis, fortschritt) {
@@ -38425,7 +38439,14 @@ const VersandPaket = {
         if (f.ordner !== letzter) { unter = await dir.getDirectoryHandle(f.ordner, { create: true }); letzter = f.ordner; i++; if (fortschritt) fortschritt(i, p.mails.length); }
         ziel = unter;
       }
-      await this._schreibe(ziel, f.name, f.bytes);
+      try { await this._schreibe(ziel, f.name, f.bytes); }
+      catch(e) {
+        // Welche Datei, wie lang der Pfad – sonst bleibt nur die Meldung des Browsers
+        const rel = `${p.name}/${f.ordner ? f.ordner + '/' : ''}${f.name}`;
+        const fehler = new Error(`${(e && e.message) || e} (Datei „${rel}“, ${rel.length} Zeichen im Ordner „${this.ORDNER}“)`);
+        fehler.name = (e && e.name) || 'Error'; fehler.datei = rel;
+        throw fehler;
+      }
     }
     return dir;
   },
@@ -38473,8 +38494,9 @@ const VersandPaket = {
   async standLaden(terminId) {
     const stand = { pakete: [], status: {} };
     const basis = await this._basis(false); if (!basis || !basis.entries) return stand;
+    const kennung = this.terminKennung(terminId);
     for await (const [name, h] of basis.entries()) {
-      if (!h || h.kind !== 'directory' || !(name.endsWith(`_T${terminId}`) || name.includes(`_T${terminId}_`))) continue;
+      if (!h || h.kind !== 'directory' || !(name.endsWith(`_T${kennung}`) || name.includes(`_T${kennung}_`))) continue;
       let p = null;
       try { p = await this._paketLesen(name, h); } catch(e) { console.warn('Versandpaket nicht lesbar:', name, e); }
       if (p && (p.terminId == null || p.terminId === Number(terminId))) stand.pakete.push(p);
@@ -38581,9 +38603,10 @@ const VersandPaket = {
     if (probe) { probeAn = opts.probeAn || await this._probeAdresse(); if (!probeAn) return null; }
     const entwurf = opts.entwurf != null ? !!opts.entwurf : this.nurEntwurf();
     this._laeuft = true;
-    let p = null, inOrdner = false;
+    let p = null, inOrdner = false, basis = null, angefangen = false;
+    const ort = this.pfadHinweis();
     try {
-      const basis = await this._basis(true);
+      basis = await this._basis(true);
       const stand = basis ? await this.standLaden(d.terminId) : { pakete: [], status: {} };
       const schon = new Set();
       if (!probe && !opts.alle) Object.keys(stand.status).forEach(k => { const s = stand.status[k]; if (s.status === 'OK' || s.status === 'ENTWURF') schon.add(k); });
@@ -38597,12 +38620,17 @@ const VersandPaket = {
         p = this.paket({ entwurf, jetzt: opts.jetzt });
       }
       if (!p.mails.length) { App.toast('Kein Betrieb und kein Azubi mit E-Mail-Adresse', 'warning'); return null; }
+      if (basis && ort && ort.length + 1 + this.laengsterPfad(p) > this.PFAD_MAX) {
+        App.toast(`Der Arbeitsordner liegt zu tief im Netzlaufwerk: Pfade im Versandpaket wären ${ort.length + 1 + this.laengsterPfad(p)} Zeichen lang, Windows erlaubt ${this.PFAD_MAX}. Abhilfe: den Arbeitsordner weiter oben ablegen oder kürzer benennen.`, 'error', 20000);
+        return null;
+      }
       if (basis) {
         // Ältere offene Pakete derselben Art ersetzen – sonst gingen E-Mails doppelt hinaus
         for (const alt of stand.pakete) {
           if (alt.verworfen || alt.probe !== probe || !alt.offen) continue;
           try { await this._schreibe(alt.handle, 'verworfen.txt', this.utf8(`ersetzt durch ${p.name}\r\n`)); } catch(e) { console.warn('Altes Versandpaket nicht verworfen:', e); }
         }
+        angefangen = true;
         const lauf = () => this.schreiben(p, basis, (i, n) => App.ladeText(`Versandpaket: E-Mail ${i} von ${n} …`));
         if (typeof BhkSpur !== 'undefined') await BhkSpur.messen('versand', 'Versandpaket schreiben', lauf, { info: `${p.mails.length} E-Mails` });
         else await lauf();
@@ -38614,15 +38642,17 @@ const VersandPaket = {
       }
     } catch(e) {
       console.warn('Versandpaket:', e);
-      App.toast('Das Versandpaket wurde nicht vollständig geschrieben: ' + (e.message || e) + ' – bitte noch einmal versuchen. Outlook sendet aus einem unvollständigen Paket nichts.', 'error', 15000);
+      // Das eigene, halb geschriebene Paket wieder wegräumen (das Makro sähe es ohnehin nicht)
+      if (angefangen && !inOrdner && basis && p && basis.removeEntry) { try { await basis.removeEntry(p.name, { recursive: true }); } catch(e2) {} }
+      const lang = e && e.name === 'NotFoundError' && e.datei
+        ? ` Häufigste Ursache: der Pfad ist zu lang (Windows erlaubt 260 Zeichen${ort ? `, hier ${ort.length + 1 + e.datei.length}` : ''}).` : '';
+      App.toast('Das Versandpaket wurde nicht vollständig geschrieben: ' + (e.message || e) + '.' + lang + ' Bitte noch einmal versuchen. Outlook sendet aus einem unvollständigen Paket nichts.', 'error', 20000);
       return null;
     } finally { this._laeuft = false; try { App.hideLoading(); } catch(e) {} }
     const was = probe ? `Probelauf: ${p.mails.length} E-Mail(s) an ${probeAn}` : `${p.mails.length} E-Mail(s)${p.uebersprungen ? ` (${p.uebersprungen} schon gesendete ausgelassen)` : ''}`;
     App.toast(inOrdner
       ? `Versandpaket geschrieben – ${was}. Jetzt in Outlook: Alt+F8 → „BerichtsheftVersand“ → Ausführen.`
       : `Versandpaket als ZIP – ${was}. In den Ordner „Versand“ des Arbeitsordners entpacken, dann in Outlook das Makro starten.`, 'success', 15000);
-    const ort = this.pfadHinweis();
-    if (inOrdner && ort && ort.length + 1 + this.laengsterPfad(p) > this.PFAD_MAX) App.toast(`Der Arbeitsordner liegt sehr tief im Netzlaufwerk: einzelne Pfade im Versandpaket sind länger als ${this.PFAD_MAX} Zeichen. Outlook kann solche Anhänge nicht lesen – das Makro meldet diese E-Mails dann als Fehler. Abhilfe: das Netzlaufwerk mit einem Laufwerksbuchstaben verbinden und dem Makro diesen kurzen Pfad nennen (Makro „BerichtsheftVersandOrdner“).`, 'warning', 20000);
     if (p.fehlend.length) App.toast(`Bogen nicht erzeugt für: ${p.fehlend.join(', ')} – diese E-Mails gehen ohne den Bogen hinaus.`, 'warning', 15000);
     if (inOrdner) await this.aktualisieren(true);
     return p;
@@ -38694,7 +38724,8 @@ const VersandPaket = {
       'Berichtsheftkontrolle – Serienversand über Outlook',
       '',
       'In diesem Ordner liegen die Versandpakete: je Termin ein Unterordner, darin je Empfänger ein Ordner',
-      'mit dem Text der E-Mail und nur seinen eigenen Anhängen. Bitte nichts umbenennen.',
+      'mit dem Text der E-Mail und nur seinen eigenen Anhängen (a1.pdf …; ihr Name in der E-Mail steht in anhang.txt).',
+      'Bitte nichts umbenennen.',
       '',
       'Einmalig einrichten (klassisches Outlook):',
       '1. In Outlook Alt+F11 drücken (Makro-Editor).',
@@ -38727,7 +38758,7 @@ const VersandPaket = {
         <details style="margin-bottom:8px"><summary>Outlook meldet „Makros sind deaktiviert“ oder es passiert nichts</summary>
           <div style="padding:6px 0">Datei → Optionen → Trust Center → Einstellungen für das Trust Center → Makroeinstellungen → „Benachrichtigungen für alle Makros“, dann Outlook neu starten und beim Start „Makros aktivieren“ wählen. Ist die Einstellung gesperrt, hat die IT Makros in Outlook abgeschaltet. Dann dasselbe in <strong>Excel</strong> versuchen (Alt+F11 → Einfügen → Modul → einfügen, Datei als „Excel-Arbeitsmappe mit Makros (.xlsm)“ speichern, Alt+F8) – das Makro steuert Outlook auch von dort. Geht beides nicht, bleibt der Weg über die Outlook-Entwürfe (ZIP).</div></details>
         <details style="margin-bottom:8px"><summary>Was das Makro tut</summary>
-          <div style="padding:6px 0">Es liest nur die Versandpakete aus dem Ordner „Versand“, legt je Empfänger eine E-Mail mit Text und Anhängen an, sendet sie (oder legt sie als Entwurf ab) und schreibt in das Paket zurück, was gesendet wurde. Antworten gehen an das Funktionspostfach (Antwortadresse). Es ändert nichts an vorhandenen E-Mails. Die Datei „${esc(this.MAKRO_DATEI)}“ mit demselben Text liegt nach dem ersten Paket auch im Ordner „Versand“.</div></details>
+          <div style="padding:6px 0">Es liest nur die Versandpakete aus dem Ordner „Versand“, legt je Empfänger eine E-Mail mit Text und Anhängen an, sendet sie (oder legt sie als Entwurf ab) und schreibt in das Paket zurück, was gesendet wurde. Antworten gehen an das Funktionspostfach (Antwortadresse). Anhänge liegen im Paket unter kurzen Namen (a1.pdf …); das Makro kopiert sie für einen Augenblick in den TEMP-Ordner des Rechners, um ihnen den richtigen Dateinamen zu geben, und löscht die Kopie sofort wieder. Es ändert nichts an vorhandenen E-Mails. Die Datei „${esc(this.MAKRO_DATEI)}“ mit demselben Text liegt nach dem ersten Paket auch im Ordner „Versand“.</div></details>
         <textarea id="versandMakro" class="form-control" readonly rows="8" style="font-family:Consolas,monospace;font-size:12px;white-space:pre" aria-label="Text des Makros">${esc(this.makroText())}</textarea>
       </div>`,
       `<button class="btn btn-secondary" onclick="App.closeModal()">Schließen</button>
@@ -38740,7 +38771,7 @@ const VersandPaket = {
   // sich so in jedes Modul einfügen, auch unter vorhandenen Code. Nur
   // Bordmittel von VBA (keine Verweise, kein FileSystemObject).
   MAKRO: String.raw`' ================================================================
-'  Berichtsheftkontrolle - Serienversand ueber Outlook (Fassung 1)
+'  Berichtsheftkontrolle - Serienversand ueber Outlook (Fassung 2)
 '
 '  Start:  Alt+F8  ->  BerichtsheftVersand  ->  Ausfuehren
 '
@@ -38844,7 +38875,7 @@ Public Sub BerichtsheftVersandOrdner()
 End Sub
 
 Private Function BhkFassung() As Long
-    BhkFassung = 1
+    BhkFassung = 2
 End Function
 
 Private Function BhkTitel() As String
@@ -39128,26 +39159,65 @@ Private Function BhkPaketSenden(ByVal ol As Object, ByVal pfad As String, ByRef 
     BhkPaketSenden = gut
 End Function
 
-' Eine E-Mail: Text, alle Dateien des Ordners als Anhang, senden oder ablegen.
+' Ordner fuer Zwischendateien: die Anhaenge liegen im Paket unter kurzen Namen
+' (a1.pdf ...) und bekommen hier fuer die E-Mail ihren richtigen Namen.
+Private Function BhkZwischenOrdner() As String
+    Dim p As String
+    p = Environ$("TEMP")
+    If p = "" Then p = Environ$("TMP")
+    If p = "" Then Err.Raise vbObjectError + 5, , "Kein Ordner für Zwischendateien (TEMP) gefunden"
+    If Right$(p, 1) <> "\" Then p = p & "\"
+    p = p & "Berichtsheft-Versand\"
+    If Not BhkIstOrdner(p) Then MkDir Left$(p, Len(p) - 1)
+    BhkZwischenOrdner = p
+End Function
+
+Private Sub BhkLoeschen(ByVal pfad As String)
+    On Error Resume Next
+    Kill pfad
+    Err.Clear
+    On Error GoTo 0
+End Sub
+
+Private Function BhkNameGueltig(ByVal n As String) As Boolean
+    BhkNameGueltig = (n <> "" And n <> "." And n <> ".." And InStr(n, "\") = 0 And InStr(n, "/") = 0 And InStr(n, ":") = 0)
+End Function
+
+' Eine E-Mail: Text, Anhaenge laut anhang.txt, senden oder ablegen.
 ' Rueckgabe "" = gelungen, sonst der Grund.
 Private Function BhkEineMail(ByVal ol As Object, ByVal ordner As String, ByVal an As String, ByVal betreff As String, _
         ByVal antwortAn As String, ByVal soll As Long, ByVal senden As Boolean) As String
-    Dim m As Object, datei As String, namen() As String, k As Long, j As Long
+    Dim m As Object, inhalt As String, zeilen() As String, t() As String
+    Dim quelle() As String, ziel() As String, k As Long, j As Long, zwischen As String
 
     Set m = Nothing
     On Error GoTo Schief
     If Trim$(an) = "" Then Err.Raise vbObjectError + 1, , "kein Empfänger"
     If Not BhkIstOrdner(ordner) Then Err.Raise vbObjectError + 2, , "Ordner fehlt: " & ordner
-    datei = Dir$(ordner & "*")
-    Do While datei <> ""
-        If LCase$(datei) <> "mail.htm" And LCase$(datei) <> "mail.txt" Then
-            ReDim Preserve namen(0 To k)
-            namen(k) = datei
-            k = k + 1
-        End If
-        datei = Dir$
-    Loop
-    If soll >= 0 And k <> soll Then Err.Raise vbObjectError + 2, , "Paket unvollständig: " & CStr(k) & " statt " & CStr(soll) & " Anhänge im Ordner"
+
+    ' anhang.txt: je Zeile  Datei im Paket <Tab> Name in der E-Mail
+    ReDim quelle(0 To 0)
+    ReDim ziel(0 To 0)
+    If BhkDateiDa(ordner & "anhang.txt") Then
+        inhalt = BhkLiesText(ordner & "anhang.txt")
+        zeilen = Split(inhalt, vbCrLf)
+        ReDim quelle(0 To UBound(zeilen) + 1)
+        ReDim ziel(0 To UBound(zeilen) + 1)
+        For j = 0 To UBound(zeilen)
+            t = Split(zeilen(j), vbTab)
+            If UBound(t) >= 1 Then
+                If Not BhkNameGueltig(t(0)) Or Not BhkNameGueltig(t(1)) Then Err.Raise vbObjectError + 2, , "Ungültiger Dateiname in anhang.txt"
+                quelle(k) = t(0)
+                ziel(k) = t(1)
+                k = k + 1
+            End If
+        Next j
+    End If
+    If soll >= 0 And k <> soll Then Err.Raise vbObjectError + 2, , "Paket unvollständig: " & CStr(k) & " statt " & CStr(soll) & " Anhänge in der Liste"
+    For j = 0 To k - 1
+        If Not BhkDateiDa(ordner & quelle(j)) Then Err.Raise vbObjectError + 2, , "Paket unvollständig: Anhang " & quelle(j) & " fehlt"
+    Next j
+    If k > 0 Then zwischen = BhkZwischenOrdner()
 
     Set m = ol.CreateItem(0)
     m.To = an
@@ -39158,7 +39228,9 @@ Private Function BhkEineMail(ByVal ol As Object, ByVal ordner As String, ByVal a
         m.Body = BhkLiesText(ordner & "mail.txt")
     End If
     For j = 0 To k - 1
-        m.Attachments.Add ordner & namen(j)
+        FileCopy ordner & quelle(j), zwischen & ziel(j)
+        m.Attachments.Add zwischen & ziel(j)
+        BhkLoeschen zwischen & ziel(j)
     Next j
     If antwortAn <> "" Then m.ReplyRecipients.Add antwortAn
     If senden Then
@@ -39171,6 +39243,9 @@ Private Function BhkEineMail(ByVal ol As Object, ByVal ordner As String, ByVal a
 Verwerfen:
     On Error Resume Next
     If Not m Is Nothing Then m.Close 1
+    For j = 0 To k - 1
+        If zwischen <> "" Then Kill zwischen & ziel(j)
+    Next j
     Err.Clear
     On Error GoTo 0
     Exit Function

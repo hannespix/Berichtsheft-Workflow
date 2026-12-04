@@ -73,6 +73,7 @@ const ordner = (name, pfad) => {
       const k = kinder.get(n); if (k.kind !== 'file') throw new Error('TypeMismatch'); return k;
     },
     async *entries() { for (const [n, h] of kinder) yield [n, h]; },
+    async removeEntry(n) { kinder.delete(n); },
   };
 };
 const datei = (name, pfad) => {
@@ -135,27 +136,36 @@ Workflows.emailBetriebIndividuell(900);
   const [b1, a1, a2, b2] = p.mails;
   check(b1.an === 'mail@example.org' && b1.schluessel === '21' && b1.typ === 'betrieb_maengel' && b1.wv.join() === '950', 'Betrieb: Adresse, Schlüssel, Vorlage und die offene Wiedervorlage für den Versandnachweis');
   check(b1.dateien.map(d => d.name).join() === 'BH-Durchsicht_Maengel_Azubi901.pdf,BH-Durchsicht_OK_Azubi902.pdf,Checkliste_Nacharbeit_0.pdf', 'Betrieb bekommt die Bögen ALLER seiner Azubis und die Checkliste');
+  check(b1.dateien.map(d => d.datei).join() === 'a1.pdf,a2.pdf,a3.pdf', 'Im Paket heißen die Anhänge kurz a1.pdf, a2.pdf … (Pfadlänge) – der richtige Name steht in anhang.txt');
   check(a1.an === 'erik.eins@example.org' && a1.schluessel === '901' && a1.dateien.length === 1 && a1.dateien[0].name === 'BH-Durchsicht_Maengel_Azubi901.pdf' && a1.wv.length === 0, 'Azubi bekommt NUR den eigenen Bogen');
   check(!/Zwei|Zoe/.test(a1.html + a1.text), 'In der E-Mail an den Azubi steht nichts über die Kollegin im selben Betrieb');
   check(a2.an === 'dora@example.org' && a2.dateien.length === 1 && a2.dateien[0].name === 'BH-Durchsicht_OK_Azubi903.pdf' && !p.mails.some(m => /Brief/.test(m.name)), 'Betrieb ohne E-Mail bekommt keine E-Mail (→ Brief); seine Azubi mit eigener Adresse bekommt ihre mit dem eigenen Bogen');
   check(b2.an === 'tanne@example.org' && b2.typ === 'betrieb_ok' && b2.wv.length === 0, 'Betrieb ohne Beanstandung: Bestätigung, kein Versandnachweis nötig');
   check(b1.ordner === '001_B_Gaertnerei_M' && /^002_A_Eins_Erik$/.test(a1.ordner), `Ordner je E-Mail, kurz gehalten: ${b1.ordner}, ${a1.ordner}`);
-  // Pfadlänge: lange Bogen-Namen werden gekürzt, Anfang (Ergebnis, Name) und Ende (Datum) bleiben
+  // Pfadlänge (Feldfall: Arbeitsordner 134 Zeichen tief, Schreiben brach mit „not found“ ab)
   const lang = 'BH-Durchsicht_Maengel_Haas_Stefan_Justus-von-Liebig-Schule_Baumschu._W2027___Gemüseba._S2026_20251112.pdf';
-  const kurz = VersandPaket.kurzName(lang);
-  check(kurz.length === 90 && /^BH-Durchsicht_Maengel_Haas_Stefan_Justus-von-Liebig-Schule/.test(kurz) && /_20251112\.pdf$/.test(kurz) && !/[^\x20-\x7E]/.test(kurz), `Langer Anhangsname auf 90 Zeichen: ${kurz}`);
+  check(VersandPaket.kurzName(lang) === lang.replace('ü', 'ue'), 'Üblicher langer Bogen-Name bleibt in der E-Mail vollständig (nur ohne Umlaut)');
+  const sehrLang = 'BH-Durchsicht_Maengel_Haas_Stefan_' + 'Sehr-lange-Schule_'.repeat(6) + '20251112.pdf';
+  const kurz = VersandPaket.kurzName(sehrLang);
+  check(kurz.length === 120 && /^BH-Durchsicht_Maengel_Haas_Stefan_/.test(kurz) && /_20251112\.pdf$/.test(kurz) && !/[^\x20-\x7E]/.test(kurz), `Überlanger Name auf 120 Zeichen, Anfang und Datum bleiben: …${kurz.slice(-30)}`);
   check(VersandPaket.kurzName('Checkliste_Nacharbeit_Gärtnerei_2026.pdf') === 'Checkliste_Nacharbeit_Gaertnerei_2026.pdf', 'Kurze Namen bleiben (nur ohne Umlaute)');
-  check(VersandPaket.laengsterPfad(p) === p.name.length + 1 + b1.ordner.length + 1 + 'BH-Durchsicht_Maengel_Azubi901.pdf'.length && VersandPaket.laengsterPfad(p) < 160, `Längster Pfad im Paket: ${VersandPaket.laengsterPfad(p)} Zeichen`);
+  check(VersandPaket.laengsterPfad(p) === p.name.length + 1 + b1.ordner.length + 1 + 'anhang.txt'.length && VersandPaket.laengsterPfad(p) <= 60, `Längster Pfad im Paket: ${VersandPaket.laengsterPfad(p)} Zeichen – unabhängig von den Namen der Anhänge`);
+  check(VersandPaket.terminKennung(900) === '900' && /^x[0-9a-z]{9,11}$/.test(VersandPaket.terminKennung(3592615384540673)) && VersandPaket.terminKennung(3592615384540673) !== VersandPaket.terminKennung(3592615384540674), `Lange Termin-Kennungen stehen kurz im Paketnamen: ${VersandPaket.terminKennung(3592615384540673)}`);
+  // Mit dem Pfad aus dem Feldfall bleibt alles weit unter der Grenze von Windows
+  const feld = 'P:\\Ausbildung Agrar\\Ausbildung Gärtner\\31B 8412.55-3 Azubi Gärtner\\07 Berichtsheft\\Berichtsheftkontrolle Workflow Pix_11_2026\\Versand';
+  const feldPaket = '2026-12-04_101502_T' + VersandPaket.terminKennung(3592615384540673) + '_Probe';
+  check(feld.length + 1 + feldPaket.length + 1 + b1.ordner.length + 1 + 'anhang.txt'.length < 220, `Feldfall: ${feld.length + 1 + feldPaket.length + 1 + b1.ordner.length + 1 + 'anhang.txt'.length} Zeichen statt über 260`);
   check(/<table/.test(b1.html) && /Sehr geehrte/.test(b1.text), 'HTML-Fassung mit Tabellen und Textfassung');
   const man = VersandPaket.manifest(p).split('\r\n');
-  check(man[0] === 'BHK-VERSAND\t1' && man[1] === 'MAKRO\t1' && /^TITEL\tBS Freiburg, Hauptstelle – 16\.09\.2026$/.test(man[2]) && man[3] === 'MODUS\tSENDEN', 'Kopf der Liste: Kennung, Makro-Fassung, Titel, Modus');
+  check(man[0] === 'BHK-VERSAND\t1' && man[1] === 'MAKRO\t2' && /^TITEL\tBS Freiburg, Hauptstelle – 16\.09\.2026$/.test(man[2]) && man[3] === 'MODUS\tSENDEN', 'Kopf der Liste: Kennung, Makro-Fassung, Titel, Modus');
   check(man.includes('ANTWORT\t' + App.antwortEmail()) && App.antwortEmail().includes('@'), 'Antwortadresse (Funktionspostfach) steht in der Liste');
   const zeile = man.find(z => z.startsWith('MAIL\t001')).split('\t');
   check(zeile.length === 10 && zeile[2] === b1.ordner && zeile[3] === 'mail@example.org' && zeile[5] === '3' && zeile[6] === 'B' && zeile[7] === '21' && zeile[8] === 'betrieb_maengel' && zeile[9] === '950', 'MAIL-Zeile: Nummer, Ordner, Empfänger, Betreff, Zahl der Anhänge, Art, Schlüssel, Vorlage, Wiedervorlagen');
   check(man.filter(z => z.startsWith('MAIL\t')).every(z => z.split('\t').length === 10), 'Jede MAIL-Zeile hat zehn Felder (kein Tabulator aus Betreff oder Name)');
   const d = VersandPaket.dateien(p);
   check(d[d.length - 1].name === 'versand.txt' && d[d.length - 1].ordner === '' && d.filter(x => x.name === 'versand.txt').length === 1, 'Die Liste versand.txt steht als LETZTE Datei – das Makro sieht kein halbes Paket');
-  check(d.filter(x => x.name === 'mail.htm').length === 4 && d.filter(x => x.name === 'mail.txt').length === 4 && d.length === 4 * 2 + 3 + 1 + 1 + 2 + 1, 'Je E-Mail mail.htm, mail.txt und die Anhänge');
+  check(d.filter(x => x.name === 'mail.htm').length === 4 && d.filter(x => x.name === 'mail.txt').length === 4 && d.filter(x => x.name === 'anhang.txt').length === 4 && d.length === 4 * 3 + 3 + 1 + 1 + 2 + 1, 'Je E-Mail mail.htm, mail.txt, die Anhänge und ihre Liste anhang.txt');
+  check(VersandPaket.text(d.find(x => x.ordner === b1.ordner && x.name === 'anhang.txt').bytes) === 'a1.pdf\tBH-Durchsicht_Maengel_Azubi901.pdf\r\na2.pdf\tBH-Durchsicht_OK_Azubi902.pdf\r\na3.pdf\tCheckliste_Nacharbeit_0.pdf\r\n', 'anhang.txt: Datei im Paket, Tabulator, Name in der E-Mail');
   check(/\r\n/.test(VersandPaket.text(d.find(x => x.name === 'mail.txt').bytes)) && !/[^\r]\n/.test(VersandPaket.text(d.find(x => x.name === 'mail.txt').bytes)), 'Textfassung mit Windows-Zeilenenden');
   // zwei Anhänge gleichen Namens bleiben beide erhalten
   const alt = sandbox.PDFExport.bogenBytes;
@@ -174,8 +184,8 @@ let erstes = null;
   const pk = pakete()[0].h;
   check([...pk._kinder.keys()].join() === [...erstes.mails.map(m => m.ordner), 'versand.txt'].join(), 'Je E-Mail ein Unterordner, dazu versand.txt');
   const o1 = pk._kinder.get(erstes.mails[0].ordner), o2 = pk._kinder.get(erstes.mails[1].ordner);
-  check([...o1._kinder.keys()].sort().join() === 'BH-Durchsicht_Maengel_Azubi901.pdf,BH-Durchsicht_OK_Azubi902.pdf,Checkliste_Nacharbeit_0.pdf,mail.htm,mail.txt', 'Ordner des Betriebs: Text und seine drei Anhänge');
-  check([...o2._kinder.keys()].sort().join() === 'BH-Durchsicht_Maengel_Azubi901.pdf,mail.htm,mail.txt' && o2._kinder.get('BH-Durchsicht_Maengel_Azubi901.pdf').bytes[4] === 901 % 256, 'Ordner des Azubis: Text und nur der eigene Bogen (Inhalt unverändert)');
+  check([...o1._kinder.keys()].sort().join() === 'a1.pdf,a2.pdf,a3.pdf,anhang.txt,mail.htm,mail.txt', 'Ordner des Betriebs: Text, seine drei Anhänge und ihre Liste');
+  check([...o2._kinder.keys()].sort().join() === 'a1.pdf,anhang.txt,mail.htm,mail.txt' && o2._kinder.get('a1.pdf').bytes[4] === 901 % 256 && text(o2._kinder.get('anhang.txt')) === 'a1.pdf\tBH-Durchsicht_Maengel_Azubi901.pdf\r\n', 'Ordner des Azubis: Text und nur der eigene Bogen (Inhalt unverändert)');
   const iManifest = schreibfolge.findIndex(x => x.endsWith('/versand.txt')), iLetzteMail = Math.max(...schreibfolge.map((x, i) => (/\/\d{3}_[AB]_/.test(x) ? i : -1)));
   check(iManifest > iLetzteMail, 'versand.txt wird nach allen E-Mail-Dateien geschrieben');
   check(/^BHK-VERSAND\t1\r\n/.test(text(pk._kinder.get('versand.txt'))) && pk._kinder.get('versand.txt').bytes[0] === 0xFF, 'versand.txt in UTF-16 mit Kennung');
@@ -276,9 +286,27 @@ console.log('══ Probelauf, Entwürfe, Fehler, ohne Ordner ══');
   const pf = await VersandPaket.erzeugen({ alle: true, jetzt: new Date(2026, 8, 20, 12, 0, 0) });
   schreibFehlerBei = null;
   const halb = pakete().find(x => x.n.startsWith('2026-09-20_120000'));
-  check(pf === null && toasts.some(t => t.t === 'error' && /nicht vollständig geschrieben/.test(t.m)) && halb && halb.h._kinder.get('versand.txt').bytes.length === 0, 'Bricht das Schreiben ab, bleibt die Liste leer – das Makro sendet aus diesem Ordner nichts');
+  check(pf === null && toasts.some(t => t.t === 'error' && /nicht vollständig geschrieben/.test(t.m) && /Datei „2026-09-20_120000_T900\/versand\.txt“/.test(t.m)) && !halb, 'Bricht das Schreiben ab, nennt die Meldung die Datei, und der halbe Ordner wird wieder entfernt');
   const stand = await VersandPaket.standLaden(900);
-  check(stand.pakete.length === anzahl && !stand.pakete.some(p => p.name === halb.n), 'Ein Ordner ohne gültige Liste zählt nicht als Paket');
+  check(stand.pakete.length === anzahl, 'Kein halbes Paket bleibt zurück');
+  // Browser meldet „nicht gefunden“ (zu langer Pfad): Hinweis auf die Ursache
+  toasts.length = 0;
+  {
+    // der erste Schreibversuch auf a1.pdf scheitert wie im Feldfall mit NotFoundError
+    const fehler = Object.assign(new Error('A requested file or directory could not be found at the time an operation was processed.'), { name: 'NotFoundError' });
+    const altSchreibe = VersandPaket._schreibe;
+    VersandPaket._schreibe = async function(dir, name, bytes) { if (name === 'a1.pdf') throw fehler; return altSchreibe.call(this, dir, name, bytes); };
+    sandbox.location = { protocol: 'file:', pathname: '/P:/Ausbildung/Berichtsheft/berichtsheftkontrolle.html', host: '' };
+    const pn = await VersandPaket.erzeugen({ alle: true, jetzt: new Date(2026, 8, 20, 12, 10, 0) });
+    VersandPaket._schreibe = altSchreibe; schreibFehlerBei = null;
+    check(pn === null && toasts.some(t => t.t === 'error' && /could not be found/.test(t.m) && /Pfad ist zu lang \(Windows erlaubt 260 Zeichen, hier \d+\)/.test(t.m)) && !pakete().some(x => x.n.startsWith('2026-09-20_121000')), 'Meldung „nicht gefunden“: Hinweis auf die Pfadlänge mit der tatsächlichen Zahl');
+    // Arbeitsordner so tief, dass selbst die kurzen Namen nicht passen: vorher abweisen
+    toasts.length = 0;
+    sandbox.location = { protocol: 'file:', pathname: '/P:/' + 'Sehr langer Ordnername/'.repeat(9) + 'berichtsheftkontrolle.html', host: '' };
+    const pt = await VersandPaket.erzeugen({ alle: true, jetzt: new Date(2026, 8, 20, 12, 20, 0) });
+    check(pt === null && toasts.some(t => t.t === 'error' && /zu tief im Netzlaufwerk/.test(t.m)) && !pakete().some(x => x.n.startsWith('2026-09-20_122000')), 'Liegt der Arbeitsordner zu tief, wird vor dem Schreiben abgewiesen – mit Abhilfe');
+    sandbox.location = { protocol: 'http:', pathname: '/', host: '' };
+  }
   // ENTWURF-Rückmeldung
   const pg = await VersandPaket.erzeugen({ alle: true, entwurf: true, jetzt: new Date(2026, 8, 20, 12, 30, 0) });
   (await pakete().find(x => x.n === pg.name).h.getFileHandle('gesendet.txt', { create: true })).bytes = VersandPaket.utf16('001\tENTWURF\t2026-09-20 12:31:00\t\r\n');
@@ -357,7 +385,9 @@ console.log('══ Makrotext (VBA) ══');
   check(/Left\$\(inhalt, 11\) <> "BHK-VERSAND"/.test(m) && /Case "MAIL"/.test(m) && /Case "MODUS"/.test(m) && /Case "ANTWORT"/.test(m) && /Case "MAKRO"/.test(m), 'Makro liest die Liste: Kennung, MAIL, MODUS, ANTWORT, MAKRO');
   check(/BhkDateiDa\(pfad & "verworfen\.txt"\)/.test(m) && /"gesendet\.txt"/.test(m) && /t\(1\) = "OK" Or t\(1\) = "ENTWURF"/.test(m), 'Übergeht verworfene Pakete und schon gesendete Nummern');
   check(/m\.To = an\b/.test(m) && !/\.CC\b|\.BCC\b/i.test(m), 'Genau ein Empfänger im Feld „An“ – kein CC, kein BCC');
-  check(/LCase\$\(datei\) <> "mail\.htm" And LCase\$\(datei\) <> "mail\.txt"/.test(m) && /k <> soll/.test(m), 'Anhänge = alle übrigen Dateien des Ordners; stimmt die Zahl nicht, wird nicht gesendet');
+  check(/BhkLiesText\(ordner & "anhang\.txt"\)/.test(m) && /k <> soll/.test(m) && /Anhang " & quelle\(j\) & " fehlt/.test(m), 'Anhänge laut anhang.txt; stimmt die Zahl nicht oder fehlt eine Datei, wird nicht gesendet');
+  check(/FileCopy ordner & quelle\(j\), zwischen & ziel\(j\)/.test(m) && /m\.Attachments\.Add zwischen & ziel\(j\)/.test(m) && /BhkLoeschen zwischen & ziel\(j\)/.test(m) && /Environ\$\("TEMP"\)/.test(m), 'Anhang bekommt seinen richtigen Namen über eine Kopie im TEMP-Ordner, die sofort wieder gelöscht wird');
+  check(/BhkNameGueltig\(t\(0\)\)/.test(m) && /InStr\(n, "\\"\) = 0/.test(m), 'Dateinamen aus der Liste dürfen keine Pfade sein');
   check(/m\.ReplyRecipients\.Add antwortAn/.test(m) && /m\.HTMLBody = /.test(m) && /m\.Send/.test(m) && /m\.Save/.test(m), 'Antwortadresse, HTML-Text, Senden bzw. als Entwurf speichern');
   check(/AscW\(Left\$\(s, 1\)\) = -257/.test(m) && /marke\(0\) = 255/.test(m) && /marke\(1\) = 254/.test(m), 'Liest und schreibt UTF-16 mit Marke');
   check(/mindest > BhkFassung\(\)/.test(m) && new RegExp('BhkFassung = ' + VersandPaket.MAKRO_FASSUNG + '\\b').test(m), 'Fassung des Makros passt zur Liste; ein zu altes Makro meldet sich');
