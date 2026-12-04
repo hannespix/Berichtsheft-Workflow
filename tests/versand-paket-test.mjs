@@ -157,7 +157,7 @@ Workflows.emailBetriebIndividuell(900);
   check(feld.length + 1 + feldPaket.length + 1 + b1.ordner.length + 1 + 'anhang.txt'.length < 220, `Feldfall: ${feld.length + 1 + feldPaket.length + 1 + b1.ordner.length + 1 + 'anhang.txt'.length} Zeichen statt über 260`);
   check(/<table/.test(b1.html) && /Sehr geehrte/.test(b1.text), 'HTML-Fassung mit Tabellen und Textfassung');
   const man = VersandPaket.manifest(p).split('\r\n');
-  check(man[0] === 'BHK-VERSAND\t1' && man[1] === 'MAKRO\t2' && /^TITEL\tBS Freiburg, Hauptstelle – 16\.09\.2026$/.test(man[2]) && man[3] === 'MODUS\tSENDEN', 'Kopf der Liste: Kennung, Makro-Fassung, Titel, Modus');
+  check(man[0] === 'BHK-VERSAND\t1' && man[1] === 'MAKRO\t3' && /^TITEL\tBS Freiburg, Hauptstelle – 16\.09\.2026$/.test(man[2]) && man[3] === 'MODUS\tSENDEN', 'Kopf der Liste: Kennung, Makro-Fassung, Titel, Modus');
   check(man.includes('ANTWORT\t' + App.antwortEmail()) && App.antwortEmail().includes('@'), 'Antwortadresse (Funktionspostfach) steht in der Liste');
   const zeile = man.find(z => z.startsWith('MAIL\t001')).split('\t');
   check(zeile.length === 10 && zeile[2] === b1.ordner && zeile[3] === 'mail@example.org' && zeile[5] === '3' && zeile[6] === 'B' && zeile[7] === '21' && zeile[8] === 'betrieb_maengel' && zeile[9] === '950', 'MAIL-Zeile: Nummer, Ordner, Empfänger, Betreff, Zahl der Anhänge, Art, Schlüssel, Vorlage, Wiedervorlagen');
@@ -325,11 +325,25 @@ console.log('══ Probelauf, Entwürfe, Fehler, ohne Ordner ══');
   App.dirHandle = wurzel;
 }
 
+console.log('══ Makro aus Excel: Fehler 287 und Hinweise ══');
+{
+  const px = await VersandPaket.erzeugen({ alle: true, entwurf: true, jetzt: new Date(2026, 8, 20, 14, 0, 0) });
+  const h = pakete().find(x => x.n === px.name).h;
+  (await h.getFileHandle('gesendet.txt', { create: true })).bytes = VersandPaket.utf16('001\tENTWURF\t2026-09-20 14:01:00\tohne Antwortadresse (Outlook lässt sie von hier nicht zu)\r\n002\tFEHLER\t2026-09-20 14:01:02\tFehler 287 (Senden): Anwendungs- oder objektdefinierter Fehler - Outlook lässt das von hier nicht zu (das Makro läuft nicht in Outlook selbst)\r\n');
+  await VersandPaket.einlesen(900);
+  const box = VersandPaket.boxHtml();
+  check(/Hinweise anzeigen \(1\)/.test(box) && /ohne Antwortadresse/.test(box), 'Gelungene E-Mail mit Anmerkung des Makros: „Hinweise anzeigen“');
+  check(/Outlook lässt das Makro von außen nicht zugreifen \(Fehler 287\)/.test(box) && /in Outlook selbst laufen/.test(box), 'Fehler 287 im Protokoll: Box erklärt die Ursache und verweist auf die Einrichtung');
+  await VersandPaket.verwerfen(px.name);
+  check(!/von außen nicht zugreifen/.test(VersandPaket.boxHtml()), 'Nach dem Verwerfen des Pakets verschwindet der Hinweis');
+}
+
 console.log('══ Einrichtung ══');
 {
   VersandPaket.einrichtung();
   check(/Serienversand über Outlook einrichten/.test(modal.t) && /Alt<\/kbd>\+<kbd>F11/.test(modal.b) && /Einfügen → Modul/.test(modal.b) && /BerichtsheftVersand/.test(modal.b) && /id="versandMakro"/.test(modal.b), 'Dialog: Schritte und Makrotext');
-  check(/Makros sind deaktiviert/.test(modal.b) && /Excel/.test(modal.b) && /Probelauf/.test(modal.b), 'Dialog nennt den Probelauf und den Ausweg bei gesperrten Makros');
+  check(/Makros in diesem Projekt sind deaktiviert/.test(modal.b) && /SELFCERT\.EXE/.test(modal.b) && /Probelauf/.test(modal.b), 'Dialog nennt den Probelauf und die Wege bei gesperrten Makros (Makroeinstellungen, selbst signieren)');
+  check(/Fehler 287/.test(modal.b) && /höchstens <strong>Entwürfe<\/strong>/.test(modal.b), 'Dialog erklärt die Grenze des Wegs über Excel (Fehler 287: kein Senden, keine Antwortadresse)');
   check(/Workflows\.emailBetriebIndividuell\(900\)/.test(modal.f), 'Zurück zur E-Mail-Liste');
   sandbox.location = { protocol: 'file:', pathname: '/P:/Abt3/Berichtsheft/berichtsheftkontrolle.html', host: '' };
   check(VersandPaket.pfadHinweis() === 'P:\\Abt3\\Berichtsheft\\Versand', `Pfad des Ordners aus dem Ort der Programmdatei: ${VersandPaket.pfadHinweis()}`);
@@ -388,7 +402,11 @@ console.log('══ Makrotext (VBA) ══');
   check(/BhkLiesText\(ordner & "anhang\.txt"\)/.test(m) && /k <> soll/.test(m) && /Anhang " & quelle\(j\) & " fehlt/.test(m), 'Anhänge laut anhang.txt; stimmt die Zahl nicht oder fehlt eine Datei, wird nicht gesendet');
   check(/FileCopy ordner & quelle\(j\), zwischen & ziel\(j\)/.test(m) && /m\.Attachments\.Add zwischen & ziel\(j\)/.test(m) && /BhkLoeschen zwischen & ziel\(j\)/.test(m) && /Environ\$\("TEMP"\)/.test(m), 'Anhang bekommt seinen richtigen Namen über eine Kopie im TEMP-Ordner, die sofort wieder gelöscht wird');
   check(/BhkNameGueltig\(t\(0\)\)/.test(m) && /InStr\(n, "\\"\) = 0/.test(m), 'Dateinamen aus der Liste dürfen keine Pfade sein');
-  check(/m\.ReplyRecipients\.Add antwortAn/.test(m) && /m\.HTMLBody = /.test(m) && /m\.Send/.test(m) && /m\.Save/.test(m), 'Antwortadresse, HTML-Text, Senden bzw. als Entwurf speichern');
+  check(/m\.ReplyRecipients\.Add adresse/.test(m) && /m\.HTMLBody = /.test(m) && /m\.Send/.test(m) && /m\.Save/.test(m), 'Antwortadresse, HTML-Text, Senden bzw. als Entwurf speichern');
+  // Feldfall: aus Excel gestartet → Fehler 287 (Outlook sperrt fremde Programme)
+  check(/If Not BhkAntwortSetzen\(m, antwortAn\) Then anmerkung = /.test(m) && /BhkEineMail = "OK:" & anmerkung/.test(m) && /Left\$\(meldung, 3\) = "OK:"/.test(m), 'Gesperrte Antwortadresse bricht nicht ab: E-Mail gelingt mit Hinweis');
+  check(/"Fehler " & CStr\(Err\.Number\) & " \(" & schritt & "\): "/.test(m) && /schritt = "Senden"/.test(m) && /schritt = "Anhang"/.test(m) && /If Err\.Number = 287 Then/.test(m), 'Fehlermeldung nennt den Schritt und erklärt Fehler 287');
+  check(/If sperre >= 3 Then/.test(m) && /Das Makro muss in Outlook selbst laufen/.test(m) && /"Erster Grund: " & grund/.test(m), 'Drei Sperren in Folge beenden den Lauf mit Erklärung; der Abschluss nennt den ersten Grund');
   check(/AscW\(Left\$\(s, 1\)\) = -257/.test(m) && /marke\(0\) = 255/.test(m) && /marke\(1\) = 254/.test(m), 'Liest und schreibt UTF-16 mit Marke');
   check(/mindest > BhkFassung\(\)/.test(m) && new RegExp('BhkFassung = ' + VersandPaket.MAKRO_FASSUNG + '\\b').test(m), 'Fassung des Makros passt zur Liste; ein zu altes Makro meldet sich');
   check(/Resume Verwerfen/.test(m) && /Resume Fertig/.test(m), 'Fehler je E-Mail werden abgefangen und im Protokoll vermerkt, der Lauf geht weiter');

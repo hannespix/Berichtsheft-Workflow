@@ -18,7 +18,7 @@ const VersandPaket = {
   ORDNER: 'Versand',
   KENNUNG: 'BHK-VERSAND',
   FORMAT: 1,
-  MAKRO_FASSUNG: 2,
+  MAKRO_FASSUNG: 3,
   PROBE_MAX: 3,
   // Windows (und damit Chrome, VBA und Outlook) erlaubt höchstens 260 Zeichen
   // je Pfad: Netzlaufwerk + Versand + Paket + Ordner der E-Mail + Datei. Der
@@ -446,13 +446,19 @@ const VersandPaket = {
       if (z.fehler) teile.push(`<span style="color:var(--clr-red);font-weight:600">${z.fehler} mit Fehler</span>`);
       if (z.wartet) teile.push(p.verworfen ? `${z.wartet} nicht gesendet` : `<span style="color:var(--clr-amber);font-weight:600">${z.wartet} warten auf Outlook</span>`);
       const fehler = p.mails.filter(m => m.status === 'FEHLER');
+      // gelungen, aber mit Anmerkung des Makros (z. B. ohne Antwortadresse)
+      const hinweise = p.mails.filter(m => (m.status === 'OK' || m.status === 'ENTWURF') && m.info);
       return `<div class="versand-paket">
         <span>${esc(this._zeitKurz(p.name.replace(/^(\d{4}-\d{2}-\d{2})_(\d{2})(\d{2}).*$/, '$1 $2:$3')))}${p.probe ? ' · <strong>Probelauf</strong>' : ''}${p.modus === 'ENTWURF' ? ' · nur Entwürfe' : ''} · ${z.gesamt} E-Mail(s): ${teile.join(' · ') || '–'}${p.verworfen ? ' · <em>verworfen</em>' : ''}</span>
         ${p.offen ? `<button class="btn btn-sm btn-secondary" style="padding:1px 7px;font-size:12px" onclick="VersandPaket.verwerfen('${esc(p.name)}')" title="Die noch nicht gesendeten E-Mails dieses Pakets nicht mehr verschicken">Verwerfen</button>` : ''}
         ${fehler.length ? `<details style="flex-basis:100%"><summary>Fehler anzeigen (${fehler.length})</summary>${fehler.map(m => `<div>${esc(m.an)} – ${esc(m.info || 'Fehler')}</div>`).join('')}<div style="color:var(--clr-text-light)">Das Makro versucht diese E-Mails beim nächsten Start erneut.</div></details>` : ''}
+        ${hinweise.length ? `<details style="flex-basis:100%"><summary>Hinweise anzeigen (${hinweise.length})</summary>${hinweise.map(m => `<div>${esc(m.an)} – ${esc(m.info)}</div>`).join('')}</details>` : ''}
       </div>`;
     }).join('');
     const wartet = stand.pakete.some(p => p.offen);
+    // Fehler 287 = Outlook lässt ein fremdes Programm nicht zugreifen: das Makro
+    // wurde aus Excel/Word gestartet (Feldfall Dez. 2026)
+    const gesperrt = stand.pakete.some(p => !p.verworfen && p.mails.some(m => (m.status === 'FEHLER' && /Fehler 287/.test(m.info)) || /ohne Antwortadresse/.test(m.info || '')));
     return `<div class="versand-box">
       <div><strong>Alle auf einmal über Outlook senden</strong> – jede E-Mail einzeln an genau einen Empfänger, mit Tabellen und den eigenen Anhängen. Das Tool schreibt ein Versandpaket, ein Outlook-Makro verschickt es.</div>
       <div class="versand-knoepfe">
@@ -463,6 +469,7 @@ const VersandPaket = {
         ${ohneOrdner ? '' : '<button class="btn btn-sm btn-secondary" onclick="VersandPaket.aktualisieren()" title="Liest ein, was Outlook inzwischen gesendet hat">↻ Stand einlesen</button>'}
       </div>
       ${wartet ? '<div class="versand-hinweis">Jetzt in Outlook: <strong>Alt+F8 → „BerichtsheftVersand“ → Ausführen</strong>. Danach hier „↻ Stand einlesen“.</div>' : ''}
+      ${gesperrt ? '<div class="versand-hinweis"><strong>Outlook lässt das Makro von außen nicht zugreifen (Fehler 287).</strong> Das passiert, wenn es aus Excel oder Word gestartet wird: Senden und Antwortadresse sind dann gesperrt, höchstens Entwürfe gelingen. Für den Versand muss das Makro in Outlook selbst laufen – „Einrichtung (einmalig)“ zeigt, wie es dort zugelassen wird.</div>' : ''}
       ${ohneOrdner ? '<div class="versand-hinweis">Ohne verbundenen Arbeitsordner entsteht das Paket als ZIP-Datei – sie muss in den Ordner „Versand“ des Arbeitsordners entpackt werden.</div>' : ''}
       ${pakete ? `<div class="versand-pakete">${pakete}</div>` : ''}
     </div>`;
@@ -512,9 +519,16 @@ const VersandPaket = {
       '2. In Outlook: Alt+F8 → „BerichtsheftVersand“ → Ausführen. Beim ersten Mal fragt das Makro nach diesem Ordner.',
       '3. Zurück im Tool: „Stand einlesen“ – der Versand steht dann an jeder Zeile und an den Wiedervorlagen.',
       '',
-      'Meldet Outlook „Makros sind deaktiviert“: Datei → Optionen → Trust Center → Einstellungen für das Trust Center →',
-      'Makroeinstellungen → „Benachrichtigungen für alle Makros“, Outlook neu starten. Ist das gesperrt, hilft nur die IT –',
-      'oder das Makro in Excel einfügen (Alt+F11 → Einfügen → Modul, als .xlsm speichern); es steuert Outlook von dort.',
+      'Meldet Outlook „Die Makros in diesem Projekt sind deaktiviert“:',
+      'a) Datei → Optionen → Trust Center → Einstellungen für das Trust Center → Makroeinstellungen →',
+      '   „Benachrichtigungen für alle Makros“, Outlook ganz beenden und neu starten, „Makros aktivieren“ wählen.',
+      'b) Ist das gesperrt: das Makro selbst signieren. Startmenü → „Digitales Zertifikat für VBA-Projekte“ (SELFCERT.EXE),',
+      '   Namen vergeben; in Outlook Alt+F11 → Extras → Digitale Signatur → Wählen; speichern, Outlook neu starten,',
+      '   „Allen Dokumenten dieses Herausgebers vertrauen“.',
+      'c) Geht beides nicht, kann nur die IT Makros in Outlook freigeben.',
+      '',
+      'Das Makro läuft auch in Excel oder Word. Von dort lässt Outlook aber meist weder das Senden noch die',
+      'Antwortadresse zu (Fehler 287) – es gelingen höchstens Entwürfe. Für den Versand muss es in Outlook laufen.',
     ].join('\r\n');
   },
   einrichtung() {
@@ -530,8 +544,14 @@ const VersandPaket = {
           <li>Starten: <kbd>Alt</kbd>+<kbd>F8</kbd> → <strong>BerichtsheftVersand</strong> → Ausführen. Beim ersten Mal fragt das Makro, wo der Ordner „Versand“ liegt${pfad ? `:<br><code id="versandPfad" style="user-select:all">${esc(pfad)}</code> <button class="btn btn-sm btn-secondary" style="padding:1px 7px;font-size:12px" onclick="App.kopieren(VersandPaket.pfadHinweis(), 'Pfad kopiert')">kopieren</button>` : ' – das ist der Ordner „Versand“ in Ihrem Arbeitsordner (den Pfad aus der Adresszeile des Explorers kopieren).'}</li>
         </ol>
         <p style="margin:0 0 8px 0"><strong>Zuerst den Probelauf nehmen</strong> („Probelauf: ${this.PROBE_MAX} an mich“): Er schickt die ersten ${this.PROBE_MAX} E-Mails nur an Ihre eigene Adresse. Vor jedem Versand fragt das Makro nach und nennt die Zahl der E-Mails.</p>
-        <details style="margin-bottom:8px"><summary>Outlook meldet „Makros sind deaktiviert“ oder es passiert nichts</summary>
-          <div style="padding:6px 0">Datei → Optionen → Trust Center → Einstellungen für das Trust Center → Makroeinstellungen → „Benachrichtigungen für alle Makros“, dann Outlook neu starten und beim Start „Makros aktivieren“ wählen. Ist die Einstellung gesperrt, hat die IT Makros in Outlook abgeschaltet. Dann dasselbe in <strong>Excel</strong> versuchen (Alt+F11 → Einfügen → Modul → einfügen, Datei als „Excel-Arbeitsmappe mit Makros (.xlsm)“ speichern, Alt+F8) – das Makro steuert Outlook auch von dort. Geht beides nicht, bleibt der Weg über die Outlook-Entwürfe (ZIP).</div></details>
+        <details style="margin-bottom:8px"><summary>Outlook meldet „Die Makros in diesem Projekt sind deaktiviert“</summary>
+          <div style="padding:6px 0">
+            <strong>1. Makros zulassen:</strong> Datei → Optionen → Trust Center → Einstellungen für das Trust Center → Makroeinstellungen → „Benachrichtigungen für alle Makros“. Outlook ganz beenden, neu starten und bei der Nachfrage „Makros aktivieren“ wählen.<br>
+            <strong>2. Ist die Einstellung ausgegraut: das Makro selbst signieren.</strong> Im Startmenü „Digitales Zertifikat für VBA-Projekte“ suchen (SELFCERT.EXE) und einen Namen vergeben. In Outlook <kbd>Alt</kbd>+<kbd>F11</kbd> → Extras → Digitale Signatur → Wählen → das Zertifikat nehmen, speichern. Outlook neu starten und „Allen Dokumenten dieses Herausgebers vertrauen“ wählen.<br>
+            <strong>3. Geht beides nicht,</strong> hat die IT Makros in Outlook abgeschaltet – nur sie kann sie freigeben. Bis dahin bleibt der Weg über die Outlook-Entwürfe (ZIP).
+          </div></details>
+        <details style="margin-bottom:8px"><summary>Das Makro in Excel statt in Outlook – Fehler 287</summary>
+          <div style="padding:6px 0">Das Makro lässt sich auch in Excel einfügen (Alt+F11 → Einfügen → Modul, als „Excel-Arbeitsmappe mit Makros (.xlsm)“ lokal speichern). Für Outlook ist es dann aber ein fremdes Programm: Auf den Dienstrechnern sperrt Outlook dafür das <strong>Senden</strong> und die <strong>Antwortadresse</strong> („Fehler 287“). Aus Excel gelingen deshalb höchstens <strong>Entwürfe</strong> (Häkchen „nur als Entwürfe ablegen“) – ohne Antwortadresse, und senden müssen Sie jeden Entwurf von Hand. Für den Versand mit einem Start muss das Makro in Outlook selbst laufen.</div></details>
         <details style="margin-bottom:8px"><summary>Was das Makro tut</summary>
           <div style="padding:6px 0">Es liest nur die Versandpakete aus dem Ordner „Versand“, legt je Empfänger eine E-Mail mit Text und Anhängen an, sendet sie (oder legt sie als Entwurf ab) und schreibt in das Paket zurück, was gesendet wurde. Antworten gehen an das Funktionspostfach (Antwortadresse). Anhänge liegen im Paket unter kurzen Namen (a1.pdf …); das Makro kopiert sie für einen Augenblick in den TEMP-Ordner des Rechners, um ihnen den richtigen Dateinamen zu geben, und löscht die Kopie sofort wieder. Es ändert nichts an vorhandenen E-Mails. Die Datei „${esc(this.MAKRO_DATEI)}“ mit demselben Text liegt nach dem ersten Paket auch im Ordner „Versand“.</div></details>
         <textarea id="versandMakro" class="form-control" readonly rows="8" style="font-family:Consolas,monospace;font-size:12px;white-space:pre" aria-label="Text des Makros">${esc(this.makroText())}</textarea>
@@ -546,7 +566,7 @@ const VersandPaket = {
   // sich so in jedes Modul einfügen, auch unter vorhandenen Code. Nur
   // Bordmittel von VBA (keine Verweise, kein FileSystemObject).
   MAKRO: String.raw`' ================================================================
-'  Berichtsheftkontrolle - Serienversand ueber Outlook (Fassung 2)
+'  Berichtsheftkontrolle - Serienversand ueber Outlook (Fassung 3)
 '
 '  Start:  Alt+F8  ->  BerichtsheftVersand  ->  Ausfuehren
 '
@@ -562,7 +582,7 @@ Public Sub BerichtsheftVersand()
     Dim i As Long, k As Long, summe As Long, zuNeu As Long
     Dim liste As String, einTitel As String, pfad As String
     Dim wahl As Long, einzeln As Boolean
-    Dim gesendet As Long, fehler As Long
+    Dim gesendet As Long, fehler As Long, grund As String, hinweise As Long
     Dim ol As Object
 
     On Error GoTo Abbruch
@@ -620,12 +640,15 @@ Public Sub BerichtsheftVersand()
             wahl = MsgBox(pTitel(i) & vbCrLf & CStr(pOffen(i)) & " E-Mail(s) - dieses Paket jetzt?", vbYesNoCancel + vbQuestion, BhkTitel())
         End If
         If wahl = vbCancel Then Exit For
-        If wahl = vbYes Then gesendet = gesendet + BhkPaketSenden(ol, pPfad(i), fehler)
+        If wahl = vbYes Then gesendet = gesendet + BhkPaketSenden(ol, pPfad(i), fehler, grund, hinweise)
     Next i
 
     liste = CStr(gesendet) & " E-Mail(s) an Outlook übergeben."
     If fehler > 0 Then
-        liste = liste & vbCrLf & CStr(fehler) & " mit Fehler - sie bleiben offen. Die Berichtsheftkontrolle zeigt den Grund je Empfänger; ein neuer Start versucht sie erneut."
+        liste = liste & vbCrLf & CStr(fehler) & " mit Fehler - sie bleiben offen; ein neuer Start versucht sie erneut." & vbCrLf & "Erster Grund: " & grund
+    End If
+    If hinweise > 0 Then
+        liste = liste & vbCrLf & CStr(hinweise) & " ohne Antwortadresse - Outlook lässt sie von hier nicht zu (das Makro läuft nicht in Outlook selbst)."
     End If
     liste = liste & vbCrLf & vbCrLf & "In der Berichtsheftkontrolle jetzt ""Stand einlesen"" wählen."
     If fehler > 0 Then
@@ -650,7 +673,7 @@ Public Sub BerichtsheftVersandOrdner()
 End Sub
 
 Private Function BhkFassung() As Long
-    BhkFassung = 2
+    BhkFassung = 3
 End Function
 
 Private Function BhkTitel() As String
@@ -901,10 +924,10 @@ Private Function BhkOffen(ByVal pfad As String, ByRef einTitel As String, ByRef 
 End Function
 
 ' Alle offenen E-Mails eines Pakets anlegen; Rueckgabe = Zahl der gelungenen
-Private Function BhkPaketSenden(ByVal ol As Object, ByVal pfad As String, ByRef fehler As Long) As Long
+Private Function BhkPaketSenden(ByVal ol As Object, ByVal pfad As String, ByRef fehler As Long, ByRef grund As String, ByRef hinweise As Long) As Long
     Dim titel As String, modus As String, antwortAn As String, mindest As Long
     Dim nr() As String, ordner() As String, an() As String, betreff() As String, soll() As Long
-    Dim n As Long, i As Long, gut As Long
+    Dim n As Long, i As Long, gut As Long, sperre As Long
     Dim erledigt As String, meldung As String, ergebnis As String, zeile As String
 
     n = BhkPaketLesen(pfad, titel, modus, antwortAn, mindest, nr, ordner, an, betreff, soll)
@@ -912,21 +935,38 @@ Private Function BhkPaketSenden(ByVal ol As Object, ByVal pfad As String, ByRef 
     For i = 0 To n - 1
         If InStr(1, erledigt, "|" & nr(i) & "|", vbBinaryCompare) = 0 Then
             meldung = BhkEineMail(ol, pfad & ordner(i) & "\", an(i), betreff(i), antwortAn, soll(i), (modus <> "ENTWURF"))
-            If meldung = "" Then
+            If meldung = "" Or Left$(meldung, 3) = "OK:" Then
+                ' gelungen, gegebenenfalls mit Hinweis ("OK:...")
+                If meldung <> "" Then
+                    meldung = Mid$(meldung, 4)
+                    hinweise = hinweise + 1
+                End If
                 If modus = "ENTWURF" Then
                     ergebnis = "ENTWURF"
                 Else
                     ergebnis = "OK"
                 End If
                 gut = gut + 1
+                sperre = 0
             Else
                 ergebnis = "FEHLER"
                 fehler = fehler + 1
+                If grund = "" Then grund = meldung
+                If InStr(meldung, "Fehler 287") > 0 Then
+                    sperre = sperre + 1
+                Else
+                    sperre = 0
+                End If
             End If
             zeile = nr(i) & vbTab & ergebnis & vbTab & Format$(Now, "yyyy-mm-dd hh:nn:ss") & vbTab & BhkEinzeilig(meldung) & vbCrLf
             If Not BhkVermerken(pfad & "gesendet.txt", zeile) Then
                 Err.Raise vbObjectError + 4, , "Das Protokoll gesendet.txt ließ sich nicht schreiben (" & pfad & "). " & _
                     "Die E-Mail an " & an(i) & " ist nicht vermerkt - bitte vor einem neuen Start unter ""Gesendete Elemente"" nachsehen, sonst geht sie doppelt hinaus."
+            End If
+            ' Drei Sperren in Folge: Outlook laesst es von hier nicht zu - nicht alle durchprobieren
+            If sperre >= 3 Then
+                Err.Raise vbObjectError + 6, , "Outlook lässt den Zugriff von hier nicht zu (" & grund & "). " & _
+                    "Das Makro muss in Outlook selbst laufen - siehe ""Einrichtung"" in der Berichtsheftkontrolle."
             End If
             BhkPause 1
         End If
@@ -958,14 +998,26 @@ Private Function BhkNameGueltig(ByVal n As String) As Boolean
     BhkNameGueltig = (n <> "" And n <> "." And n <> ".." And InStr(n, "\") = 0 And InStr(n, "/") = 0 And InStr(n, ":") = 0)
 End Function
 
+' Antwortadresse setzen. Falsch = Outlook laesst es nicht zu (das Makro laeuft
+' nicht in Outlook selbst; die E-Mail geht dann ohne Antwortadresse).
+Private Function BhkAntwortSetzen(ByVal m As Object, ByVal adresse As String) As Boolean
+    On Error Resume Next
+    m.ReplyRecipients.Add adresse
+    BhkAntwortSetzen = (Err.Number = 0)
+    Err.Clear
+    On Error GoTo 0
+End Function
+
 ' Eine E-Mail: Text, Anhaenge laut anhang.txt, senden oder ablegen.
-' Rueckgabe "" = gelungen, sonst der Grund.
+' Rueckgabe "" = gelungen, "OK:..." = gelungen mit Hinweis, sonst der Grund.
 Private Function BhkEineMail(ByVal ol As Object, ByVal ordner As String, ByVal an As String, ByVal betreff As String, _
         ByVal antwortAn As String, ByVal soll As Long, ByVal senden As Boolean) As String
     Dim m As Object, inhalt As String, zeilen() As String, t() As String
     Dim quelle() As String, ziel() As String, k As Long, j As Long, zwischen As String
+    Dim schritt As String, anmerkung As String
 
     Set m = Nothing
+    schritt = "Paket lesen"
     On Error GoTo Schief
     If Trim$(an) = "" Then Err.Raise vbObjectError + 1, , "kein Empfänger"
     If Not BhkIstOrdner(ordner) Then Err.Raise vbObjectError + 2, , "Ordner fehlt: " & ordner
@@ -994,26 +1046,38 @@ Private Function BhkEineMail(ByVal ol As Object, ByVal ordner As String, ByVal a
     Next j
     If k > 0 Then zwischen = BhkZwischenOrdner()
 
+    schritt = "E-Mail anlegen"
     Set m = ol.CreateItem(0)
+    schritt = "Empfänger"
     m.To = an
     m.Subject = betreff
+    schritt = "Text"
     If BhkDateiDa(ordner & "mail.htm") Then
         m.HTMLBody = BhkLiesText(ordner & "mail.htm")
     Else
         m.Body = BhkLiesText(ordner & "mail.txt")
     End If
+    schritt = "Anhang"
     For j = 0 To k - 1
         FileCopy ordner & quelle(j), zwischen & ziel(j)
         m.Attachments.Add zwischen & ziel(j)
         BhkLoeschen zwischen & ziel(j)
     Next j
-    If antwortAn <> "" Then m.ReplyRecipients.Add antwortAn
+    If antwortAn <> "" Then
+        If Not BhkAntwortSetzen(m, antwortAn) Then anmerkung = "ohne Antwortadresse (Outlook lässt sie von hier nicht zu)"
+    End If
     If senden Then
+        schritt = "Senden"
         m.Send
     Else
+        schritt = "Speichern"
         m.Save
     End If
-    BhkEineMail = ""
+    If anmerkung <> "" Then
+        BhkEineMail = "OK:" & anmerkung
+    Else
+        BhkEineMail = ""
+    End If
     Exit Function
 Verwerfen:
     On Error Resume Next
@@ -1025,7 +1089,8 @@ Verwerfen:
     On Error GoTo 0
     Exit Function
 Schief:
-    BhkEineMail = "Fehler " & CStr(Err.Number) & ": " & Err.Description
+    BhkEineMail = "Fehler " & CStr(Err.Number) & " (" & schritt & "): " & Err.Description
+    If Err.Number = 287 Then BhkEineMail = BhkEineMail & " - Outlook lässt das von hier nicht zu (das Makro läuft nicht in Outlook selbst)"
     Resume Verwerfen
 End Function
 `,
