@@ -553,8 +553,13 @@ console.log('\n── Versandpaket für Outlook (Serienversand) ──');
     const liste = zip && p ? VersandPaket.text(zip.file(p.name + '/versand.txt').asUint8Array()) : '';
     const mails = liste.split('\r\n').filter(z => z.startsWith('MAIL\t')).map(z => z.split('\t'));
     // je E-Mail: Ordner enthält mail.htm, mail.txt und genau die angekündigte Zahl von Anhängen
-    const stimmt = mails.every(m => { const im = namen.filter(n => n.startsWith(p.name + '/' + m[2] + '/')); return im.length === 2 + Number(m[5]) && im.some(n => n.endsWith('/mail.htm')); });
-    const pdf = namen.find(n => /BH-Durchsicht_.*\.pdf$/.test(n));
+    const stimmt = mails.every(m => { const im = namen.filter(n => n.startsWith(p.name + '/' + m[2] + '/')); const n = Number(m[5]); if (im.length !== 2 + n + (n ? 1 : 0) || !im.some(x => x.endsWith('/mail.htm'))) return false;
+      if (!n) return true;
+      // anhang.txt nennt je Datei im Paket (a1.pdf …) den Namen in der E-Mail
+      const al = VersandPaket.text(zip.file(p.name + '/' + m[2] + '/anhang.txt').asUint8Array()).split('\r\n').filter(Boolean).map(z => z.split('\t'));
+      return al.length === n && al.every(z => im.includes(p.name + '/' + m[2] + '/' + z[0]) && /\.pdf$/.test(z[1])); });
+    const pdf = namen.find(n => /\/a1\.pdf$/.test(n));
+    const bogenName = namen.filter(n => n.endsWith('/anhang.txt')).some(n => /BH-Durchsicht_(OK|Maengel)_/.test(VersandPaket.text(zip.file(n).asUint8Array())));
     const pdfOk = pdf ? new TextDecoder('latin1').decode(zip.file(pdf).asUint8Array().slice(0, 5)) === '%PDF-' : false;
     VersandPaket.einrichtung();
     const ta = document.getElementById('versandMakro');
@@ -562,13 +567,13 @@ console.log('\n── Versandpaket für Outlook (Serienversand) ──');
     d.betriebe.forEach((g, i) => { g.email = merk[i]; });
     App.closeModal();
     App.run('UPDATE kontrolltermine SET status=? WHERE id=?', [alt, t.t]); App.invalidateTerminCache();
-    return { box, n: p ? p.mails.length : 0, mails: mails.length, stimmt, pdf: !!pdf, pdfOk, makro, name: geladen && geladen.name, einzeln: mails.every(m => m[3] && !/[;,]/.test(m[3])) };
+    return { box, n: p ? p.mails.length : 0, mails: mails.length, stimmt, pdf: !!pdf, pdfOk, bogenName, laengster: p ? VersandPaket.laengsterPfad(p) : 0, makro, name: geladen && geladen.name, einzeln: mails.every(m => m[3] && !/[;,]/.test(m[3])) };
   });
   if (r) {
     check(r.box, 'E-Mail-Liste zeigt die Box „Alle auf einmal über Outlook senden“');
     check(r.n > 0 && r.mails === r.n && /^Versandpaket_.*\.zip$/.test(r.name || ''), `Versandpaket mit ${r.n} E-Mails (Demo ohne Arbeitsordner: als ZIP)`);
-    check(r.stimmt && r.einzeln, 'Je E-Mail ein Ordner mit Text und genau den angekündigten Anhängen, je ein Empfänger');
-    check(r.pdf && r.pdfOk, 'Durchsichtsbögen liegen als echte PDF im Paket');
+    check(r.stimmt && r.einzeln, 'Je E-Mail ein Ordner mit Text, genau den angekündigten Anhängen und ihrer Namensliste, je ein Empfänger');
+    check(r.pdf && r.pdfOk && r.bogenName && r.laengster <= 60, `Durchsichtsbögen liegen als echte PDF unter kurzem Namen im Paket (längster Pfad ${r.laengster} Zeichen), ihr richtiger Name steht in anhang.txt`);
     check(r.makro, 'Einrichtung zeigt das vollständige Makro');
   } else check(true, 'Versandpaket (kein bewerteter Termin – übersprungen)');
   // Echter Ordnerzugriff des Browsers (privates Dateisystem als Arbeitsordner):
