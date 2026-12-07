@@ -59,7 +59,8 @@ console.log('\n══ Beginn 1.9. (KW 36): Zeilen = Schuljahres-Raster, alles wi
   check(info.einfach && info.jahre.length === 3, `drei Jahre, einfach (${kurz(a)})`);
   check(info.jahre.every((j, i) => j.nr === i + 1 && j.zellen.length === 52 && j.zellen[0].kw === 36 && j.zellen[51].kw === 35 && j.zellen.every(z => z.aj === j.nr && z.aktiv)), 'jede Zeile KW 36…35, Kennung = Zeile, alle Wochen aktiv');
   check(App.rasterJahrLabel(a, info.jahre[1]).titel === 'Schuljahr 2026/27' && App.rasterJahrLabel(a, info.jahre[1]).zusatz === '2. Lehrjahr', 'Kopf wie bisher: Schuljahr 2026/27 · 2. Lehrjahr');
-  check(App.calcArbeitstage('2025-09-01', '2028-08-31', a) === 156 * 5 - 33, `Arbeitstage unverändert (${App.calcArbeitstage('2025-09-01', '2028-08-31', a)})`);
+  // 156 Wochen × 5 Tage ohne die 26 Feiertage (BW), die in diesen Wochen auf Montag bis Freitag fallen
+  check(App.calcArbeitstage('2025-09-01', '2028-08-31', a) === 156 * 5 - 26, `Arbeitstage: 780 ohne 26 Feiertage (${App.calcArbeitstage('2025-09-01', '2028-08-31', a)})`);
   const b = azubi('Sep24-Sonntag', '2024-09-01', '2027-08-31');
   check(App.rasterInfo(b).einfach && App.rasterInfo(b).start.kw === 36, 'Beginn Sonntag 1.9.2024 → folgende Woche KW 36');
 }
@@ -187,7 +188,7 @@ console.log('\n══ Stichtag, „geprüft bis hier“, Fehltage, Beschriftung 
   check(w.length === 1 && w[0].ausbildungsjahr === 3 && w[0].kalenderwoche === 34, 'Eintrag nach dem Ausbildungsende (August 2028) erscheint unter „außerhalb der Ausbildungszeit“');
   // Arbeitstage bisher: Wochen ab dem Beginn bis vor die laufende Woche
   const bisher = App.calcArbeitstageBisher(aug, new Date(2025, 8, 15));   // Mo 15.9.2025, KW 38
-  check(bisher === 7 * 5 - Math.round(7 / 52 * 11), `Arbeitstage bisher am 15.9.2025: sieben Wochen seit 1.8. (${bisher})`);
+  check(bisher === 7 * 5, `Arbeitstage bisher am 15.9.2025: sieben Wochen seit 1.8., kein Feiertag darin (${bisher})`);
 }
 
 console.log('\n══ Verdrahtung ══');
