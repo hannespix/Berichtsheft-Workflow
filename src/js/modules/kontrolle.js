@@ -2469,7 +2469,7 @@ const KontrolleHandler = {
       ${(() => { const fz = App.fehlzeitenStand(s); return `<div class="card" style="margin-bottom:12px">
         <div class="card-header" title="Zeiten ohne aktive Ausbildung: Krankheit und unentschuldigtes Fehlen. Urlaub und Berufsschule sind Ausbildungszeit und zählen nicht.">Fehltage <span style="font-weight:400;font-size:12px;color:var(--clr-text-light)">(Krankheit, unentschuldigt – ohne Urlaub und Berufsschule)</span></div>
         <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;padding:6px 10px;background:var(--clr-warm);border-radius:var(--radius);font-size:13px">
-          ${rInfo.jahre.map(j => `<span>AJ${j.nr}: <strong id="fehlSumAj${j.nr}_display">${fehlJe[j.nr] || 0}</strong></span>`).join('')}${fehlJe.x ? `<span title="Fehltage in Wochen außerhalb der Ausbildungszeit laut Stammdaten">außerhalb: <strong>${fehlJe.x}</strong></span>` : ''}
+          ${rInfo.jahre.map(j => `<span>AJ${j.nr}: <strong id="fehlSumAj${j.nr}_display">${fehlJe[j.nr] || 0}</strong></span>`).join('')}<span id="fehlSumAussen" title="Fehltage in Wochen außerhalb der Ausbildungszeit laut Stammdaten"${fehlJe.x ? '' : ' style="display:none"'}>außerhalb: <strong id="fehlSumAussenZahl">${fehlJe.x || 0}</strong></span>
           <span style="font-size:12px;color:var(--clr-text-light)">│</span>
           <span style="font-size:15px;font-weight:700;color:var(--clr-forest-dark)">Gesamt: <span id="fehlGesamt">${fehlGesamt}</span> Tage</span>
           <input type="hidden" id="fehlGesamtInput" value="${fehlGesamt}">
@@ -2488,7 +2488,7 @@ const KontrolleHandler = {
           <span style="font-size:12px;color:var(--clr-sage);margin-left:auto">= KW-Einträge + pauschal</span>
         </div>
         <div id="fehlProzentZeile" style="font-size:12px;margin-top:6px;padding:0 10px;color:${fz.warn ? 'var(--clr-red)' : 'var(--clr-text-light)'}" title="Maßstab der Praxis in Baden-Württemberg: geringfügige Fehlzeiten von i.d.R. ${fz.schwelle} % der zurückgelegten Ausbildungszeit stehen der Zulassung nicht entgegen (Einzelfallentscheidung, verschuldet oder unverschuldet ist unerheblich)">
-          ${fz.warn ? '⚠︎ ' : ''}<strong>${fz.prozentBisher.toFixed(1)} %</strong> der bisherigen Ausbildungszeit (<span title="Montag bis Freitag der zurückgelegten Wochen, ohne ${fz.feiertageBisher} Feiertage (Baden-Württemberg)">${fz.arbeitstageBisher} Arbeitstage, ohne ${fz.feiertageBisher} Feiertage</span>) · ${fz.prozent.toFixed(1)} % der Gesamtdauer (${fz.arbeitstage}) · Schwelle ${fz.schwelle} %${fz.warn ? ' – Zulassung gefährdet, ggf. Verlängerung nach § 8 Abs. 2 BBiG (Antrag durch den Azubi) ansprechen' : ''}
+          ${this._fehlProzentHtml(fz)}
         </div>
       </div>`; })()}
 
@@ -4211,6 +4211,33 @@ const KontrolleHandler = {
     this.autoUpdateFehltage(schuelerId, keId);
   },
 
+  // Zeile unter den Fehltage-Summen: Anteil an der bisherigen Ausbildungszeit
+  // und an der Gesamtdauer, Arbeitstage, Schwelle, Warnung zur Zulassung
+  _fehlProzentHtml(fz) {
+    return `${fz.warn ? '⚠︎ ' : ''}<strong>${fz.prozentBisher.toFixed(1)} %</strong> der bisherigen Ausbildungszeit (<span title="Montag bis Freitag der zurückgelegten Wochen, ohne ${fz.feiertageBisher} Feiertage (Baden-Württemberg)">${fz.arbeitstageBisher} Arbeitstage, ohne ${fz.feiertageBisher} Feiertage</span>) · ${fz.prozent.toFixed(1)} % der Gesamtdauer (${fz.arbeitstage}) · Schwelle ${fz.schwelle} %${fz.warn ? ' – Zulassung gefährdet, ggf. Verlängerung nach § 8 Abs. 2 BBiG (Antrag durch den Azubi) ansprechen' : ''}`;
+  },
+  // Prozentzeile ohne Neuaufbau der Seite nachführen (Rückmeldung Dez. 2026:
+  // „die Fehltage werden unten erst richtig berechnet, wenn sich die Seite neu
+  // aufbaut“ – Summen liefen mit, Anteil und Warnung nicht). Gebündelt: eine
+  // Mehrfachauswahl ruft autoUpdateFehltage je Woche, gerechnet wird einmal.
+  _fehlProzentAuffrischen(schuelerId) {
+    this._fehlProzentFuer = schuelerId;
+    if (this._fehlProzentGeplant) return;
+    this._fehlProzentGeplant = true;
+    setTimeout(() => {
+      this._fehlProzentGeplant = false;
+      const sid = this._fehlProzentFuer;
+      const el = document.getElementById('fehlProzentZeile');
+      if (!el) return;
+      const s = (this.currentSchuelerList || [])[this.currentIndex];
+      if (!s || s.id !== sid) return;
+      try {
+        const fz = App.fehlzeitenStand(s);
+        el.innerHTML = this._fehlProzentHtml(fz);
+        if (el.style) el.style.color = fz.warn ? 'var(--clr-red)' : 'var(--clr-text-light)';
+      } catch(e) {}
+    }, 0);
+  },
   autoUpdateFehltage(schuelerId, keId) {
     // Summe ALLER Wochen (auch außerhalb der Zeilen), Anzeige je Ausbildungsjahr
     let total = App.scalar('SELECT COALESCE(SUM(fehltage),0) FROM kw_status WHERE schueler_id=?', [schuelerId]) || 0;
@@ -4221,6 +4248,10 @@ const KontrolleHandler = {
       const displayEl = document.getElementById(`fehlSumAj${nr}_display`);
       if (displayEl) displayEl.textContent = je[nr];
     });
+    // Fehltage in Wochen außerhalb der Ausbildungszeit: erscheinen und verschwinden mit
+    const aussen = document.getElementById('fehlSumAussen'), aussenZahl = document.getElementById('fehlSumAussenZahl');
+    if (aussenZahl) aussenZahl.textContent = je.x || 0;
+    if (aussen && aussen.style) aussen.style.display = je.x ? '' : 'none';
     // Pauschal nacherfasste Fehltage (nicht KW-genau, z.B. vom Papierbogen)
     // kommen obendrauf – sie stehen bewusst in KEINER Kalenderwoche
     const pauschal = App.scalar('SELECT COALESCE(fehltage_pauschal,0) FROM kontrollergebnisse WHERE id=?', [keId]) || 0;
@@ -4230,5 +4261,6 @@ const KontrolleHandler = {
     if (totalEl) totalEl.textContent = total;
     const pEl = document.getElementById('fehlPauschalAnzeige');
     if (pEl) pEl.textContent = pauschal;
+    this._fehlProzentAuffrischen(schuelerId);
   },
 };

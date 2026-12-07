@@ -199,5 +199,60 @@ console.log('\n══ Audit 7 A1/A2: Fehltage gesamt einheitlich, Ausbildungsjah
   check(App.getAJAtDate(beginn, beginn, 902) === 2, 'Auch zum Stichtag Ausbildungsbeginn: AJ 2');
 }
 
+console.log('\n══ Fehltage-Zeile läuft bei jeder Eingabe mit (ohne Neuaufbau der Seite) ══');
+{
+  // Rückmeldung Dez. 2026: Summen je Jahr und „Gesamt“ liefen mit, der Anteil
+  // in Prozent samt Warnung erst nach dem Neuzeichnen
+  const els = {};
+  const elFuer = (id) => (els[id] = els[id] || { id, textContent: '', innerHTML: '', style: {} });
+  const altGet = sandbox.document.getElementById, altTimeout = sandbox.setTimeout;
+  sandbox.document.getElementById = (id) => (/^fehl/.test(id) ? elFuer(id) : null);
+  const s903 = App.query('SELECT * FROM schueler WHERE id=903')[0];
+  KontrolleHandler.currentSchuelerList = [s903]; KontrolleHandler.currentIndex = 0;
+  db.run('UPDATE kontrollergebnisse SET fehltage_pauschal=0 WHERE id=9032');
+  KontrolleHandler.autoUpdateFehltage(903, 9032);
+  let fz = App.fehlzeitenStand(s903);
+  check(fz.gesamt === 85 && fz.warn && els.fehlGesamt.textContent === 85, `Ausgangslage: 85 Fehltage, über der Schwelle (${fz.prozentBisher.toFixed(1)} %)`);
+  check(els.fehlProzentZeile.innerHTML.includes(`<strong>${fz.prozentBisher.toFixed(1)} %</strong> der bisherigen Ausbildungszeit`) && /Zulassung gefährdet/.test(els.fehlProzentZeile.innerHTML) && els.fehlProzentZeile.style.color === 'var(--clr-red)', 'Prozentzeile zeigt Anteil und Warnung in Rot');
+  check(new RegExp(`${fz.arbeitstageBisher} Arbeitstage, ohne ${fz.feiertageBisher} Feiertage`).test(els.fehlProzentZeile.innerHTML) && els.fehlProzentZeile.innerHTML === KontrolleHandler._fehlProzentHtml(fz), 'Derselbe Wortlaut wie beim Aufbau der Seite (_fehlProzentHtml)');
+  // Fehltage sinken → Zeile folgt sofort, Warnung verschwindet
+  db.run('UPDATE kw_status SET fehltage=0 WHERE schueler_id=903 AND ausbildungsjahr IN (2,3)');
+  KontrolleHandler.autoUpdateFehltage(903, 9032);
+  fz = App.fehlzeitenStand(s903);
+  check(fz.gesamt === 8 && !fz.warn && els.fehlGesamt.textContent === 8 && els.fehlProzentZeile.innerHTML.includes(`<strong>${fz.prozentBisher.toFixed(1)} %</strong>`) && !/Zulassung gefährdet/.test(els.fehlProzentZeile.innerHTML) && els.fehlProzentZeile.style.color === 'var(--clr-text-light)', `Nach dem Korrigieren: ${fz.prozentBisher.toFixed(1)} %, keine Warnung, normale Farbe`);
+  check(els.fehlSumAj1.textContent === 8 && els.fehlSumAj2.textContent === 0 && els.fehlSumAj3.textContent === 0 && els.fehlSumAj1_display.textContent === 8, 'Summen je Jahr gehen auch auf 0 zurück');
+  // Pauschale zählt mit
+  KontrolleHandler.setFehltagePauschal(903, 9032, 100);
+  fz = App.fehlzeitenStand(s903);
+  check(els.fehlGesamt.textContent === 108 && els.fehlProzentZeile.innerHTML === KontrolleHandler._fehlProzentHtml(fz), 'Pauschale Fehltage: Gesamt und Prozentzeile sofort');
+  KontrolleHandler.setFehltagePauschal(903, 9032, 0);
+  // Wochen außerhalb der Ausbildungszeit erscheinen und verschwinden
+  check(els.fehlSumAussen.style.display === 'none' && els.fehlSumAussenZahl.textContent === 0, 'Ohne Fehltage außerhalb: Angabe ausgeblendet');
+  db.run("INSERT INTO kw_status (schueler_id,ausbildungsjahr,kalenderwoche,maengel_codes,fehltage,geprueft) VALUES (903,6,10,'H',2,1)");
+  KontrolleHandler.autoUpdateFehltage(903, 9032);
+  check(els.fehlSumAussen.style.display === '' && els.fehlSumAussenZahl.textContent === 2 && els.fehlGesamt.textContent === 10, 'Fehltage außerhalb der Ausbildungszeit: „außerhalb: 2“ erscheint, Gesamt zählt sie mit');
+  db.run('DELETE FROM kw_status WHERE schueler_id=903 AND ausbildungsjahr=6');
+  KontrolleHandler.autoUpdateFehltage(903, 9032);
+  check(els.fehlSumAussen.style.display === 'none', '… und verschwindet wieder');
+  // Anderer Azubi offen: die Zeile gehört nicht ihm
+  const vorher = els.fehlProzentZeile.innerHTML;
+  KontrolleHandler.currentSchuelerList = [App.query('SELECT * FROM schueler WHERE id=901')[0]];
+  db.run('UPDATE kw_status SET fehltage=5 WHERE schueler_id=903 AND ausbildungsjahr=2');
+  KontrolleHandler.autoUpdateFehltage(903, 9032);
+  check(els.fehlProzentZeile.innerHTML === vorher, 'Ist ein anderer Azubi offen, bleibt seine Zeile unberührt');
+  KontrolleHandler.currentSchuelerList = [s903];
+  // Gebündelt: eine Mehrfachauswahl rechnet den Anteil einmal, nicht je Woche
+  const warteschlange = []; sandbox.setTimeout = (f) => { warteschlange.push(f); return 1; };
+  let aufrufe = 0; const echt = App.fehlzeitenStand; App.fehlzeitenStand = function (...a) { aufrufe++; return echt.apply(this, a); };
+  for (let i = 0; i < 12; i++) KontrolleHandler.autoUpdateFehltage(903, 9032);
+  check(warteschlange.length === 1 && aufrufe === 0, 'Zwölf Wochen auf einmal: ein geplanter Lauf');
+  warteschlange.forEach(f => f());
+  fz = echt.call(App, s903);
+  check(aufrufe === 1 && els.fehlProzentZeile.innerHTML === KontrolleHandler._fehlProzentHtml(fz) && KontrolleHandler._fehlProzentGeplant === false, '… gerechnet wird einmal, mit dem letzten Stand');
+  App.fehlzeitenStand = echt; sandbox.setTimeout = altTimeout; sandbox.document.getElementById = altGet;
+  const K = read('src/js/modules/kontrolle.js');
+  check(/id="fehlProzentZeile"[^>]*>\s*\$\{this\._fehlProzentHtml\(fz\)\}/.test(K) && /this\._fehlProzentAuffrischen\(schuelerId\);\s*\},/.test(K) && /id="fehlSumAussen"/.test(K), 'Aufbau der Seite und Nachführen nutzen denselben Baustein');
+}
+
 console.log(`\n═══ Ergebnis: ${passed} OK, ${failed} Fehler ═══`);
 process.exit(failed ? 1 : 0);
