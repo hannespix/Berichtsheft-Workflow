@@ -148,7 +148,7 @@ console.log('\n══ Oberfläche (Quellen) ══');
   check(/title="\$\{esc\(schuelerNames \+ moreHint\)\}"/.test(PL), 'Standort-Tooltip maskiert');
   check(/Workflows\._individualData\.betriebe\[\$\{idx\}\]\.key/.test(WF) && /Workflows\._nachholung\.betroffen\[\$\{idx\}\]\.key/.test(WF) && /status IN \('offen','ueberfaellig'\) AND w\.frist_datum != '' ORDER BY w\.frist_datum LIMIT 1/.test(WF) && /if \(y > B\.FUSS_Y\) y = neueSeite\(\)/.test(WF), 'Serienbrief: Schlüssel per Index statt Zeichenkette, Frist auch bei überfällig, Seitenumbruch');
   const BS = read('src/js/modules/bulk-schueler.js'), AZ = read('src/js/modules/azubi-seite.js');
-  check(/if \(cnt\) cnt\.textContent = ids\.length;/.test(BS) && /zeile\(esc\(a\.funktion\) \|\| 'Ausbilder'/.test(AZ), 'Bulk-Leiste ohne Elemente wirft nicht; Ausbilder-Funktion maskiert');
+  check(/if \(cnt\) cnt\.textContent = ids\.length;/.test(BS) && /zeile\(esc\(a\.funktion\) \|\| 'Ansprechpartner'/.test(AZ), 'Bulk-Leiste ohne Elemente wirft nicht; Funktion des Ansprechpartners maskiert');
 }
 
 console.log(`\n═══ Ergebnis: ${state.passed} OK, ${state.failed} Fehler ═══`);

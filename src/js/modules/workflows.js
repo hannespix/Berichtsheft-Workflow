@@ -231,7 +231,7 @@ const Workflows = {
     const grouped = {};
     schueler.forEach(s => {
       const key = s.betrieb_id || s.ausbildungsstaette || '?';
-      if (!grouped[key]) grouped[key] = { key, betrieb: s, betriebId: s.betrieb_id || null, name: s.b_name, email: s.b_email, ap: this._ansprechperson(s), azubis: [] };
+      if (!grouped[key]) grouped[key] = { key, betrieb: s, betriebId: s.betrieb_id || null, name: s.b_name, email: App.betriebEmailText(s.betrieb_id || null, s.b_email), ap: this._ansprechperson(s), azubis: [] };
       grouped[key].azubis.push(s);
     });
     return { schueler, betriebe: Object.values(grouped), fremde };
@@ -634,7 +634,8 @@ const Workflows = {
     const t = this._ctxTermin(terminId);
     if (!t) return;
     const { betriebe } = this._betriebeDesTermins(terminId, false);
-    const emails = [...new Set(betriebe.map(g => g.email).filter(Boolean))];
+    // Je Betrieb alle Empfänger-Adressen (Büro, Ausbilder …), jede nur einmal
+    const emails = App.emailListe(betriebe.flatMap(g => App.emailListe(g.email)));
     const ohne = betriebe.filter(g => !g.email);
     const { betreff, body } = this._lehrjahrNachruesten('betrieb_bcc', this._mailVorlage('betrieb_bcc', this._antwortCtx(t.ctx)), t.ctx);
     this._bccDialog({
@@ -1085,7 +1086,7 @@ const Workflows = {
     const out = [];
     d.betriebe.forEach((g, idx) => g.azubis.forEach((a, ai) => {
       const to = this._azubiMailAdresse(a);
-      if (!to || to.toLowerCase() === String(g.email || '').trim().toLowerCase()) return;
+      if (!to || App.emailListe(g.email).some(x => x.toLowerCase() === to.toLowerCase())) return;
       out.push({ idx, ai, a, to });
     }));
     return out;
@@ -1704,7 +1705,7 @@ const Workflows = {
     // keinen Mängel-Text; Beratungsgespräch (§ 76) die Einladung
     const typ = this._wvVorlageTyp(w, ueberfaellig);
     const { betreff, body } = this._mailVorlage(typ, ctx);
-    const to = w.b_email || '';
+    const to = App.betriebEmailText(w.betrieb_id || null, w.b_email || '');
     const istBeratung = typ === 'beratung_betrieb';
     window._pendingEmail = { to, subject: betreff, body, wvId, typ, fristNeu: ueberfaellig && !istBeratung ? fristNeu : null };
     App.openModal(`✉︎ ${istBeratung ? 'Einladung zum Beratungsgespräch (§ 76 BBiG)' : ueberfaellig ? 'Erinnerung' : typ === 'nachholung' ? 'Nachhol-Aufforderung' : typ === 'digital_nachreichen' ? 'Berichtsheft digital nachreichen' : 'Mängelmitteilung'} an Betrieb (Wiedervorlage)`, `
@@ -1810,7 +1811,7 @@ const Workflows = {
       const ueberfaellig = w.status === 'ueberfaellig' || (w.frist_datum && w.frist_datum < heute);
       if (nurUeberfaellig && !ueberfaellig) return;
       const key = w.betrieb_id || ('n:' + (w.ausbildungsstaette || '?'));
-      if (!gruppen[key]) gruppen[key] = { key, betriebId: w.betrieb_id || null, name: w.b_name || w.ausbildungsstaette || '?', email: w.b_email || '', ap: w.b_ap || '', wvs: [] };
+      if (!gruppen[key]) gruppen[key] = { key, betriebId: w.betrieb_id || null, name: w.b_name || w.ausbildungsstaette || '?', email: App.betriebEmailText(w.betrieb_id || null, w.b_email || ''), ap: w.b_ap || '', wvs: [] };
       gruppen[key].wvs.push({ ...w, ueberfaellig });
     });
     return Object.values(gruppen).filter(g => g.wvs.length);
@@ -1893,6 +1894,9 @@ const Workflows = {
   MAILTO_MAX: 1900,
   _mailtoUrl(to, subject, body, cc, bcc) {
     const params = [];
+    // Mehrere Empfänger: Outlook trennt im mailto-Link mit Semikolon
+    const adr = v => String(v || '').split(/[;,]/).map(x => x.trim()).filter(Boolean).join(';');
+    to = adr(to); cc = adr(cc);
     if (cc) params.push('cc=' + encodeURIComponent(cc));
     if (bcc) params.push('bcc=' + encodeURIComponent(bcc));
     const base = `mailto:${to || ''}?subject=${encodeURIComponent(subject || '')}`;

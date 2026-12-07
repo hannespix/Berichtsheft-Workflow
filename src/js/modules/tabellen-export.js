@@ -63,17 +63,17 @@ const TabellenExport = {
     const aName = (a) => [a.vorname, a.nachname].filter(Boolean).join(' ');
     const blatt1 = {
       name: 'Betriebe',
-      kopf: ['Betriebsnummer', 'Betrieb', 'Zusatzbezeichnung', 'Firma', 'Ansprechpartner', 'Straße', 'PLZ', 'Ort', 'Telefon', 'Fax', 'E-Mail', 'Aktive Azubis', 'Ausbilder', 'E-Mail (Ausbilder)'],
+      kopf: ['Betriebsnummer', 'Betrieb', 'Zusatzbezeichnung', 'Firma', 'Ansprechpartner', 'Straße', 'PLZ', 'Ort', 'Telefon', 'Fax', 'E-Mail', 'E-Mail-Empfänger (alle)', 'Aktive Azubis', 'Ansprechpartner', 'E-Mail (Ansprechpartner)'],
       zeilen: rows.map(b => {
         const al = jeBetrieb.get(Number(b.id)) || [];
         return [b.betriebsnummer || '', this._betriebName(b), b.zusatzbezeichnung || '', b.firma || '', b.ansprechpartner || '', b.strasse || '', String(b.plz || ''), b.ort || '',
-          b.telefon || '', b.fax || '', b.email || '', b.azubis || 0, al.map(aName).filter(Boolean).join('; '), [...new Set(al.map(a => (a.email || '').trim()).filter(Boolean))].join('; ')];
+          b.telefon || '', b.fax || '', b.email || '', App.betriebEmails(b.id, b.email).join('; '), b.azubis || 0, al.map(a => aName(a) || a.funktion || '').filter(Boolean).join('; '), [...new Set(al.map(a => (a.email || '').trim()).filter(Boolean))].join('; ')];
       }),
     };
     const blatt2 = {
-      name: 'Ausbilder',
-      kopf: ['Betrieb', 'Ort', 'Nachname', 'Vorname', 'Funktion', 'Telefon', 'Mobil', 'E-Mail'],
-      zeilen: rows.flatMap(b => (jeBetrieb.get(Number(b.id)) || []).map(a => [this._betriebName(b), b.ort || '', a.nachname || '', a.vorname || '', a.funktion || '', a.telefon || '', a.mobil || '', a.email || ''])),
+      name: 'Ansprechpartner',
+      kopf: ['Betrieb', 'Ort', 'Nachname', 'Vorname', 'Funktion', 'Telefon', 'Mobil', 'E-Mail', 'Erhält E-Mails'],
+      zeilen: rows.flatMap(b => (jeBetrieb.get(Number(b.id)) || []).map(a => [this._betriebName(b), b.ort || '', a.nachname || '', a.vorname || '', a.funktion || '', a.telefon || '', a.mobil || '', a.email || '', a.empfaenger && a.email ? 'ja' : ''])),
     };
     const azubis = App.query(`SELECT s.*, k.klassenbezeichnung, bs.name AS schule, j.bezeichnung AS jahrgang,
       CASE WHEN f.typ='Fachwerker' THEN 'FW: ' ELSE '' END || COALESCE(f.bezeichnung,'') AS fachrichtung
@@ -209,7 +209,8 @@ const TabellenExport = {
     const rows = this._geordnet(App.query(`SELECT id, email FROM ${tab} WHERE id IN (${this._in(ids)})`), ids);
     const adressen = [], gesehen = new Set(); let ohne = 0;
     rows.forEach(r => {
-      const teile = String(r.email || '').split(/[;,\s]+/).map(x => x.trim()).filter(x => x.includes('@'));
+      // Betriebe: Feld E-Mail und alle Ansprechpartner mit „erhält E-Mails“
+      const teile = art === 'betriebe' ? App.betriebEmails(r.id, r.email) : String(r.email || '').split(/[;,\s]+/).map(x => x.trim()).filter(x => x.includes('@'));
       if (!teile.length) { ohne++; return; }
       teile.forEach(a => { const k = a.toLowerCase(); if (!gesehen.has(k)) { gesehen.add(k); adressen.push(a); } });
     });

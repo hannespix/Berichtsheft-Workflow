@@ -1407,7 +1407,8 @@ const StammdatenTab = {
     const rows = App.query(`SELECT b.*,
       (SELECT COUNT(*) FROM schueler sq WHERE sq.betrieb_id=b.id AND sq.aktiv=1${sfr.replace('fachrichtung_id','sq.fachrichtung_id')}${sjg.replace('jahrgang_id','sq.jahrgang_id')}) as azubi_count,
       (SELECT COUNT(*) FROM kontrollergebnisse ke JOIN schueler sm ON ke.schueler_id=sm.id WHERE sm.betrieb_id=b.id AND ke.ergebnis != '' AND ke.ergebnis != 'in_ordnung'${sfr.replace('fachrichtung_id','sm.fachrichtung_id')}${sjg.replace('jahrgang_id','sm.jahrgang_id')}) as maengel_count,
-      (SELECT COUNT(*) FROM ausbilder au WHERE au.betrieb_id=b.id) as ausbilder_count
+      (SELECT COUNT(*) FROM ausbilder au WHERE au.betrieb_id=b.id) as ausbilder_count,
+      (SELECT COUNT(*) FROM ausbilder au WHERE au.betrieb_id=b.id AND COALESCE(au.empfaenger,0)=1 AND COALESCE(au.email,'') != '') as empfaenger_count
       FROM betriebe b WHERE 1=1${gf} ORDER BY b.name`);
 
     c.innerHTML = `
@@ -1429,9 +1430,9 @@ const StammdatenTab = {
       </div>
       <div class="card"><table class="data-table" data-export="betriebe"><thead><tr>
         <th style="width:30px"><input type="checkbox" id="chkAllBetr" aria-label="Alle angezeigten Betriebe wählen" title="Alle angezeigten Betriebe wählen" onchange="StammdatenTab._betriebeAlle(this.checked)"></th>
-        <th>Name</th><th>Ort</th><th>E-Mail</th><th>Telefon</th><th>Azubis</th><th>Ausbilder</th><th>Mängel</th><th title="Betriebs-Ampel: rot = Wiederholungsbetrieb oder überfällige WV, gelb = offene WV/Mängel, grün = unauffällig · Ø Tage bis zum Nachweis">Ampel</th><th>Aktionen</th>
+        <th>Name</th><th>Ort</th><th>E-Mail</th><th>Telefon</th><th>Azubis</th><th title="Ansprechpartner des Betriebs (Ausbilder, Büro …)">Ansprechp.</th><th>Mängel</th><th title="Betriebs-Ampel: rot = Wiederholungsbetrieb oder überfällige WV, gelb = offene WV/Mängel, grün = unauffällig · Ø Tage bis zum Nachweis">Ampel</th><th>Aktionen</th>
       </tr></thead><tbody id="betriebeTableBody">
-        ${rows.map(b => `<tr data-id="${b.id}" data-search="${esc((b.name+' '+(b.vorname||'')+' '+(b.zusatzbezeichnung||'')+' '+b.ort+' '+b.email).toLowerCase())}">
+        ${rows.map(b => `<tr data-id="${b.id}" data-search="${esc((b.name+' '+(b.vorname||'')+' '+(b.zusatzbezeichnung||'')+' '+b.ort+' '+b.email+(b.empfaenger_count ? ' '+App.betriebEmails(b.id, b.email).join(' ') : '')).toLowerCase())}">
           <td><input type="checkbox" class="chk-betr" value="${b.id}" aria-label="${esc((b.vorname ? b.vorname + ' ' : '') + b.name)} wählen" onchange="StammdatenTab._betriebeBulk()"></td>
           <td>
             ${b.zusatzbezeichnung ? `<div style="font-size:12px;color:var(--clr-text-light)">${esc(b.zusatzbezeichnung)}</div>` : ''}
@@ -1439,7 +1440,7 @@ const StammdatenTab = {
             ${b.betriebsnummer ? `<div style="font-size:12px;color:var(--clr-sage)">BNr: ${esc(b.betriebsnummer)}</div>` : ''}
           </td>
           <td>${b.strasse ? `${esc(b.strasse)}<br>` : ''}${esc(b.plz)} ${esc(b.ort)}</td>
-          <td>${b.email ? `<a href="mailto:${esc(b.email)}" style="color:var(--clr-blue)">${esc(b.email)}</a>` : '<span style="color:var(--clr-text-light)">–</span>'}</td>
+          <td>${this._betriebMailZelle(b)}</td>
           <td>${b.telefon ? `<a href="tel:${esc(b.telefon)}" style="color:var(--clr-text)">${esc(b.telefon)}</a>` : '<span style="color:var(--clr-text-light)">–</span>'}</td>
           <td>${b.azubi_count > 0 ? `<a href="#" onclick="StammdatenTab.showBetriebAzubis(${b.id});return false" style="color:var(--clr-forest);font-weight:700;text-decoration:underline;cursor:pointer" title="Azubis anzeigen">${b.azubi_count}</a>` : '<span style="color:var(--clr-text-light)">0</span>'}</td>
           <td>${b.ausbilder_count > 0 ? `<a href="#" onclick="StammdatenTab.showBetriebAusbilder(${b.id});return false" style="color:var(--clr-forest);text-decoration:underline;cursor:pointer">${b.ausbilder_count}</a>` : '<span style="color:var(--clr-text-light)">–</span>'}</td>
@@ -1522,7 +1523,7 @@ const StammdatenTab = {
       <div class="modal-tabs">
         <button class="modal-tab-btn active" onclick="_switchModalTab('mBeTab1',this)">Stammdaten</button>
         <button class="modal-tab-btn" onclick="_switchModalTab('mBeTab2',this)">Adresse & Kontakt</button>
-        <button class="modal-tab-btn" onclick="_switchModalTab('mBeTab3',this)">Ausbilder</button>
+        <button class="modal-tab-btn" onclick="_switchModalTab('mBeTab3',this)">Ansprechpartner</button>
       </div>
       <div id="mBeTab1" class="modal-tab-content active">
         <div class="form-row">
@@ -1539,21 +1540,22 @@ const StammdatenTab = {
           <div class="form-group"><label>Ort</label><input class="form-control" id="mBeOrt"></div>
         </div>
         <div class="form-row">
-          <div class="form-group"><label>E-Mail</label><input class="form-control" id="mBeEmail" type="email"></div>
+          <div class="form-group"><label for="mBeEmail">E-Mail</label><input class="form-control" id="mBeEmail" type="text" inputmode="email" autocomplete="off" oninput="StammdatenTab._apStand()" placeholder="buero@betrieb.de; ausbilder@betrieb.de"></div>
           <div class="form-group"><label>Telefon</label><input class="form-control" id="mBeTel"></div>
         </div>
+        <div class="ap-hinweis">Mehrere Adressen mit Semikolon trennen. Weitere Empfänger (Büro, Ausbilder …) lassen sich im Reiter <strong>Ansprechpartner</strong> mit dem Haken „erhält E-Mails“ eintragen – sie bleiben auch nach einem IBYKUS-Import erhalten.</div>
         <div class="form-row">
           <div class="form-group"><label>Fax</label><input class="form-control" id="mBeFax"></div>
           <div class="form-group"><label>Ansprechpartner</label><input class="form-control" id="mBeAP"></div>
         </div>
       </div>
       <div id="mBeTab3" class="modal-tab-content">
-        <div id="mBeAusbilderList"></div>
-        <button class="btn btn-sm btn-secondary" style="margin-top:4px" onclick="StammdatenTab._addAusbilderRow()">+ Ausbilder</button>
+        ${this._apReiterHtml([])}
       </div>
     `, `<button class="btn btn-secondary" onclick="App.closeModal()">Abbrechen</button>
         <button class="btn btn-primary" onclick="StammdatenTab.saveBetrieb()">Speichern</button>`);
     _makeModalWide();
+    this._apStand();
   },
 
   saveBetrieb() {
@@ -1566,6 +1568,8 @@ const StammdatenTab = {
     if (bnrNeu && App.scalar('SELECT COUNT(*) FROM betriebe WHERE betriebsnummer=?', [bnrNeu])) {
       return App.toast(`Betriebsnummer ${bnrNeu} ist bereits vergeben`, 'error');
     }
+    const apFehler = this._apPruefen();
+    if (apFehler) return App.toast(apFehler, 'error', 8000);
     // ON CONFLICT: hat ein Kollege denselben Betrieb (gleiche Betriebsnummer)
     // parallel angelegt, aktualisiert der Replay statt still zu scheitern
     App.run(`INSERT INTO betriebe (name,vorname,zusatzbezeichnung,firma,betriebsnummer,strasse,plz,ort,email,telefon,fax,ansprechpartner) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
@@ -1575,24 +1579,12 @@ const StammdatenTab = {
        document.getElementById('mBeBnr').value.trim() || null,
        document.getElementById('mBeStr').value.trim(), document.getElementById('mBePlz').value.trim(),
        document.getElementById('mBeOrt').value.trim(),
-       document.getElementById('mBeEmail').value.trim(), document.getElementById('mBeTel').value.trim(),
+       this._emailFeld(document.getElementById('mBeEmail').value), document.getElementById('mBeTel').value.trim(),
        document.getElementById('mBeFax')?.value?.trim()||'',
        document.getElementById('mBeAP')?.value?.trim()||'']);
-    // Save Ausbilder for new Betrieb
+    // Ansprechpartner des neuen Betriebs
     const newId = App.scalar('SELECT id FROM betriebe WHERE rowid=last_insert_rowid()');
-    if (newId) {
-      document.querySelectorAll('.mAuNach').forEach((el, i) => {
-        const nachname = el.value.trim();
-        const vorname = document.querySelectorAll('.mAuVor')[i]?.value?.trim()||'';
-        if (!nachname && !vorname) return;
-        App.run('INSERT INTO ausbilder (betrieb_id,nachname,vorname,funktion,telefon,email,mobil) VALUES (?,?,?,?,?,?,?)',
-          [newId, nachname, vorname,
-           document.querySelectorAll('.mAuFunk')[i]?.value?.trim()||'',
-           document.querySelectorAll('.mAuTel')[i]?.value?.trim()||'',
-           document.querySelectorAll('.mAuEmail')[i]?.value?.trim()||'',
-           document.querySelectorAll('.mAuMobil')[i]?.value?.trim()||'']);
-      });
-    }
+    if (newId) this._apSpeichern(newId);
     App.closeModal(); StammdatenTab.show('betriebe');
     App.toast('Betrieb angelegt', 'success');
   },
@@ -1600,12 +1592,12 @@ const StammdatenTab = {
   editBetrieb(id) {
     const b = App.query('SELECT * FROM betriebe WHERE id=?', [id])[0];
     if (!b) return;
-    const ausbilder = App.query('SELECT * FROM ausbilder WHERE betrieb_id=? ORDER BY nachname', [id]);
+    const ausbilder = App.query('SELECT * FROM ausbilder WHERE betrieb_id=? ORDER BY nachname, vorname, id', [id]);
     App.openModal('Betrieb bearbeiten', `
       <div class="modal-tabs">
         <button class="modal-tab-btn active" onclick="_switchModalTab('mBeTab1',this)">Stammdaten</button>
         <button class="modal-tab-btn" onclick="_switchModalTab('mBeTab2',this)">Adresse & Kontakt</button>
-        <button class="modal-tab-btn" onclick="_switchModalTab('mBeTab3',this)">Ausbilder <span style="font-size:12px;color:var(--clr-text-light)">(${ausbilder.length})</span></button>
+        <button class="modal-tab-btn" onclick="_switchModalTab('mBeTab3',this)">Ansprechpartner <span style="font-size:12px;color:var(--clr-text-light)">(${ausbilder.length})</span></button>
       </div>
       <div id="mBeTab1" class="modal-tab-content active">
         <div class="form-row">
@@ -1622,41 +1614,113 @@ const StammdatenTab = {
           <div class="form-group"><label>Ort</label><input class="form-control" id="mBeOrt" value="${esc(b.ort)}"></div>
         </div>
         <div class="form-row">
-          <div class="form-group"><label>E-Mail</label><input class="form-control" id="mBeEmail" type="email" value="${esc(b.email)}"></div>
+          <div class="form-group"><label for="mBeEmail">E-Mail</label><input class="form-control" id="mBeEmail" type="text" inputmode="email" autocomplete="off" oninput="StammdatenTab._apStand()" value="${esc(b.email)}" placeholder="buero@betrieb.de; ausbilder@betrieb.de"></div>
           <div class="form-group"><label>Telefon</label><input class="form-control" id="mBeTel" value="${esc(b.telefon)}"></div>
         </div>
+        <div class="ap-hinweis">Mehrere Adressen mit Semikolon trennen. Weitere Empfänger (Büro, Ausbilder …) lassen sich im Reiter <strong>Ansprechpartner</strong> mit dem Haken „erhält E-Mails“ eintragen – sie bleiben auch nach einem IBYKUS-Import erhalten.</div>
         <div class="form-row">
           <div class="form-group"><label>Fax</label><input class="form-control" id="mBeFax" value="${esc(b.fax||'')}"></div>
           <div class="form-group"><label>Ansprechpartner</label><input class="form-control" id="mBeAP" value="${esc(b.ansprechpartner||'')}"></div>
         </div>
       </div>
       <div id="mBeTab3" class="modal-tab-content">
-        <div id="mBeAusbilderList">
-          ${ausbilder.map(a => `<div class="form-row" style="margin-bottom:6px;align-items:center;flex-wrap:wrap">
-            <input class="form-control mAuNach" value="${esc(a.nachname)}" placeholder="Nachname" style="flex:1;min-width:100px;font-size:12px">
-            <input class="form-control mAuVor" value="${esc(a.vorname)}" placeholder="Vorname" style="flex:1;min-width:80px;font-size:12px">
-            <input class="form-control mAuFunk" value="${esc(a.funktion)}" placeholder="Funktion" style="flex:1;min-width:80px;font-size:12px">
-            <input class="form-control mAuTel" value="${esc(a.telefon)}" placeholder="Telefon" style="flex:1;min-width:90px;font-size:12px">
-            <input class="form-control mAuEmail" value="${esc(a.email)}" placeholder="E-Mail" style="flex:1;min-width:120px;font-size:12px">
-            <input class="form-control mAuMobil" value="${esc(a.mobil)}" placeholder="Mobil" style="flex:1;min-width:90px;font-size:12px">
-            <button class="btn btn-sm" style="color:var(--clr-red);padding:2px 6px" onclick="this.closest('.form-row').remove()">&#10005;</button>
-          </div>`).join('')}
-        </div>
-        <button class="btn btn-sm btn-secondary" style="margin-top:4px" onclick="StammdatenTab._addAusbilderRow()">+ Ausbilder</button>
+        ${this._apReiterHtml(ausbilder)}
       </div>
     `, `<button class="btn btn-secondary" onclick="App.closeModal()">Abbrechen</button>
         <button class="btn btn-primary" onclick="StammdatenTab.updateBetrieb(${id})">Speichern</button>`);
     _makeModalWide();
+    this._apStand();
   },
 
+  // ── Ansprechpartner eines Betriebs (Tabelle ausbilder): Ausbilder, Büro, Inhaber … ──
+  // Jede Zeile mit Haken „erhält E-Mails“ ist Empfänger der Schreiben an den Betrieb
+  // (App.betriebEmpfaenger) – zusätzlich zur Adresse im Feld E-Mail des Betriebs.
+  AP_FUNKTIONEN: ['Ausbilder/in', 'Büro', 'Inhaber/in', 'Betriebsleitung', 'Personal'],
+  _apZeileHtml(a) {
+    const x = a || {}, w = k => esc(x[k] || '');
+    return `<div class="ap-zeile" data-id="${x.id || ''}">
+      <input class="form-control mAuVor" value="${w('vorname')}" placeholder="Vorname" aria-label="Vorname">
+      <input class="form-control mAuNach" value="${w('nachname')}" placeholder="Nachname" aria-label="Nachname">
+      <input class="form-control mAuFunk" value="${w('funktion')}" placeholder="Funktion, z. B. Büro" aria-label="Funktion" list="apFunktionen">
+      <input class="form-control mAuEmail" value="${w('email')}" placeholder="E-Mail" aria-label="E-Mail" type="text" inputmode="email" autocomplete="off" oninput="StammdatenTab._apStand()">
+      <input class="form-control mAuTel" value="${w('telefon')}" placeholder="Telefon" aria-label="Telefon">
+      <input class="form-control mAuMobil" value="${w('mobil')}" placeholder="Mobil" aria-label="Mobil">
+      <label class="ap-mail" title="Schreiben an den Betrieb (Ankündigung, Ergebnis, Wiedervorlage, Erinnerung) gehen auch an diese Adresse"><input type="checkbox" class="mAuMail" ${x.empfaenger ? 'checked' : ''} onchange="StammdatenTab._apStand()"> erhält E-Mails</label>
+      <button type="button" class="btn btn-sm ap-weg" aria-label="Ansprechpartner entfernen" title="Ansprechpartner entfernen" onclick="this.closest('.ap-zeile').remove();StammdatenTab._apStand()">&#10005;</button>
+    </div>`;
+  },
+  _apReiterHtml(liste) {
+    return `<p class="ap-hinweis" style="margin-top:0">Ansprechpartner des Betriebs – mehrere Ausbilder, das Büro, die Inhaberin. Es genügt eine Funktion mit E-Mail-Adresse („Büro“), ein Name ist nicht nötig. Mit dem Haken <strong>erhält E-Mails</strong> gehen die Schreiben an den Betrieb auch an diese Adresse.</p>
+      <datalist id="apFunktionen">${this.AP_FUNKTIONEN.map(f => `<option value="${esc(f)}">`).join('')}</datalist>
+      <div id="mBeAusbilderList">${(liste || []).map(a => this._apZeileHtml(a)).join('')}</div>
+      <button type="button" class="btn btn-sm btn-secondary" style="margin-top:4px" onclick="StammdatenTab._addAusbilderRow()">+ Ansprechpartner</button>
+      <div id="mBeEmpfaenger" class="ap-empfaenger" aria-live="polite"></div>`;
+  },
   _addAusbilderRow() {
     const list = document.getElementById('mBeAusbilderList');
     if (!list) return;
-    const row = document.createElement('div');
-    row.className = 'form-row';
-    row.style = 'margin-bottom:6px;align-items:center;flex-wrap:wrap';
-    row.innerHTML = '<input class="form-control mAuNach" placeholder="Nachname" style="flex:1;min-width:100px;font-size:12px"><input class="form-control mAuVor" placeholder="Vorname" style="flex:1;min-width:80px;font-size:12px"><input class="form-control mAuFunk" placeholder="Funktion" style="flex:1;min-width:80px;font-size:12px"><input class="form-control mAuTel" placeholder="Telefon" style="flex:1;min-width:90px;font-size:12px"><input class="form-control mAuEmail" placeholder="E-Mail" style="flex:1;min-width:120px;font-size:12px"><input class="form-control mAuMobil" placeholder="Mobil" style="flex:1;min-width:90px;font-size:12px"><button class="btn btn-sm" style="color:var(--clr-red);padding:2px 6px" onclick="this.closest(\'.form-row\').remove()">&#10005;</button>';
-    list.appendChild(row);
+    // Wer von Hand einen Ansprechpartner anlegt, will ihn in der Regel auch anschreiben
+    list.insertAdjacentHTML('beforeend', this._apZeileHtml({ empfaenger: 1 }));
+    const neu = list.lastElementChild && list.lastElementChild.querySelector('.mAuVor');
+    if (neu && neu.focus) neu.focus();
+    this._apStand();
+  },
+  // Zeilen des Reiters lesen (leere Zeilen fallen weg)
+  _apAusDialog() {
+    return Array.from(document.querySelectorAll('#mBeAusbilderList .ap-zeile')).map(z => {
+      const v = k => (z.querySelector('.' + k)?.value || '').trim();
+      return { id: Number(z.dataset.id) || null, vorname: v('mAuVor'), nachname: v('mAuNach'), funktion: v('mAuFunk'), email: v('mAuEmail'),
+        telefon: v('mAuTel'), mobil: v('mAuMobil'), empfaenger: z.querySelector('.mAuMail')?.checked ? 1 : 0 };
+    }).filter(r => r.vorname || r.nachname || r.funktion || r.email || r.telefon || r.mobil);
+  },
+  // Feld „E-Mail“ des Betriebs: mehrere Adressen einheitlich mit „; “
+  _emailFeld(text) {
+    const liste = App.emailListe(text);
+    return liste.length ? liste.join('; ') : String(text || '').trim();
+  },
+  // Eingaben prüfen → Fehlertext oder ''
+  _apPruefen() {
+    const haupt = (document.getElementById('mBeEmail')?.value || '').trim();
+    const falsch = haupt.split(/[;,\s]+/).filter(x => x && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
+    if (falsch.length) return `E-Mail-Adresse „${falsch[0]}“ ist unvollständig. Mehrere Adressen bitte mit Semikolon trennen.`;
+    for (const r of this._apAusDialog()) {
+      const wer = [r.vorname, r.nachname].filter(Boolean).join(' ') || r.funktion || 'Ansprechpartner';
+      if (r.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(r.email)) return `${wer}: E-Mail-Adresse „${r.email}“ ist unvollständig (je Ansprechpartner eine Adresse).`;
+      if (r.empfaenger && !r.email) return `${wer} soll E-Mails erhalten, hat aber keine E-Mail-Adresse. Bitte Adresse eintragen oder den Haken entfernen.`;
+    }
+    return '';
+  },
+  // Zeile unter der Liste: an wen die Schreiben gehen (Stand der Eingaben, noch nicht gespeichert)
+  _apStand() {
+    const el = document.getElementById('mBeEmpfaenger');
+    if (!el) return;
+    const alle = App.emailListe([...App.emailListe(document.getElementById('mBeEmail')?.value || ''), ...this._apAusDialog().filter(r => r.empfaenger).map(r => r.email)]);
+    el.innerHTML = alle.length ? `<strong>Schreiben an den Betrieb gehen an:</strong> ${alle.map(esc).join('; ')}` : '<span style="color:var(--clr-red)">Keine E-Mail-Adresse – Schreiben an diesen Betrieb gehen per Brief.</span>';
+  },
+  // Ansprechpartner speichern: nur schreiben, was sich geändert hat (Kennungen
+  // bleiben; der Haken als eigene Anweisung – ein Rechner mit älterem
+  // Programmstand übernimmt Name und Adresse trotzdem)
+  _apSpeichern(betriebId) {
+    const zeilen = this._apAusDialog();
+    const alt = new Map(App.query('SELECT * FROM ausbilder WHERE betrieb_id=?', [betriebId]).map(a => [a.id, a]));
+    const FELDER = ['nachname', 'vorname', 'funktion', 'telefon', 'email', 'mobil'];
+    const bleibt = new Set();
+    let n = 0;
+    zeilen.forEach(r => {
+      const a = r.id ? alt.get(r.id) : null;
+      if (a) {
+        bleibt.add(a.id);
+        if (FELDER.some(f => (a[f] || '') !== r[f])) { App.run('UPDATE ausbilder SET nachname=?,vorname=?,funktion=?,telefon=?,email=?,mobil=? WHERE id=?', [...FELDER.map(f => r[f]), a.id]); n++; }
+        if ((a.empfaenger ? 1 : 0) !== r.empfaenger) { App.run('UPDATE ausbilder SET empfaenger=? WHERE id=?', [r.empfaenger, a.id]); n++; }
+      } else {
+        App.run('INSERT INTO ausbilder (betrieb_id,nachname,vorname,funktion,telefon,email,mobil) VALUES (?,?,?,?,?,?,?)', [betriebId, ...FELDER.map(f => r[f])]);
+        const neu = App.scalar('SELECT id FROM ausbilder WHERE rowid=last_insert_rowid()');
+        if (neu && r.empfaenger) App.run('UPDATE ausbilder SET empfaenger=1 WHERE id=?', [neu]);
+        n++;
+      }
+    });
+    alt.forEach(a => { if (!bleibt.has(a.id)) { App.run('DELETE FROM ausbilder WHERE id=?', [a.id]); n++; } });
+    return n;
   },
   updateBetrieb(id) {
     const n = document.getElementById('mBeName').value.trim();
@@ -1666,44 +1730,44 @@ const StammdatenTab = {
     if (bnrUpd && App.scalar('SELECT COUNT(*) FROM betriebe WHERE betriebsnummer=? AND id!=?', [bnrUpd, id])) {
       return App.toast(`Betriebsnummer ${bnrUpd} ist bereits bei einem anderen Betrieb vergeben`, 'error');
     }
+    const apFehler = this._apPruefen();
+    if (apFehler) return App.toast(apFehler, 'error', 8000);
     App.run('UPDATE betriebe SET name=?,vorname=?,zusatzbezeichnung=?,firma=?,betriebsnummer=?,strasse=?,plz=?,ort=?,email=?,telefon=?,fax=?,ansprechpartner=? WHERE id=?',
       [n, document.getElementById('mBeVorname')?.value?.trim()||'', zusatz, zusatz,
        bnrUpd || null,
        document.getElementById('mBeStr').value.trim(), document.getElementById('mBePlz').value.trim(),
        document.getElementById('mBeOrt').value.trim(),
-       document.getElementById('mBeEmail').value.trim(), document.getElementById('mBeTel').value.trim(),
+       this._emailFeld(document.getElementById('mBeEmail').value), document.getElementById('mBeTel').value.trim(),
        document.getElementById('mBeFax')?.value?.trim()||'',
        document.getElementById('mBeAP')?.value?.trim()||'', id]);
-    // Save Ausbilder
-    App.run('DELETE FROM ausbilder WHERE betrieb_id=?', [id]);
-    document.querySelectorAll('.mAuNach').forEach((el, i) => {
-      const nachname = el.value.trim();
-      const vorname = document.querySelectorAll('.mAuVor')[i]?.value?.trim()||'';
-      if (!nachname && !vorname) return;
-      App.run('INSERT INTO ausbilder (betrieb_id,nachname,vorname,funktion,telefon,email,mobil) VALUES (?,?,?,?,?,?,?)',
-        [id, nachname, vorname,
-         document.querySelectorAll('.mAuFunk')[i]?.value?.trim()||'',
-         document.querySelectorAll('.mAuTel')[i]?.value?.trim()||'',
-         document.querySelectorAll('.mAuEmail')[i]?.value?.trim()||'',
-         document.querySelectorAll('.mAuMobil')[i]?.value?.trim()||'']);
-    });
+    this._apSpeichern(id);
     App.closeModal(); StammdatenTab.show('betriebe');
     App.toast('Betrieb aktualisiert', 'success');
   },
 
+  // Zelle „E-Mail“ der Betriebsliste: alle Empfänger-Adressen, ein Link an alle
+  _betriebMailZelle(b) {
+    const alle = b.empfaenger_count ? App.betriebEmails(b.id, b.email) : App.emailListe(b.email);
+    if (!alle.length) return '<span style="color:var(--clr-text-light)">–</span>';
+    const mehr = alle.length - 1;
+    return `<a href="mailto:${esc(alle.join(';'))}" style="color:var(--clr-blue)" title="${esc(alle.join('\n'))}">${esc(alle[0])}</a>${mehr ? ` <span class="ap-mehr" title="${esc(alle.slice(1).join('\n'))}">+${mehr}</span>` : ''}`;
+  },
   showBetriebAusbilder(betriebId) {
     const b = App.query('SELECT * FROM betriebe WHERE id=?', [betriebId])[0];
     if (!b) return;
-    const ausbilder = App.query('SELECT * FROM ausbilder WHERE betrieb_id=? ORDER BY nachname', [betriebId]);
-    App.openModal(`Ausbilder – ${esc(b.name)}`, `
-      ${!ausbilder.length ? '<p style="color:var(--clr-text-light)">Keine Ausbilder hinterlegt.</p>' : `
-      <table class="data-table"><thead><tr><th>Name</th><th>Funktion</th><th>Telefon</th><th>E-Mail</th><th>Mobil</th></tr></thead><tbody>
+    const ausbilder = App.query('SELECT * FROM ausbilder WHERE betrieb_id=? ORDER BY nachname, vorname, id', [betriebId]);
+    const an = App.betriebEmails(betriebId, b.email);
+    App.openModal(`Ansprechpartner – ${esc(b.name)}`, `
+      <p style="font-size:13px;margin:0 0 10px">${an.length ? `<strong>Schreiben an den Betrieb gehen an:</strong> ${an.map(esc).join('; ')}` : '<span style="color:var(--clr-red)">Keine E-Mail-Adresse hinterlegt – Schreiben gehen per Brief.</span>'}</p>
+      ${!ausbilder.length ? '<p style="color:var(--clr-text-light)">Keine Ansprechpartner hinterlegt.</p>' : `
+      <table class="data-table"><thead><tr><th>Name</th><th>Funktion</th><th>Telefon</th><th>E-Mail</th><th>Mobil</th><th>Erhält E-Mails</th></tr></thead><tbody>
         ${ausbilder.map(a => `<tr>
-          <td><strong>${esc(a.nachname)}</strong>${a.vorname ? ', ' + esc(a.vorname) : ''}</td>
+          <td><strong>${esc(a.nachname)}</strong>${a.vorname ? (a.nachname ? ', ' : '') + esc(a.vorname) : ''}${!a.nachname && !a.vorname ? '–' : ''}</td>
           <td style="font-size:12px">${esc(a.funktion || '–')}</td>
           <td style="font-size:12px">${a.telefon ? `<a href="tel:${esc(a.telefon)}" style="color:var(--clr-forest)">${esc(a.telefon)}</a>` : '–'}</td>
           <td style="font-size:12px">${a.email ? `<a href="mailto:${esc(a.email)}" style="color:var(--clr-blue)">${esc(a.email)}</a>` : '–'}</td>
           <td style="font-size:12px">${a.mobil ? `<a href="tel:${esc(a.mobil)}" style="color:var(--clr-forest)">${esc(a.mobil)}</a>` : '–'}</td>
+          <td style="font-size:12px">${a.empfaenger && a.email ? 'ja' : '–'}</td>
         </tr>`).join('')}
       </tbody></table>`}
     `, `<button class="btn btn-secondary" onclick="App.closeModal()">Schließen</button>
@@ -1877,16 +1941,16 @@ const StammdatenTab = {
     App.openModal(title, `
       <div style="display:flex;gap:16px;margin-bottom:10px;flex-wrap:wrap">
         <div style="flex:1;min-width:200px;font-size:12px;color:var(--clr-text-light)">
-          ${b.email ? `✉︎ <a href="mailto:${esc(b.email)}" style="color:var(--clr-forest)">${esc(b.email)}</a><br>` : ''}
+          ${App.emailListe(b.email).length ? `✉︎ <a href="mailto:${esc(App.emailListe(b.email).join(';'))}" style="color:var(--clr-forest)">${esc(App.emailListe(b.email).join('; '))}</a><br>` : ''}
           ${b.telefon ? `☎︎ <a href="tel:${esc(b.telefon)}" style="color:var(--clr-forest)">${esc(b.telefon)}</a><br>` : ''}
           ${b.ort ? `${esc(b.strasse ? b.strasse + ', ' : '')}${esc(b.plz)} ${esc(b.ort)}` : ''}
         </div>
         ${ausbilder.length ? `<div style="flex:1;min-width:200px;font-size:12px;padding:6px 10px;background:var(--clr-warm);border-radius:var(--radius)">
-          <strong style="font-size:12px;color:var(--clr-forest)">Ausbilder:</strong>
+          <strong style="font-size:12px;color:var(--clr-forest)">Ansprechpartner:</strong>
           ${ausbilder.map(a => `<div style="margin-top:3px">${esc((a.vorname ? a.vorname + ' ' : '') + a.nachname)}${a.funktion ? ' <span style="color:var(--clr-text-light)">(' + esc(a.funktion) + ')</span>' : ''}
             ${a.telefon ? '<br>☎︎ <a href="tel:' + esc(a.telefon) + '" style="color:var(--clr-forest)">' + esc(a.telefon) + '</a>' : ''}
             ${a.mobil ? ' ☎︎ <a href="tel:' + esc(a.mobil) + '" style="color:var(--clr-forest)">' + esc(a.mobil) + '</a>' : ''}
-            ${a.email ? '<br>✉︎ <a href="mailto:' + esc(a.email) + '" style="color:var(--clr-forest);font-size:12px">' + esc(a.email) + '</a>' : ''}
+            ${a.email ? '<br>✉︎ <a href="mailto:' + esc(a.email) + '" style="color:var(--clr-forest);font-size:12px">' + esc(a.email) + '</a>' + (a.empfaenger ? ' <span style="color:var(--clr-text-light)">· erhält E-Mails</span>' : '') : ''}
           </div>`).join('')}
         </div>` : ''}
       </div>

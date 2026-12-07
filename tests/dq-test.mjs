@@ -38,6 +38,8 @@ const sandbox = {
     query(sql, params = []) { const st = db.prepare(sql); st.bind(params); const r = []; while (st.step()) r.push(st.getAsObject()); st.free(); return r; },
     scalar(sql, params = []) { const r = sandbox.App.query(sql, params); return r.length ? Object.values(r[0])[0] : null; },
     openModal() {}, closeModal() {}, toast() {},
+    // Empfänger eines Betriebs (im Kern: Feld E-Mail + Ansprechpartner mit Haken)
+    betriebEmails(id, feld) { return String(feld || '').split(/[;,\s]+/).filter(x => x.includes('@')); },
     STATUS_LABELS: { aktiv: 1, ap_zugelassen: 1, verlaengert: 1, ap_bestanden: 1, abgebrochen: 1 },
     // Lehrjahr-Berechnung wie in app-core (vereinfacht: Monate seit Beginn)
     getCurrentAJ(beginn) { if (!beginn) return null; const d = new Date(beginn), n = new Date('2026-07-30'); const m = (n.getFullYear() - d.getFullYear()) * 12 + (n.getMonth() - d.getMonth()); return Math.min(4, Math.max(1, Math.floor(m / 12) + 1)); },

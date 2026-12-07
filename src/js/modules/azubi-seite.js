@@ -156,10 +156,11 @@ const AzubiSeite = {
             ${zeile('Betrieb', [betrieb.name, betrieb.zusatzbezeichnung].filter(Boolean).join(' · '))}
             ${zeile('Anschrift', [betrieb.strasse, [betrieb.plz, betrieb.ort].filter(Boolean).join(' ')].filter(Boolean).join(', '))}
             ${zeile('Telefon', link('tel', betrieb.telefon), { roh: true })}
-            ${zeile('E-Mail', link('mailto', betrieb.email), { roh: true })}
+            ${zeile('E-Mail', App.emailListe(betrieb.email).map(x => link('mailto', x)).join('; '), { roh: true })}
+            ${App.betriebEmails(betrieb.id, betrieb.email).length > App.emailListe(betrieb.email).length ? zeile('Schreiben gehen an', App.betriebEmails(betrieb.id, betrieb.email).join('; ')) : ''}
             ${zeile('Ansprechpartner', betrieb.ansprechpartner)}
             ${zeile('Betriebsnummer', betrieb.betriebsnummer)}
-            ${ausbilder.map(a => zeile(esc(a.funktion) || 'Ausbilder', [a.vorname, a.nachname].filter(Boolean).join(' ') + [a.telefon, a.mobil, a.email].filter(Boolean).map(x => ' · ' + x).join(''))).join('')}
+            ${ausbilder.map(a => zeile(esc(a.funktion) || 'Ansprechpartner', ([a.vorname, a.nachname].filter(Boolean).join(' ') + [a.telefon, a.mobil, a.email].filter(Boolean).map(x => ' · ' + x).join('')).replace(/^ · /, '') + (a.empfaenger && a.email ? ' (erhält E-Mails)' : ''))).join('')}
           ` : zeile('Ausbildungsstätte', s.ausbildungsstaette) || '<p class="az-leer">Kein Betrieb zugeordnet.</p>'}
         </div>
         <div class="az-spalte">

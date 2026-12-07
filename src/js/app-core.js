@@ -302,7 +302,7 @@ const App = {
     // Kategorie: Datenqualität
     ohne_betrieb:     { cat: 'Datenqualität', label: 'Ohne Betrieb', type: 'toggle', options: [{v:'ja',l:'Ohne Betrieb'}], sqlS: () => "(s.betrieb_id IS NULL OR s.betrieb_id = 0)" },
     ohne_klasse:      { cat: 'Datenqualität', label: 'Ohne Klasse', type: 'toggle', options: [{v:'ja',l:'Ohne Klasse'}], sqlS: () => "(s.klasse_id IS NULL OR s.klasse_id = 0)" },
-    ohne_email:       { cat: 'Datenqualität', label: 'Ohne E-Mail', type: 'toggle', options: [{v:'ja',l:'Ohne E-Mail'}], sqlS: () => "(s.email IS NULL OR s.email = '') AND s.betrieb_id NOT IN (SELECT id FROM betriebe WHERE email != '')" },
+    ohne_email:       { cat: 'Datenqualität', label: 'Ohne E-Mail', type: 'toggle', options: [{v:'ja',l:'Ohne E-Mail'}], sqlS: () => "(s.email IS NULL OR s.email = '') AND s.betrieb_id NOT IN (SELECT id FROM betriebe WHERE email != '') AND s.betrieb_id NOT IN (SELECT betrieb_id FROM ausbilder WHERE COALESCE(empfaenger,0)=1 AND COALESCE(email,'') != '' AND betrieb_id IS NOT NULL)" },
   },
 
   // ── Extra Filter UI Methods ──
@@ -1526,7 +1526,8 @@ const App = {
       telefon TEXT DEFAULT '',
       email TEXT DEFAULT '',
       mobil TEXT DEFAULT '',
-      funktion TEXT DEFAULT ''
+      funktion TEXT DEFAULT '',
+      empfaenger INTEGER DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS bhk_applied_ops (
       op_uid TEXT PRIMARY KEY,
@@ -7549,6 +7550,8 @@ const App = {
       mobil TEXT DEFAULT '',
       funktion TEXT DEFAULT ''
     )`);
+    // Ansprechpartner als E-Mail-Empfänger des Betriebs (0/1)
+    run("ALTER TABLE ausbilder ADD COLUMN empfaenger INTEGER DEFAULT 0");
     // Junction tables for multi-class termine + einsendungen
     run(`CREATE TABLE IF NOT EXISTS kontrolltermin_klassen (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -8298,6 +8301,48 @@ const App = {
   _b64Zeilen(bytes) { return (this._b64(bytes).match(/.{1,76}/g) || []).join('\r\n'); },
   _b64Text(text) { return this._b64(new TextEncoder().encode(String(text || ''))); },
   _mimeWort(text) { return /^[\x20-\x7e]*$/.test(text || '') ? (text || '') : `=?UTF-8?B?${this._b64Text(text)}?=`; },
+  // ── E-Mail-Empfänger eines Betriebs ──
+  // Ein Betrieb hat oft mehrere Adressen: Büro und Ausbilder getrennt, mehrere
+  // Ausbilder. Empfänger sind die Adresse(n) im Feld „E-Mail“ des Betriebs
+  // (mehrere mit ; , oder Leerzeichen getrennt) und alle Ansprechpartner mit
+  // dem Haken „erhält E-Mails“. ALLE Versandwege fragen hier.
+  emailListe(text) {
+    const out = [], gesehen = new Set();
+    (Array.isArray(text) ? text : String(text || '').split(/[;,\s]+/)).forEach(x => {
+      const a = String(x || '').trim().replace(/^<|>$/g, '');
+      if (!a.includes('@')) return;
+      const k = a.toLowerCase();
+      if (!gesehen.has(k)) { gesehen.add(k); out.push(a); }
+    });
+    return out;
+  },
+  // [{ email, name, funktion, haupt }] – haupt = aus dem Feld E-Mail des Betriebs.
+  // hauptFeld: Inhalt von betriebe.email, wenn der Aufrufer ihn schon gelesen hat
+  betriebEmpfaenger(betriebId, hauptFeld) {
+    const out = [], gesehen = new Set();
+    const dazu = (email, name, funktion, haupt) => this.emailListe(email).forEach(a => {
+      const k = a.toLowerCase();
+      if (gesehen.has(k)) return;
+      gesehen.add(k); out.push({ email: a, name: name || '', funktion: funktion || '', haupt: !!haupt });
+    });
+    let haupt = hauptFeld;
+    if (haupt === undefined && betriebId) haupt = (this.query('SELECT email FROM betriebe WHERE id=?', [betriebId])[0] || {}).email;
+    dazu(haupt, '', '', true);
+    if (betriebId) {
+      let ap = [];
+      try { ap = this.query("SELECT * FROM ausbilder WHERE betrieb_id=? AND COALESCE(empfaenger,0)=1 AND COALESCE(email,'') != '' ORDER BY nachname, vorname, id", [betriebId]); } catch(e) {}
+      ap.forEach(a => dazu(a.email, [a.vorname, a.nachname].filter(Boolean).join(' '), a.funktion, false));
+    }
+    return out;
+  },
+  betriebEmails(betriebId, hauptFeld) { return this.betriebEmpfaenger(betriebId, hauptFeld).map(e => e.email); },
+  // Für das Feld „An“: Adressen mit „; “ getrennt (leer = keine Adresse)
+  betriebEmailText(betriebId, hauptFeld) { return this.betriebEmails(betriebId, hauptFeld).join('; '); },
+  // SQL-Bedingung „Betrieb b hat mindestens eine Empfänger-Adresse“ (Alias des Betriebs)
+  betriebHatEmailSql(alias) {
+    const b = alias || 'b';
+    return `(COALESCE(${b}.email,'') != '' OR EXISTS (SELECT 1 FROM ausbilder apx WHERE apx.betrieb_id=${b}.id AND COALESCE(apx.empfaenger,0)=1 AND COALESCE(apx.email,'') != ''))`;
+  },
   // replyTo: Antwortadresse; ohne Angabe das Funktionspostfach (antwortKopf),
   // false = keine Reply-To-Zeile. html: zusätzlich eine HTML-Fassung (Tabellen) –
   // dann trägt der Entwurf beide Fassungen (multipart/alternative), Outlook zeigt
@@ -8311,8 +8356,8 @@ const App = {
       'X-Unsent: 1',
       'MIME-Version: 1.0',
       'Date: ' + new Date().toUTCString().replace(/GMT$/, '+0000'),
-      'To: ' + (to || ''),
-      ...(cc ? ['Cc: ' + cc] : []),
+      'To: ' + liste(to),
+      ...(cc && liste(cc) ? ['Cc: ' + liste(cc)] : []),
       ...(bcc && liste(bcc) ? ['Bcc: ' + liste(bcc)] : []),
       // lange Kopfzeile gefaltet (Zeilen ≤ 78 Zeichen): Name und Adresse getrennt
       ...(antwort ? ['Reply-To: ' + antwort.replace(/ </, '\r\n <')] : []),
@@ -11977,6 +12022,8 @@ Informationen zum Schutz personenbezogener Daten finden Sie auf unserer Internet
         funktion TEXT DEFAULT ''
       )`);
     } catch(e) { console.warn('Migration:', e); }
+    // Ansprechpartner als E-Mail-Empfänger des Betriebs (0/1)
+    try { this.db.run("ALTER TABLE ausbilder ADD COLUMN empfaenger INTEGER DEFAULT 0"); } catch(e) {}
 
     // ── Multi-Klassen Migration ──
     try {
