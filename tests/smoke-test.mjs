@@ -532,6 +532,52 @@ console.log('\n── E-Mail an die Betriebe: Tabellen und Bögen ──');
   check(errors.length === before, 'Betriebs-E-Mail ohne Konsolenfehler');
 }
 
+console.log('\n── E-Mail an die Betriebe: getrennt nach Klasse ──');
+{
+  const before = errors.length;
+  const r = await page.evaluate(() => {
+    const t = App.query("SELECT kontrolltermin_id t FROM kontrollergebnisse WHERE ergebnis!='' GROUP BY kontrolltermin_id ORDER BY COUNT(*) DESC LIMIT 1")[0];
+    if (!t) return null;
+    const alt = App.query('SELECT status FROM kontrolltermine WHERE id=?', [t.t])[0].status;
+    App.run("UPDATE kontrolltermine SET status='durchgefuehrt' WHERE id=?", [t.t]); App.invalidateTerminCache();
+    Workflows.emailBetriebIndividuell(t.t);
+    const d = Workflows._individualData;
+    const wahl = document.getElementById('betriebMailGliederung');
+    const optionen = wahl ? [...wahl.options].map(o => o.value).join() : '';
+    const klein = wahl ? parseFloat(getComputedStyle(wahl).fontSize) < 12 : true;
+    const idx = d.betriebe.findIndex(g => g.azubis.length >= 2);
+    let erg = null;
+    if (idx >= 0) {
+      const g = d.betriebe[idx]; const merk = g.email, gl = d.opts.gliederung; if (!g.email) g.email = 'betrieb@example.org';
+      // Klassen nur im Speicher setzen – die Datenbank bleibt unberührt
+      g.azubis.forEach((a, i) => { a.schulklasse = i === 0 ? 'SmokeB' : 'SmokeA'; });
+      d._gliederCache = {};
+      const ohne = Workflows._betriebEntwurf(idx);
+      d.opts.gliederung = 'klasse';
+      const e = Workflows._betriebEntwurf(idx);
+      const vorschau = Workflows._betriebMailInhalt(idx);
+      d.opts.gliederung = gl; g.email = merk;
+      const liste = e.anhaenge.find(a => /^Checkliste_/.test(a.name));
+      const pdf = liste ? new TextDecoder('latin1').decode(liste.bytes) : '';
+      erg = { n: g.azubis.length, ohneKopf: !/Klasse Smoke/.test(ohne.m.body) && !/Klasse Smoke/.test(ohne.m.html),
+        text: e.m.body.indexOf('Klasse SmokeA (' + (g.azubis.length - 1) + '):') >= 0 && e.m.body.indexOf('Klasse SmokeA') < e.m.body.indexOf('Klasse SmokeB (1):'),
+        html: (e.m.html.match(/>Klasse Smoke[AB] <span/g) || []).length >= 2 && /Klasse SmokeA/.test(vorschau.html),
+        checkliste: !!liste && /Klasse SmokeA/.test(pdf) && /Klasse SmokeB/.test(pdf) && /\/AcroForm/.test(pdf), fehlend: e.fehlend.length };
+    }
+    App.closeModal();
+    App.run('UPDATE kontrolltermine SET status=? WHERE id=?', [alt, t.t]); App.invalidateTerminCache();
+    return { optionen, klein, erg };
+  });
+  if (r) {
+    check(r.optionen === 'keine,klasse,fachrichtung' && !r.klein, 'Optionen der Arbeitsliste: Auswahl „Azubis“ (alle zusammen · nach Klasse · nach Fachrichtung), Schrift ≥ 12 px');
+    if (r.erg) {
+      check(r.erg.ohneKopf && r.erg.text && r.erg.html, `Betrieb mit ${r.erg.n} Azubis: ohne Auswahl wie bisher, mit „nach Klasse“ Überschriften in Text und Tabellen`);
+      check(r.erg.checkliste && !r.erg.fehlend, 'Checkliste (PDF-Formular) trägt dieselben Zwischenüberschriften');
+    } else check(true, 'Gliederung (kein Betrieb mit zwei Azubis im Termin – übersprungen)');
+  } else check(true, 'Gliederung (kein bewerteter Termin – übersprungen)');
+  check(errors.length === before, 'Gliederung ohne Konsolenfehler');
+}
+
 console.log('\n── Geprüfte Wochen bleiben grün nach Verlassen und Wiederöffnen ──');
 {
   const before = errors.length;

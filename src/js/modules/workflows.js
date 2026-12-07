@@ -380,7 +380,52 @@ const Workflows = {
   // Pflichtteile. Vorher stand je Woche eine Zeile mit allen Codes; bei
   // zwölf Wochen sprengte das die mailto-Grenze und war für den Betrieb
   // schwer zu lesen.
-  _azubiBlock(azubis, mitErgebnis) {
+  // ── Gliederung der Azubis in der Betriebs-E-Mail (Auswahl vor dem Export) ──
+  // 'keine' = alle zusammen, alphabetisch (wie bisher) · 'klasse' · 'fachrichtung'.
+  // Gilt für Text- und HTML-Fassung, die Checkliste und die Reihenfolge der Bögen.
+  MAIL_GLIEDERUNGEN: [['keine', 'alle zusammen (alphabetisch)'], ['klasse', 'getrennt nach Klasse'], ['fachrichtung', 'getrennt nach Fachrichtung']],
+  _gliederungArt(art) {
+    return this.MAIL_GLIEDERUNGEN.some(x => x[0] === art) ? art : 'keine';
+  },
+  // Klasse = Klasse an der Berufsschule (schueler.schulklasse); ist keine
+  // eingetragen, die Klasse aus den Stammdaten. Fachrichtung aus den Stammdaten.
+  _gliederWert(a, art) {
+    const d = this._individualData;
+    const cache = d ? (d._gliederCache || (d._gliederCache = {})) : {};
+    const k = art + '_' + a.id;
+    if (k in cache) return cache[k];
+    let w = '';
+    if (art === 'klasse') {
+      w = App.schulklasseNormal ? App.schulklasseNormal(a.schulklasse) : String(a.schulklasse || '').trim();
+      if (!w && a.klasse_id) w = App.scalar('SELECT klassenbezeichnung FROM klassen WHERE id=?', [a.klasse_id]) || '';
+    } else if (art === 'fachrichtung') {
+      if (a.fachrichtung_id) w = App.scalar('SELECT bezeichnung FROM fachrichtungen WHERE id=?', [a.fachrichtung_id]) || '';
+    }
+    return (cache[k] = String(w || '').trim());
+  },
+  // → [{ label, azubis }] in Ausgabe-Reihenfolge. Ohne Gliederung – oder wenn
+  // alle Azubis des Betriebs in derselben Klasse/Fachrichtung sind – genau
+  // eine Gruppe ohne Überschrift (dann sieht die E-Mail aus wie bisher).
+  // Innerhalb der Gruppe bleibt die Reihenfolge der Liste (alphabetisch).
+  _gliedern(azubis, art) {
+    art = this._gliederungArt(art);
+    const alle = [{ label: '', azubis: (azubis || []).slice() }];
+    if (art === 'keine') return alle;
+    const m = new Map();
+    (azubis || []).forEach(a => { const w = this._gliederWert(a, art); if (!m.has(w)) m.set(w, []); m.get(w).push(a); });
+    if (m.size < 2) return alle;
+    const ohne = art === 'klasse' ? 'Ohne Klasse' : 'Ohne Fachrichtung';
+    const praefix = art === 'klasse' ? 'Klasse ' : 'Fachrichtung ';
+    return [...m.keys()].sort((x, y) => (!x) - (!y) || x.localeCompare(y, 'de', { numeric: true, sensitivity: 'base' }))
+      .map(w => ({ label: !w ? ohne : (new RegExp('^' + praefix.trim(), 'i').test(w) ? w : praefix + w), azubis: m.get(w) }));
+  },
+  // Azubis des Betriebs in der Reihenfolge der gewählten Gliederung
+  _gegliedert(azubis, art) {
+    return this._gliedern(azubis, art).reduce((l, g) => l.concat(g.azubis), []);
+  },
+  _azubiBlock(azubis, mitErgebnis, gliederung) {
+    const gruppen = this._gliedern(azubis, gliederung);
+    if (gruppen.length > 1) return gruppen.map(g => `${g.label} (${g.azubis.length}):\n` + this._azubiBlock(g.azubis, mitErgebnis)).join('\n\n');
     return azubis.map(a => {
       let line = '  - ' + this._nameLj(a);
       if (mitErgebnis && a.ke?.ergebnis) line += ': ' + (this._eLbl[a.ke.ergebnis] || a.ke.ergebnis);
@@ -448,32 +493,47 @@ const Workflows = {
   },
   // Tabellen für den Betrieb: Übersicht je Azubi und – zum Herauskopieren in
   // eine eigene Liste – je offenem Punkt eine Zeile „Wer · Was · bis · erledigt am“
-  _betriebTabellenHtml(azubis, isDone) {
+  // Zwischenüberschrift einer Klasse/Fachrichtung über ihrer Tabelle
+  _mailGruppenkopf(label, anzahl) {
     const F = this.MAIL_FARBEN;
-    if (!isDone) return this._mailTabelle([{ titel: 'Nr.', breite: '40px' }, { titel: 'Auszubildende/r' }, { titel: 'Lehrjahr' }],
-      azubis.map((a, i) => [{ html: String(i + 1) }, { html: '<strong>' + this._h(a.nachname + ', ' + a.vorname) + '</strong>' }, { html: this._h(this._ljText(a) || '–'), nowrap: true }]));
-    const staende = azubis.map(a => this._azubiStand(a));
+    return `<p style="margin:12px 0 4px 0;font-family:Arial,Helvetica,sans-serif;font-size:13px;font-weight:bold;color:${F.text}">${this._h(label)} <span style="font-weight:normal;color:${F.leise}">· ${anzahl} ${anzahl === 1 ? 'Auszubildende/r' : 'Auszubildende'}</span></p>`;
+  },
+  _betriebTabellenHtml(azubis, isDone, gliederung) {
+    const F = this.MAIL_FARBEN;
+    // Gliederung nach Klasse/Fachrichtung: je Gruppe eine eigene Tabelle mit
+    // Zwischenüberschrift; ohne (oder bei nur einer Gruppe) eine Tabelle wie bisher
+    const gruppen = this._gliedern(azubis, gliederung);
+    const gk = (g, n) => gruppen.length > 1 ? this._mailGruppenkopf(g.label, n) : '';
+    if (!isDone) {
+      let nr = 0;
+      return gruppen.map(g => gk(g, g.azubis.length) + this._mailTabelle([{ titel: 'Nr.', breite: '40px' }, { titel: 'Auszubildende/r' }, { titel: 'Lehrjahr' }],
+        g.azubis.map(a => [{ html: String(++nr) }, { html: '<strong>' + this._h(a.nachname + ', ' + a.vorname) + '</strong>' }, { html: this._h(this._ljText(a) || '–'), nowrap: true }]))).join('');
+    }
+    const standVon = new Map(azubis.map(a => [a, this._azubiStand(a)]));
+    const staende = azubis.map(a => standVon.get(a));
+    const gs = gruppen.map(g => ({ g, staende: g.azubis.map(a => standVon.get(a)) }));
     const mitBem = staende.some(s => s.bemerkung.length);
     const kopf = [{ titel: 'Auszubildende/r' }, { titel: 'Lehrjahr' }, { titel: 'Ergebnis' }, { titel: 'Nachweis bis' }, { titel: 'Fehltage' }].concat(mitBem ? [{ titel: 'Bemerkung' }] : []);
     const n = { ok: 0, maengel: 0, offen: 0 }; staende.forEach(s => n[s.art]++);
     const zahl = [n.ok ? `${n.ok} in Ordnung` : '', n.maengel ? `${n.maengel} mit Mängeln` : '', n.offen ? `${n.offen} offen` : ''].filter(Boolean).join(' · ');
     let html = this._mailUeberschrift('Ergebnis je Auszubildender/Auszubildendem')
       + `<p style="margin:0 0 6px 0;font-family:Arial,Helvetica,sans-serif;font-size:13px;color:${F.leise}">${staende.length} Auszubildende · ${this._h(zahl)}</p>`
-      + this._mailTabelle(kopf, staende.map(s => [
+      + gs.map(x => gk(x.g, x.staende.length) + this._mailTabelle(kopf, x.staende.map(s => [
         { html: '<strong>' + this._h(s.name) + '</strong>' },
         { html: this._h(s.lehrjahr || '–'), nowrap: true },
         { html: this._statusZelle(s) },
         { html: this._h(s.art === 'ok' ? '–' : s.frist), nowrap: true },
         { html: this._h(s.fehltage) },
-      ].concat(mitBem ? [{ html: this._zellUmbruch(s.bemerkung) }] : [])));
+      ].concat(mitBem ? [{ html: this._zellUmbruch(s.bemerkung) }] : [])))).join('');
     // Je Azubi EINE Zeile, die Punkte untereinander in derselben Zelle
     // (Rückmeldung: vorher stand der Name je Mangel-Art mehrfach da)
     const mit = staende.filter(s => s.nachzuholen.length);
     const punkte = mit.reduce((n, s) => n + s.nachzuholen.length, 0);
     if (mit.length) html += this._mailUeberschrift('Was ist noch zu erledigen?')
       + `<p style="margin:0 0 6px 0;font-family:Arial,Helvetica,sans-serif;font-size:13px;color:${F.leise}">${mit.length} ${mit.length === 1 ? 'Auszubildende/r' : 'Auszubildende'} · ${punkte} ${punkte === 1 ? 'Punkt' : 'Punkte'}. Die Tabelle lässt sich markieren, kopieren und in Excel einfügen (eine Zeile je Auszubildender/Auszubildendem).</p>`
-      + this._mailTabelle([{ titel: 'Auszubildende/r' }, { titel: 'Lehrjahr' }, { titel: 'Was ist nachzuholen?' }, { titel: 'bis' }, { titel: 'Erledigt am', breite: '90px' }],
-        mit.map(s => [{ html: '<strong>' + this._h(s.name) + '</strong>' }, { html: this._h(s.lehrjahr || '–'), nowrap: true }, { html: this._zellUmbruch(s.nachzuholen.map(z => '– ' + z)) }, { html: this._h(s.frist), nowrap: true }, { html: '&nbsp;' }]));
+      + gs.map(x => ({ g: x.g, mit: x.staende.filter(s => s.nachzuholen.length) })).filter(x => x.mit.length)
+        .map(x => gk(x.g, x.mit.length) + this._mailTabelle([{ titel: 'Auszubildende/r' }, { titel: 'Lehrjahr' }, { titel: 'Was ist nachzuholen?' }, { titel: 'bis' }, { titel: 'Erledigt am', breite: '90px' }],
+          x.mit.map(s => [{ html: '<strong>' + this._h(s.name) + '</strong>' }, { html: this._h(s.lehrjahr || '–'), nowrap: true }, { html: this._zellUmbruch(s.nachzuholen.map(z => '– ' + z)) }, { html: this._h(s.frist), nowrap: true }, { html: '&nbsp;' }]))).join('');
     return html;
   },
   // Text der Vorlage → HTML: Absätze, Zeilenumbrüche; die Marke wird durch die
@@ -722,6 +782,7 @@ const Workflows = {
       boegen: App.uGet('mail_boegen', '1') !== '0',
       checkliste: App.uGet('mail_checkliste', '1') !== '0',
       azubis: App.uGet('mail_azubis', '1') !== '0',
+      gliederung: this._gliederungArt(App.uGet('mail_gliederung', 'keine')),
     };
   },
   betriebMailOption(key, wert) {
@@ -731,6 +792,7 @@ const Workflows = {
     else if (key === 'boegen') { d.opts.boegen = !!wert; App.uSet('mail_boegen', wert ? '1' : '0'); }
     else if (key === 'checkliste') { d.opts.checkliste = !!wert; App.uSet('mail_checkliste', wert ? '1' : '0'); }
     else if (key === 'azubis') { d.opts.azubis = !!wert; App.uSet('mail_azubis', wert ? '1' : '0'); }
+    else if (key === 'gliederung') { d.opts.gliederung = this._gliederungArt(wert); App.uSet('mail_gliederung', d.opts.gliederung); }
     // Vorschau, Längen-Hinweis und Fußzeile folgen den Optionen
     const liste = document.getElementById('betriebMailListe'); if (liste) liste.innerHTML = this._betriebMailListeHtml();
     const fuss = document.getElementById('betriebMailFuss'); if (fuss) fuss.innerHTML = this._betriebMailFussHtml();
@@ -770,6 +832,9 @@ const Workflows = {
           <option value=""${d.vorlageAlle ? '' : ' selected'}>automatisch nach Ergebnis</option>
           ${this.BETRIEB_VORLAGEN.map(t => `<option value="${t}"${d.vorlageAlle === t ? ' selected' : ''}>für alle: ${esc(this._betriebVorlageLabel[t])}</option>`).join('')}
         </select>
+      </label>
+      <label style="display:flex;align-items:center;gap:5px" title="Wie die Azubis eines Betriebs in seiner E-Mail stehen: alle zusammen in einer Liste (alphabetisch) oder getrennt nach Klasse bzw. Fachrichtung – je Gruppe eine eigene Tabelle mit Überschrift. Gilt auch für die Checkliste und die Reihenfolge der angehängten Bögen. Getrennt wird nur bei Betrieben mit Azubis aus mehreren Klassen bzw. Fachrichtungen.">Azubis
+        <select class="form-control" id="betriebMailGliederung" style="width:auto;font-size:12px;padding:2px 6px" aria-label="Azubis in der E-Mail an den Betrieb gliedern" onchange="Workflows.betriebMailOption('gliederung', this.value)">${this.MAIL_GLIEDERUNGEN.map(([k, l]) => `<option value="${k}"${this._gliederungArt(o.gliederung) === k ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>
       </label>
       <label style="display:flex;align-items:center;gap:5px" title="Wer unterschreibt: die angemeldete Person (Standard), ein anderer Prüfer oder niemand. Ist für die Person unter Stammdaten → Prüfer eine E-Mail-Signatur hinterlegt, steht sie unter der E-Mail; sonst Grußformel, Name und Adresse aus der Vorlage. „Keine“: dann hängt Outlook beim Senden die eigene Signatur an">Signatur
         <select class="form-control" style="width:auto;font-size:12px;padding:2px 6px" onchange="Workflows.betriebMailOption('signatur', this.value)">${wahl.map(w => `<option value="${esc(w.wert)}" ${w.wert === aktuell ? 'selected' : ''}>${esc(w.label)}</option>`).join('')}</select>
@@ -883,7 +948,8 @@ const Workflows = {
     if (!g || !g.email) return null;
     bogen = bogen || this._bogenQuelle();
     const anhaenge = [], fehlend = [];
-    g.azubis.forEach(a => {
+    // Bögen in der Reihenfolge der gewählten Gliederung (Klasse/Fachrichtung)
+    this._gegliedert(g.azubis, d.opts.gliederung).forEach(a => {
       const b = bogen(a);
       if (b) anhaenge.push(b);
       else if (bogen.erwartet && bogen.erwartet(a)) fehlend.push(a.vorname + ' ' + a.nachname);
@@ -922,7 +988,20 @@ const Workflows = {
     const GRUEN = [63, 107, 10];
     const LM = 15, RM = 195, B = RM - LM, UNTEN = 280;
     const t = d.t, datum = t.ctx.datum, schule = (t.ctx.schule || '') + (t.ctx.schule_ort || '');
-    const staende = g.azubis.map(a => ({ a, s: this._azubiStand(a) }));
+    // Reihenfolge und Zwischenüberschriften wie in der E-Mail (Option „Azubis“)
+    const gruppen = this._gliedern(g.azubis, d.opts && d.opts.gliederung);
+    const gegliedert = gruppen.length > 1;
+    const staende = [];
+    gruppen.forEach(gr => gr.azubis.forEach((a, i) => staende.push({ a, s: this._azubiStand(a), gruppe: gegliedert && i === 0 ? `${gr.label} · ${gr.azubis.length} ${gr.azubis.length === 1 ? 'Auszubildende/r' : 'Auszubildende'}` : '' })));
+    // bedarf = Platz, der unter der Überschrift noch frei sein muss – sonst
+    // stünde sie allein am Seitenende
+    const gruppenkopf = (text, bedarf) => {
+      platz(bedarf || 26);
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(10.5); doc.setTextColor(...INK);
+      doc.text(doc.splitTextToSize(text, B)[0], LM, y + 1);
+      doc.setDrawColor(...INK); doc.setLineWidth(0.4); doc.line(LM, y + 2.6, RM, y + 2.6);
+      y += 7;
+    };
     let nFeld = 0;
     const kaestchen = (x, y, name) => {
       const cb = new J.AcroFormCheckBox();
@@ -974,7 +1053,8 @@ const Workflows = {
     // 1) Nacharbeit je Azubi
     ueberschrift('1. Nacharbeit aus der Durchsicht');
     const TX = LM + 8, TW = RM - 38 - TX;
-    staende.forEach(({ a, s }, ai) => {
+    staende.forEach(({ a, s, gruppe }, ai) => {
+      if (gruppe) gruppenkopf(gruppe);
       const kopfAzubi = (fortsetzung) => {
         platz(16);
         doc.setFillColor(...INK); doc.rect(LM, y, B, 7, 'F');
@@ -1013,8 +1093,17 @@ const Workflows = {
     y += 2;
     ueberschrift('2. Regelmäßig prüfen – bei jeder Durchsicht im Betrieb');
     const N = 5, LBW = 82;
-    for (let start = 0; start < staende.length; start += N) {
-      const teil = staende.slice(start, start + N);
+    // je Klasse/Fachrichtung eigene Blöcke (ohne Gliederung: eine Gruppe)
+    const bloecke = [];
+    let basis = 0;
+    gruppen.forEach(gr => {
+      for (let i = 0; i < gr.azubis.length; i += N) bloecke.push({ start: basis + i, bis: basis + Math.min(i + N, gr.azubis.length), kopf: gegliedert && i === 0 ? gr.label : '' });
+      basis += gr.azubis.length;
+    });
+    for (const block of bloecke) {
+      const start = block.start;
+      const teil = staende.slice(start, block.bis);
+      if (block.kopf) gruppenkopf(block.kopf, 7 + 14 + 9 * 4);
       const SW = (B - LBW) / teil.length;
       const hKopf = 14, hZeile = 9;
       platz(hKopf + hZeile * 2);
@@ -1242,10 +1331,10 @@ const Workflows = {
     if (!name) roh = roh.replace(/\s*Mit freundlichen Grüßen\s*$/i, '').replace(/\s+$/, '') + '\n';
     // Textfassung wie bisher (Block je Azubi), HTML-Fassung mit Tabellen –
     // ein Betrieb mit vielen Azubis kopiert sie sich als Liste heraus
-    const body = roh.split(this.MAIL_MARKE).join(this._azubiBlock(g.azubis, d.isDone) + ((anlagen || []).some(n => /^Checkliste_/.test(n)) ? '\n\nZum Abhaken liegt eine Checkliste als PDF bei. Sie dient nur Ihrer Unterstützung und muss nicht zurückgesendet werden.' : '')) + this._anlagenText(anlagen);
+    const body = roh.split(this.MAIL_MARKE).join(this._azubiBlock(g.azubis, d.isDone, o.gliederung) + ((anlagen || []).some(n => /^Checkliste_/.test(n)) ? '\n\nZum Abhaken liegt eine Checkliste als PDF bei. Sie dient nur Ihrer Unterstützung und muss nicht zurückgesendet werden.' : '')) + this._anlagenText(anlagen);
     const mitListe = (anlagen || []).some(n => /^Checkliste_/.test(n));
     const listeSatz = 'Zum Abhaken liegt eine Checkliste als PDF bei (am Bildschirm oder ausgedruckt ankreuzbar). Sie dient nur Ihrer Unterstützung und muss nicht zurückgesendet werden.';
-    const tab = this._betriebTabellenHtml(g.azubis, d.isDone) + (mitListe ? `<p style="margin:0 0 12px 0;font-size:13px;color:${this.MAIL_FARBEN.leise}">${this._h(listeSatz)}</p>` : '');
+    const tab = this._betriebTabellenHtml(g.azubis, d.isDone, o.gliederung) + (mitListe ? `<p style="margin:0 0 12px 0;font-size:13px;color:${this.MAIL_FARBEN.leise}">${this._h(listeSatz)}</p>` : '');
     const html = this._mailHtml(betreff, roh, tab, anlagen);
     // Ohne Kopie an die Azubis: sie bekommen je eine eigene E-Mail (_azubiMailInhalt)
     return { g, typ, betreff, body, html };
