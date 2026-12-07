@@ -823,6 +823,40 @@ console.log('\n══ Feiertage Baden-Württemberg ══');
   check(errors.length === before, 'Feiertage ohne Konsolenfehler');
 }
 
+// ── Fehltage-Zeile unter dem Raster läuft bei jeder Eingabe mit ──
+console.log('\n══ Fehltage: Summe und Anteil ohne Neuaufbau ══');
+{
+  const before = errors.length;
+  const offen = await page.evaluate(() => !!document.querySelector('.kw-cell') && !!document.getElementById('fehlProzentZeile'));
+  if (offen) {
+    const lesen = () => page.evaluate(() => {
+      const s = KontrolleHandler.currentSchuelerList[KontrolleHandler.currentIndex];
+      const fz = App.fehlzeitenStand(s);
+      return { gesamt: +document.getElementById('fehlGesamt').textContent, zeile: document.getElementById('fehlProzentZeile').textContent.trim(), soll: fz.gesamt, sollText: fz.prozentBisher.toFixed(1) + ' %',
+        marke: document.getElementById('fehlProzentZeile').dataset.smoke || '' };
+    });
+    // Marke am Element: bliebe sie nicht stehen, wäre die Seite neu aufgebaut worden
+    await page.evaluate(() => { document.getElementById('fehlProzentZeile').dataset.smoke = 'da'; });
+    const vor = await lesen();
+    const ziel = await page.evaluate(() => {
+      const z = [...document.querySelectorAll('.kw-cell:not(.kw-inactive)')].filter(c => c.offsetParent && !c.querySelector('.kw-fehltage') && +c.dataset.at === 5);
+      const c = z[Math.min(z.length - 1, 4)]; if (!c) return null;
+      c.focus(); KWNav.focusCell(c, { shiftKey: false }); return c.dataset.kw;
+    });
+    if (ziel) {
+      await page.keyboard.press('3'); await page.waitForTimeout(200);
+      const nach = await lesen();
+      check(nach.gesamt === vor.gesamt + 3 && nach.soll === nach.gesamt, `Taste 3: Gesamt springt sofort von ${vor.gesamt} auf ${nach.gesamt}`);
+      check(nach.zeile.startsWith(nach.sollText) || nach.zeile.startsWith('⚠︎ ' + nach.sollText), `Anteil läuft mit (${nach.zeile.slice(0, 48)} …)`);
+      check(nach.zeile !== vor.zeile && nach.marke === 'da', 'Zeile hat sich geändert, ohne dass die Seite neu aufgebaut wurde');
+      await page.keyboard.press('0'); await page.waitForTimeout(200);
+      const zurueck = await lesen();
+      check(zurueck.gesamt === vor.gesamt && zurueck.zeile === vor.zeile, 'Taste 0: Gesamt und Anteil gehen sofort zurück');
+    } else check(true, 'Fehltage live (keine freie Woche – übersprungen)');
+  } else check(true, 'Fehltage live (keine Einzelansicht offen – übersprungen)');
+  check(errors.length === before, 'Fehltage live ohne Konsolenfehler');
+}
+
 if (errors.length) {
   console.log('\n──── Konsolenfehler ────');
   [...new Set(errors)].forEach(e => console.log('  ' + e));
