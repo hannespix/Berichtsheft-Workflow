@@ -860,7 +860,11 @@ const PlanungHandler = {
     // ISO week number
     const tmp = new Date(d.getTime()); tmp.setDate(tmp.getDate() + 3 - ((tmp.getDay() + 6) % 7));
     const kw = Math.ceil(((tmp - new Date(tmp.getFullYear(), 0, 4)) / 86400000 + ((new Date(tmp.getFullYear(), 0, 4).getDay() + 6) % 7) + 1) / 7);
-    label.textContent = `KW ${kw}`;
+    // Termin an einem Feiertag (Baden-Württemberg): deutlich sagen, nicht verhindern
+    let feier = '';
+    try { feier = App.feiertagAm(d); } catch(e) {}
+    label.textContent = `KW ${kw}` + (feier ? ` · Feiertag: ${feier}` : '');
+    label.style.color = feier ? 'var(--clr-red)' : '';
     // Highlight selected in grid
     document.querySelectorAll('#bpKwGrid > div > div').forEach(el => {
       const dateStr = el.getAttribute('onclick')?.match(/'(\d{4}-\d{2}-\d{2})'/)?.[1];

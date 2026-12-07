@@ -2032,7 +2032,12 @@ const KontrolleHandler = {
       const key = `${aj}_${kw}`;
       const d = kwData[key];
       const dr = z.sy ? App.kwDateRange(kw, z.sy) : null;
-      const drLabel = dr ? ` · ${dr.label}` : '';
+      // Feiertage der Woche (Mo–Fr): im Tooltip und als kleine Marke – an diesen Tagen
+      // steht kein Tagesbericht an, und die Woche hat weniger als fünf Arbeitstage
+      const ft = z.sy ? App.kwFeiertage(kw, z.sy) : [];
+      const ftText = ft.length ? ` · ${ft.length === 1 ? 'Feiertag' : 'Feiertage'}: ${App.feiertageText(ft)} (${5 - ft.length} Arbeitstage)` : '';
+      const ftMarke = ft.length ? `<span class="kw-ft" aria-hidden="true">${ft.length > 1 ? ft.length : ''}</span>` : '';
+      const drLabel = (dr ? ` · ${dr.label}` : '') + ftText;
       // Wochen außerhalb der Ausbildungszeit grau – außer sie tragen Einträge (zeigen, nie verstecken)
       if (!z.aktiv && !(d && (d.codes || d.behoben || d.fehltage || d.bemerkung))) {
         return `<div class="kw-cell kw-inactive" data-jahr="${jahrNr}" data-aj="${aj}" data-kw="${kw}" data-row="${ri}" data-col="${ci}" title="KW ${kw}${drLabel} – außerhalb der Ausbildungszeit"><span class="kw-num">${kw}</span></div>`;
@@ -2068,10 +2073,10 @@ const KontrolleHandler = {
       const title = `KW ${kw}${drLabel}${hasRealMaengel ? (hasZulMangel ? ' · Mängel: ' : ' · Hinweis (keine Zulassungsvoraussetzung): ')+codeStr : ''}${isHOnly ? ' · Fehltage: '+fehl : ''}${hasBehoben ? ' · Behoben: '+behobenStr : ''}${fehl && !isHOnly ? ' · '+fehl+' Fehltag(e)' : ''}${hasBem ? ' · Bemerkung: '+d.bemerkung : ''}${isPastPruef ? ' · früher geprüft' : ''}${isSessionKW ? ' · diese Sitzung' : ''}`;
       return `<div class="kw-cell ${cls}" tabindex="0" style="position:relative${spalte ? `;grid-column-start:${spalte}` : ''}"
         data-ke="${ke.id}" data-sid="${s.id}" data-jahr="${jahrNr}" data-aj="${aj}" data-kw="${kw}" data-row="${ri}" data-col="${ci}"
-        data-codes="${esc(codeStr)}" data-behoben="${esc(behobenStr)}" data-fehltage="${fehl}"
+        data-codes="${esc(codeStr)}" data-behoben="${esc(behobenStr)}" data-fehltage="${fehl}" data-at="${5 - ft.length}"
         onclick="KWNav.focusCell(this,event)"
         title="${esc(title)}">
-        ${bemIndicator}<span class="kw-num">${kw}</span>${hasCodes ? `<span class="kw-codes">${displayCodes.replace(/,/g,' ')}</span>` : ''}${hasBehoben && !hasCodes ? `<span class="kw-codes" style="text-decoration:line-through;opacity:0.5">${behobenStr.replace(/,/g,' ')}</span>` : ''}${fehlDisplay}
+        ${bemIndicator}${ftMarke}<span class="kw-num">${kw}</span>${hasCodes ? `<span class="kw-codes">${displayCodes.replace(/,/g,' ')}</span>` : ''}${hasBehoben && !hasCodes ? `<span class="kw-codes" style="text-decoration:line-through;opacity:0.5">${behobenStr.replace(/,/g,' ')}</span>` : ''}${fehlDisplay}
       </div>`;
     };
     // Zeilen zu 13 Wochen, spaltengleich über alle Lehrjahre (neue Zeile in
@@ -2483,7 +2488,7 @@ const KontrolleHandler = {
           <span style="font-size:12px;color:var(--clr-sage);margin-left:auto">= KW-Einträge + pauschal</span>
         </div>
         <div id="fehlProzentZeile" style="font-size:12px;margin-top:6px;padding:0 10px;color:${fz.warn ? 'var(--clr-red)' : 'var(--clr-text-light)'}" title="Maßstab der Praxis in Baden-Württemberg: geringfügige Fehlzeiten von i.d.R. ${fz.schwelle} % der zurückgelegten Ausbildungszeit stehen der Zulassung nicht entgegen (Einzelfallentscheidung, verschuldet oder unverschuldet ist unerheblich)">
-          ${fz.warn ? '⚠︎ ' : ''}<strong>${fz.prozentBisher.toFixed(1)} %</strong> der bisherigen Ausbildungszeit (${fz.arbeitstageBisher} Arbeitstage) · ${fz.prozent.toFixed(1)} % der Gesamtdauer (${fz.arbeitstage}) · Schwelle ${fz.schwelle} %${fz.warn ? ' – Zulassung gefährdet, ggf. Verlängerung nach § 8 Abs. 2 BBiG (Antrag durch den Azubi) ansprechen' : ''}
+          ${fz.warn ? '⚠︎ ' : ''}<strong>${fz.prozentBisher.toFixed(1)} %</strong> der bisherigen Ausbildungszeit (<span title="Montag bis Freitag der zurückgelegten Wochen, ohne ${fz.feiertageBisher} Feiertage (Baden-Württemberg)">${fz.arbeitstageBisher} Arbeitstage, ohne ${fz.feiertageBisher} Feiertage</span>) · ${fz.prozent.toFixed(1)} % der Gesamtdauer (${fz.arbeitstage}) · Schwelle ${fz.schwelle} %${fz.warn ? ' – Zulassung gefährdet, ggf. Verlängerung nach § 8 Abs. 2 BBiG (Antrag durch den Azubi) ansprechen' : ''}
         </div>
       </div>`; })()}
 

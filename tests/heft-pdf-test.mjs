@@ -78,7 +78,9 @@ function woche(nr, montagIso, tage, opts = {}) {
 // ── Modul allein laden (lesen/auswerten/prüfen brauchen weder App noch DOM) ──
 const rein = { console };
 vm.createContext(rein);
-vm.runInContext(HP_SRC + '\n;globalThis.HeftPdf = HeftPdf;', rein, { filename: 'heft-pdf.js' });
+// Der Feiertags-Baustein liegt im Kern – nur diesen Block dazuladen
+const FT_SRC = APP_SRC.match(/\/\/ ── BwFeiertage:anfang ──[\s\S]*?\/\/ ── BwFeiertage:ende ──/)[0];
+vm.runInContext(FT_SRC + '\n' + HP_SRC + '\n;globalThis.HeftPdf = HeftPdf;', rein, { filename: 'heft-pdf.js' });
 const H = rein.HeftPdf;
 
 console.log('\n══ Datum, Kalenderwoche, Feiertage ══');

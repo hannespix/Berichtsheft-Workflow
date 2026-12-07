@@ -242,6 +242,76 @@ const BhkSpur = {
 };
 BhkSpur.installieren();
 
+// ── BwFeiertage:anfang ──
+// Gesetzliche Feiertage in Baden-Württemberg, aus dem Osterdatum gerechnet –
+// ohne Datenbank und ohne Oberfläche (heft-pdf-test lädt genau diesen Block).
+// Dazu „zusätzliche arbeitsfreie Tage“ aus den Einstellungen (zusatzSetzen):
+// eine Zeile je Tag, „TT.MM. Name“ gilt jedes Jahr, „TT.MM.JJJJ Name“ einmal.
+const BwFeiertage = {
+  _cache: {}, _zusatz: [],
+  _d(jahr, monat, tag) { return new Date(jahr, monat - 1, tag, 12, 0, 0, 0); },
+  _iso(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; },
+  _plus(d, tage) { const n = new Date(d.getTime()); n.setDate(n.getDate() + tage); return n; },
+  // Text, ISO-Datum oder Date → Date (12 Uhr Ortszeit) oder null
+  _datum(x) {
+    if (x instanceof Date) return isNaN(x) ? null : this._d(x.getFullYear(), x.getMonth() + 1, x.getDate());
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(x || ''));
+    return m ? this._d(+m[1], +m[2], +m[3]) : null;
+  },
+  ostern(jahr) {
+    const a = jahr % 19, b = Math.floor(jahr / 100), c = jahr % 100, d = Math.floor(b / 4), e = b % 4;
+    const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+    const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+    return this._d(jahr, Math.floor((h + l - 7 * m + 114) / 31), ((h + l - 7 * m + 114) % 31) + 1);
+  },
+  // Nur die gesetzlichen Feiertage eines Jahres: ISO-Datum → Name
+  gesetzlich(jahr) {
+    const o = this.ostern(jahr), out = {};
+    [[1, 1, 'Neujahr'], [1, 6, 'Heilige Drei Könige'], [5, 1, 'Tag der Arbeit'], [10, 3, 'Tag der Deutschen Einheit'], [11, 1, 'Allerheiligen'], [12, 25, '1. Weihnachtstag'], [12, 26, '2. Weihnachtstag']]
+      .forEach(([m, t, n]) => { out[this._iso(this._d(jahr, m, t))] = n; });
+    [[-2, 'Karfreitag'], [1, 'Ostermontag'], [39, 'Christi Himmelfahrt'], [50, 'Pfingstmontag'], [60, 'Fronleichnam']].forEach(([n, name]) => { out[this._iso(this._plus(o, n))] = name; });
+    return out;
+  },
+  // Zeilen der Einstellung lesen → [{ tag, monat, jahr|null, name }]; unlesbare Zeilen in .fehler
+  zusatzLesen(text) {
+    const liste = [], fehler = [];
+    String(text || '').split(/\r?\n/).map(z => z.trim()).filter(Boolean).forEach(z => {
+      const m = /^(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})?\s*[:;,\-–]?\s*(.*)$/.exec(z) || null;
+      const iso = /^(\d{4})-(\d{2})-(\d{2})\s*[:;,\-–]?\s*(.*)$/.exec(z);
+      const e = iso ? { tag: +iso[3], monat: +iso[2], jahr: +iso[1], name: iso[4] } : m ? { tag: +m[1], monat: +m[2], jahr: m[3] ? +m[3] : null, name: m[4] } : null;
+      const probe = e ? this._d(e.jahr || 2024, e.monat, e.tag) : null;
+      if (!e || probe.getMonth() !== e.monat - 1 || probe.getDate() !== e.tag) { fehler.push(z); return; }
+      e.name = (e.name || '').trim() || 'arbeitsfrei';
+      liste.push(e);
+    });
+    liste.fehler = fehler;
+    return liste;
+  },
+  zusatzSetzen(text) { this._zusatz = this.zusatzLesen(text); this._cache = {}; return this._zusatz; },
+  // Alle arbeitsfreien Tage eines Jahres: ISO-Datum → Name (gesetzliche gewinnen)
+  feiertage(jahr) {
+    if (this._cache[jahr]) return this._cache[jahr];
+    const out = {};
+    this._zusatz.forEach(e => { if (!e.jahr || e.jahr === jahr) out[this._iso(this._d(jahr, e.monat, e.tag))] = e.name; });
+    Object.assign(out, this.gesetzlich(jahr));
+    return (this._cache[jahr] = out);
+  },
+  am(datum) { const d = this._datum(datum); return d ? (this.feiertage(d.getFullYear())[this._iso(d)] || '') : ''; },
+  // Feiertage Montag bis Freitag der Woche, die mit `montag` beginnt: [{ datum, name, tag (0 = Mo) }]
+  inWoche(montag) {
+    const m = this._datum(montag), out = [];
+    if (!m) return out;
+    for (let t = 0; t < 5; t++) { const d = this._plus(m, t), name = this.am(d); if (name) out.push({ datum: this._iso(d), name, tag: t }); }
+    return out;
+  },
+  // Alle Tage eines Jahres als Liste, nach Datum: [{ datum, name, wochentag (0 = So), gesetzlich }]
+  liste(jahr) {
+    const g = this.gesetzlich(jahr);
+    return Object.entries(this.feiertage(jahr)).sort((a, b) => a[0] < b[0] ? -1 : 1).map(([datum, name]) => ({ datum, name, wochentag: this._datum(datum).getDay(), gesetzlich: !!g[datum] }));
+  },
+};
+// ── BwFeiertage:ende ──
+
 const App = {
   // Versionsangabe für Handbuch/PDF-Fußzeilen – EINE Stelle statt fester Texte
   VERSION: '2.1',
@@ -8915,15 +8985,87 @@ const App = {
 
   // ── Arbeitstage berechnen (individuell aus aktiven KWs pro Azubi) ──
   // Nutzt getAJKWBounds: aktive KWs × 5 Werktage − Feiertage (BW)
+  // ── Feiertage (Baden-Württemberg) ──
+  // BwFeiertage rechnet die gesetzlichen Feiertage; zusätzliche arbeitsfreie
+  // Tage stehen in der Einstellung `feiertage_zusatz` (Einstellungen → Regeln).
+  // Die Einstellung wird je geöffneter Datenbank einmal gelesen.
+  _feiertageBereit() {
+    if (this._ftDb === this.db && this._ftDb) return;
+    this._ftDb = this.db;
+    let text = '';
+    try { text = this.scalar("SELECT wert FROM einstellungen WHERE schluessel='feiertage_zusatz'") || ''; } catch(e) {}
+    BwFeiertage.zusatzSetzen(text);
+  },
+  feiertageZusatzRoh() { try { return this.scalar("SELECT wert FROM einstellungen WHERE schluessel='feiertage_zusatz'") || ''; } catch(e) { return ''; } },
+  // Speichert die Liste; Rückgabe { anzahl, fehler: [unlesbare Zeilen] }
+  feiertageZusatzSetzen(text) {
+    const liste = BwFeiertage.zusatzLesen(text);
+    const sauber = String(text || '').split(/\r?\n/).map(z => z.trim()).filter(z => z && !liste.fehler.includes(z)).join('\n');
+    if (sauber) this.run("INSERT OR REPLACE INTO einstellungen (schluessel,wert) VALUES ('feiertage_zusatz',?)", [sauber]);
+    else this.run("DELETE FROM einstellungen WHERE schluessel='feiertage_zusatz'");
+    this._ftDb = null; this._rasterCache = null;
+    return { anzahl: liste.length, fehler: liste.fehler };
+  },
+  feiertagAm(datum) { this._feiertageBereit(); return BwFeiertage.am(datum instanceof Date ? datum : this._parseDate(datum) || datum); },
+  feiertageImJahr(jahr) { this._feiertageBereit(); return BwFeiertage.liste(jahr); },
+  // Feiertage Mo–Fr einer Kalenderwoche im Schuljahr sy: [{ datum, name, tag }]
+  kwFeiertage(kw, sy) {
+    if (!kw || !sy) return [];
+    this._feiertageBereit();
+    return BwFeiertage.inWoche(this._kwMontag(kw, sy));
+  },
+  // Kurztext für Tooltips: „Fr 03.04. Karfreitag“
+  feiertageText(liste) {
+    const T = ['Mo', 'Di', 'Mi', 'Do', 'Fr'];
+    return (liste || []).map(f => `${T[f.tag]} ${f.datum.slice(8, 10)}.${f.datum.slice(5, 7)}. ${f.name}`).join(', ');
+  },
+  // Arbeitstage einer Woche des Azubis (Raster-Kennung aj/kw): { tage, feiertage: [...] }
+  wocheArbeitstage(schuelerId, aj, kw) {
+    let zelle = null;
+    try { zelle = this.rasterInfo(schuelerId).map.get(aj + '_' + kw) || null; } catch(e) {}
+    const feiertage = zelle && zelle.sy ? this.kwFeiertage(kw, zelle.sy) : [];
+    return { tage: 5 - feiertage.length, feiertage };
+  },
+  // Arbeitstage einer Liste von Rasterwochen: Montag bis Freitag ohne Feiertage.
+  // Wochen ohne Datum (Azubi ohne Ausbildungsbeginn) rechnen mit dem Mittelwert
+  // von 11 Feiertagen je Jahr wie früher.
+  _arbeitstage(wochen) {
+    let tage = 0, feiertage = 0, ohneDatum = 0;
+    (wochen || []).forEach(w => {
+      if (!w.sy) { ohneDatum++; tage += 5; return; }
+      const n = this.kwFeiertage(w.kw, w.sy).length;
+      feiertage += n; tage += 5 - n;
+    });
+    if (ohneDatum) { const n = Math.round(ohneDatum / 52 * 11); feiertage += n; tage -= n; }
+    return { tage: Math.max(0, tage), feiertage, wochen: (wochen || []).length };
+  },
+  // Aktive Wochen des Azubis bis vor die laufende Woche (heute) – bzw. alle, wenn die Ausbildung vorbei ist
+  _wochenBisher(schuelerId, heute) {
+    heute = heute || new Date();
+    const info = this.rasterInfo(schuelerId);
+    const s = this.query('SELECT ausbildungsbeginn, ausbildungsende FROM schueler WHERE id=?', [schuelerId])[0];
+    if (!s?.ausbildungsbeginn) return info.wochen.filter(w => w.aktiv);
+    const ende = s.ausbildungsende ? this._parseDate(s.ausbildungsende) : null;
+    if (ende && ende < heute) return info.wochen.filter(w => w.aktiv);
+    let grenze = null;
+    if (info._ident) { const i = info._ident(heute); grenze = info._posVon(i.aj, i.kw); }
+    else { const jetzt = this.ajKwFuerStichtag(schuelerId, heute, this._isoKW(heute)); const zelle = jetzt ? info.map.get(jetzt.aj + '_' + jetzt.kw) : null; grenze = zelle ? zelle.pos : 0; }
+    return info.wochen.filter(w => w.aktiv && w.pos < grenze);
+  },
+  // { tage, feiertage, wochen } der ganzen Ausbildung bzw. der zurückgelegten Zeit
+  arbeitstageInfo(schuelerId, heute) {
+    const info = this.rasterInfo(schuelerId);
+    const alle = info.wochen.filter(w => w.aktiv);
+    return { gesamt: this._arbeitstage(alle), bisher: this._arbeitstage(this._wochenBisher(schuelerId, heute)) };
+  },
+
   calcArbeitstage(beginn, ende, schuelerId) {
-    // If schuelerId given → precise calculation from active KWs
+    // If schuelerId given → genaue Rechnung aus den aktiven Wochen: Mo–Fr ohne Feiertage (BW)
     if (schuelerId) {
       // Wochen vom Ausbildungsbeginn bis zum Ende laut Stammdaten/Phasen, ohne Unterbrechungen
-      let totalActiveKWs = this.rasterInfo(schuelerId).wochen.filter(w => w.aktiv).length;
-      if (totalActiveKWs === 0) totalActiveKWs = 156; // fallback 3×52
-      const years = totalActiveKWs / 52;
-      const feiertage = Math.round(years * 11);
-      return Math.max(1, totalActiveKWs * 5 - feiertage);
+      const aktiv = this.rasterInfo(schuelerId).wochen.filter(w => w.aktiv);
+      if (!aktiv.length) return Math.max(1, 156 * 5 - 33); // fallback 3×52
+      return Math.max(1, this._arbeitstage(aktiv).tage);
     }
     // Fallback: date-based calculation
     if (!beginn) return 660;
@@ -8940,24 +9082,18 @@ const App = {
   },
 
   // Arbeitstage bis HEUTE (zurückgelegte Ausbildungszeit): nur aktive Wochen
-  // vor der laufenden Kalenderwoche. Maßstab der 10-%-Regel ist die
-  // zurückgelegte Zeit – bezogen auf die Gesamtdauer stand ein Azubi im
-  // 2. Lehrjahr mit 30 Fehltagen bei 4 %, tatsächlich waren es 8 %, und der
-  // Hinweis auf eine Verlängerung nach § 8 Abs. 2 BBiG kam zu spät.
+  // vor der laufenden Kalenderwoche, Montag bis Freitag ohne Feiertage.
+  // Maßstab der 10-%-Regel ist die zurückgelegte Zeit – bezogen auf die
+  // Gesamtdauer stand ein Azubi im 2. Lehrjahr mit 30 Fehltagen bei 4 %,
+  // tatsächlich waren es 8 %, und der Hinweis auf eine Verlängerung nach
+  // § 8 Abs. 2 BBiG kam zu spät.
   calcArbeitstageBisher(schuelerId, heute) {
     heute = heute || new Date();
     const s = this.query('SELECT ausbildungsbeginn, ausbildungsende FROM schueler WHERE id=?', [schuelerId])[0];
     if (!s?.ausbildungsbeginn) return this.calcArbeitstage(null, null, schuelerId);
     const ende = s.ausbildungsende ? this._parseDate(s.ausbildungsende) : null;
     if (ende && ende < heute) return this.calcArbeitstage(s.ausbildungsbeginn, s.ausbildungsende, schuelerId);
-    // Aktive Wochen des Rasters VOR der laufenden Woche
-    const info = this.rasterInfo(schuelerId);
-    let grenze = null;
-    if (info._ident) { const i = info._ident(heute); grenze = info._posVon(i.aj, i.kw); }
-    else { const jetzt = this.ajKwFuerStichtag(schuelerId, heute, this._isoKW(heute)); const zelle = jetzt ? info.map.get(jetzt.aj + '_' + jetzt.kw) : null; grenze = zelle ? zelle.pos : 0; }
-    const wochen = info.wochen.filter(w => w.aktiv && w.pos < grenze).length;
-    const feiertage = Math.round(wochen / 52 * 11);
-    return Math.max(0, wochen * 5 - feiertage);
+    return this._arbeitstage(this._wochenBisher(schuelerId, heute)).tage;
   },
 
   // ── Zulassung zur Abschlussprüfung, § 43 Abs. 1 Nr. 2 BBiG ──
@@ -8997,7 +9133,9 @@ const App = {
     const prozent = arbeitstage > 0 ? gesamt / arbeitstage * 100 : 0;
     const prozentBisher = bisher > 0 ? gesamt / bisher * 100 : prozent;
     const schwelle = this.fehlzeitenSchwelle();
-    return { gesamt, arbeitstage, arbeitstageBisher: bisher, prozent, prozentBisher, schwelle, warn: prozentBisher >= schwelle };
+    let feiertageBisher = 0;
+    try { feiertageBisher = this._arbeitstage(this._wochenBisher(s.id, heute)).feiertage; } catch(e) {}
+    return { gesamt, arbeitstage, arbeitstageBisher: bisher, feiertageBisher, prozent, prozentBisher, schwelle, warn: prozentBisher >= schwelle };
   },
 
   // ── Befund + Nachweisweg (Logik-Audit Paket 4) ──

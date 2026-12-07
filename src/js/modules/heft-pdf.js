@@ -51,24 +51,10 @@ const HeftPdf = {
     return { jahr, kw: 1 + Math.round((do_.getTime() - ersterDo.getTime()) / (7 * 86400000)) };
   },
   _montagVonKW(jahr, kw) { return this._plus(this._montag(this._d(jahr, 1, 4)), (kw - 1) * 7); },
-  _ostern(jahr) {
-    const a = jahr % 19, b = Math.floor(jahr / 100), c = jahr % 100, d = Math.floor(b / 4), e = b % 4;
-    const f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
-    const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
-    const monat = Math.floor((h + l - 7 * m + 114) / 31), tag = ((h + l - 7 * m + 114) % 31) + 1;
-    return this._d(jahr, monat, tag);
-  },
-  // Gesetzliche Feiertage in Baden-Württemberg: ISO-Datum → Name
-  feiertage(jahr) {
-    if (!this._ftCache) this._ftCache = {};
-    if (this._ftCache[jahr]) return this._ftCache[jahr];
-    const o = this._ostern(jahr), out = {};
-    const fest = [[1, 1, 'Neujahr'], [1, 6, 'Heilige Drei Könige'], [5, 1, 'Tag der Arbeit'], [10, 3, 'Tag der Deutschen Einheit'], [11, 1, 'Allerheiligen'], [12, 25, '1. Weihnachtstag'], [12, 26, '2. Weihnachtstag']];
-    fest.forEach(([m, t, n]) => { out[this._iso(this._d(jahr, m, t))] = n; });
-    [[-2, 'Karfreitag'], [1, 'Ostermontag'], [39, 'Christi Himmelfahrt'], [50, 'Pfingstmontag'], [60, 'Fronleichnam']].forEach(([n, name]) => { out[this._iso(this._plus(o, n))] = name; });
-    return (this._ftCache[jahr] = out);
-  },
-  feiertagAm(d) { return this.feiertage(d.getFullYear())[this._iso(d)] || ''; },
+  // Feiertage: der gemeinsame Baustein BwFeiertage im Kern (gesetzliche Feiertage
+  // Baden-Württemberg + zusätzliche arbeitsfreie Tage aus den Einstellungen)
+  feiertage(jahr) { return BwFeiertage.feiertage(jahr); },
+  feiertagAm(d) { if (typeof App !== 'undefined' && App._feiertageBereit) { try { App._feiertageBereit(); } catch (e) {} } return BwFeiertage.am(d); },
 
   // ════════════════════════════════════════════════════════════
   //  1. PDF lesen (pdf.js, erst bei Bedarf geladen)
@@ -435,7 +421,8 @@ const HeftPdf = {
         const T = { datum: this._iso(d), art, feiertag, ausserhalb: !!ausserhalb, text, bericht: !!text.trim(), wetter: this.wetterStand(quelle.wetter), wetterRoh: quelle.wetter || {}, mangel: [] };
         const faellig = !ausserhalb && !laufend && !vorAb;
         T.faellig = faellig;
-        if (art === 'krank') W.fehltage++;
+        // „Krank“ an einem Feiertag ist kein Fehltag (kein Arbeitstag)
+        if (art === 'krank' && !feiertag) W.fehltage++;
         if (faellig && art !== 'feiertag') {
           W.faellig++;
           if (!T.bericht) { W.fehlend++; fehltBericht.push(n); T.mangel.push('bericht'); }

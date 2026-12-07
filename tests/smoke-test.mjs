@@ -727,6 +727,56 @@ console.log('\n══ Ansprechpartner je Betrieb ══');
   check(errors.length === before, 'Ansprechpartner ohne Konsolenfehler');
 }
 
+// ── Feiertage Baden-Württemberg: Karte in den Einstellungen, Zusatztag, Marke im KW-Raster ──
+console.log('\n══ Feiertage Baden-Württemberg ══');
+{
+  const before = errors.length;
+  await page.evaluate(() => { try { App.closeModal(); } catch (e) {} App.uSet('einst_tab', 'regeln'); App.navigate('einstellungen'); });
+  await page.waitForSelector('#setFeiertageZusatz', { timeout: 10000 });
+  const karte = await page.evaluate(() => {
+    const k = document.getElementById('setFeiertageZusatz').closest('.card');
+    return { jahre: k.querySelectorAll('.ft-jahr').length, tage: k.querySelectorAll('.ft-jahr > div').length, text: k.textContent,
+      klein: [...k.querySelectorAll('*')].filter(e => e.offsetParent && parseFloat(getComputedStyle(e).fontSize) < 12).length };
+  });
+  check(karte.jahre === 2 && karte.tage === 24 && /Karfreitag/.test(karte.text) && /Fronleichnam/.test(karte.text) && karte.klein === 0, 'Einstellungen → Regeln: Karte mit den Feiertagen dieses und des nächsten Jahres, Schrift ≥ 12 px');
+  await page.locator('#setFeiertageZusatz').fill('24.12. Heiligabend');
+  await page.locator('button[onclick="Views.saveFeiertage()"]').click();
+  await page.waitForTimeout(300);
+  const nach = await page.evaluate(() => ({ am: App.feiertagAm('2027-12-24'), tage: document.querySelectorAll('#setFeiertageZusatz') .length && document.getElementById('setFeiertageZusatz').closest('.card').querySelectorAll('.ft-jahr > div').length,
+    feld: document.getElementById('setFeiertageZusatz').value }));
+  check(nach.am === 'Heiligabend' && nach.tage === 26 && nach.feld === '24.12. Heiligabend', 'Zusätzlicher arbeitsfreier Tag gespeichert und in beiden Jahren gelistet');
+  await page.locator('#setFeiertageZusatz').fill('');
+  await page.locator('button[onclick="Views.saveFeiertage()"]').click();
+  await page.waitForTimeout(300);
+  check(await page.evaluate(() => App.feiertagAm('2027-12-24') === '' && App.feiertagAm('2027-03-26') === 'Karfreitag'), 'Geleert: wieder nur die gesetzlichen Feiertage');
+  // KW-Raster: Wochen mit Feiertag tragen Marke, Tooltip und Zahl der Arbeitstage
+  let tid = null;
+  await page.evaluate(() => App.navigate('kontrolle')); await page.waitForTimeout(500);
+  for (const id of await page.evaluate(() => App.query("SELECT id FROM kontrolltermine ORDER BY geplant_datum DESC LIMIT 8").map(r => r.id))) {
+    await page.evaluate((id) => { KontrolleHandler.activePruefer = App.currentUser; KontrolleHandler.loadTermin(id); }, id);
+    await page.waitForTimeout(700);
+    if (await page.evaluate(() => (KontrolleHandler.currentSchuelerList || []).length > 0)) { tid = id; break; }
+  }
+  if (tid) {
+    await page.evaluate(() => { KontrolleHandler._viewMode = 'einzeln'; KontrolleHandler.currentIndex = 0; KontrolleHandler.enterSchüler(); });
+    await page.waitForSelector('.kw-cell', { timeout: 10000, state: 'attached' });
+    await page.waitForTimeout(200);
+    const r = await page.evaluate(() => {
+      const zellen = [...document.querySelectorAll('.kw-cell[data-at]')];
+      const mit = zellen.filter(c => c.querySelector('.kw-ft'));
+      const falsch = zellen.filter(c => { const w = App.wocheArbeitstage(+c.dataset.sid, +c.dataset.aj, +c.dataset.kw); return +c.dataset.at !== w.tage || !!c.querySelector('.kw-ft') !== (w.feiertage.length > 0); });
+      const erste = mit.find(c => !c.classList.contains('kw-inactive'));
+      const hinweis = erste ? KWNav.feiertagHinweis([erste], 5) : '';
+      return { zellen: zellen.length, mit: mit.length, falsch: falsch.length, titel: erste ? erste.getAttribute('title') || '' : '', hinweis,
+        sichtbar: erste ? getComputedStyle(erste.querySelector('.kw-ft')).display !== 'none' : false, zeile: (document.getElementById('lockableContent') || document.body).textContent };
+    });
+    check(r.zellen >= 20 && r.mit >= 2 && r.falsch === 0, `Raster: ${r.mit} von ${r.zellen} gezeichneten Wochen mit Feiertag, Marke und Arbeitstage stimmen mit der Rechnung überein (${r.falsch} Abweichungen)`);
+    check(/Feiertag: (Mo|Di|Mi|Do|Fr) \d\d\.\d\d\. /.test(r.titel) && /Arbeitstage\)/.test(r.titel) && r.sichtbar, `Tooltip nennt den Feiertag (${r.titel.slice(0, 90)})`);
+    check(/5 Fehltage eingetragen/.test(r.hinweis) && /Arbeitstage/.test(r.hinweis), 'Fünf Fehltage in einer Feiertagswoche lösen den Hinweis aus');
+  } else check(true, 'KW-Raster (kein Termin mit Azubis – übersprungen)');
+  check(errors.length === before, 'Feiertage ohne Konsolenfehler');
+}
+
 if (errors.length) {
   console.log('\n──── Konsolenfehler ────');
   [...new Set(errors)].forEach(e => console.log('  ' + e));

@@ -246,6 +246,7 @@ const KWNav = {
         <input type="number" id="kwInlineFehltage" value="${mehrere ? 0 : currentFehltage}" min="0" max="5" autofocus>
         <span style="font-size:12px;color:var(--clr-text-light)">(0–5, Enter bestätigt${mehrere ? ', gilt für alle markierten' : ''})</span>
       </div>
+      ${(() => { if (mehrere) return ''; const w = App.wocheArbeitstage(+cell.dataset.sid, +cell.dataset.aj, kw); return w.feiertage.length ? `<div style="font-size:12px;color:var(--clr-amber);margin-top:4px">Diese Woche hat ${w.tage} Arbeitstage – ${esc(App.feiertageText(w.feiertage))}</div>` : ''; })()}
     `;
     cell.appendChild(pop);
     this.activePopover = { element: pop, cell };
@@ -277,7 +278,24 @@ const KWNav = {
 
   // Fehltage aus dem H-Popover übernehmen: eine Zelle mit Einzel-Undo oder
   // alle markierten mit einem gesammelten Undo-Eintrag
+  // Hinweis bei mehr Fehltagen, als die Woche Arbeitstage hat (Feiertage in Baden-Württemberg).
+  // Es wird nichts gekürzt – der Prüfer entscheidet; die Meldung nennt die Feiertage.
+  feiertagHinweis(zellen, val) {
+    if (!(val > 0)) return '';
+    const zuViel = [];
+    (zellen || []).forEach(c => {
+      const sid = +c.dataset.sid, aj = +c.dataset.aj, kw = +c.dataset.kw;
+      if (!sid) return;
+      const w = App.wocheArbeitstage(sid, aj, kw);
+      if (val > w.tage) zuViel.push(`KW ${App.kwText ? App.kwText(sid, aj, kw) : kw}: ${w.tage} Arbeitstage (${App.feiertageText(w.feiertage)})`);
+    });
+    if (!zuViel.length) return '';
+    const text = `${val} Fehltage eingetragen, aber ${zuViel.length === 1 ? 'die Woche hat' : zuViel.length + ' Wochen haben'} wegen Feiertagen weniger Arbeitstage – ${zuViel.slice(0, 4).join(' · ')}${zuViel.length > 4 ? ' …' : ''}. Bitte prüfen.`;
+    try { App.toast(text, 'warning', 9000); } catch(e) {}
+    return text;
+  },
   _fehltageUebernehmen(cell, ziele, val) {
+    this.feiertagHinweis(ziele.length > 1 ? ziele : [cell], val);
     if (ziele.length > 1) { this._bulkSetFehltage(ziele, val); this.clearSelection(); return; }
     let codes = (cell.dataset.codes || '').split(',').filter(Boolean);
     if (val > 0 && !codes.includes('H')) { codes.push('H'); codes.sort(); }
@@ -784,6 +802,7 @@ const KWNav = {
       e.preventDefault();
       const val = parseInt(e.key);
       const targets = this._getSelectedOrFocused();
+      this.feiertagHinweis(targets.length > 1 ? targets : [cell], val);
       if (targets.length > 1) { this._bulkSetFehltage(targets, val); this.clearSelection(); }
       else {
         let currentCodes = (cell.dataset.codes || '').split(',').filter(Boolean);
