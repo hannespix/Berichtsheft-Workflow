@@ -120,7 +120,7 @@ const Views = {
     const gfSch = App.gf('schulen');
     const ohneEmail = App.scalar(`SELECT COUNT(*) FROM berufsschulen bs WHERE (bs.email = '' OR bs.email IS NULL)${gfSch}`) || 0;
     const gfBet = App.gf('betriebe');
-    const betriebOhneEmail = App.scalar(`SELECT COUNT(*) FROM betriebe b WHERE b.email = '' AND (SELECT COUNT(*) FROM schueler sq WHERE sq.betrieb_id=b.id AND ${aktivClause.replace(/\bs\./g,'sq.')}) > 0${gfBet}`) || 0;
+    const betriebOhneEmail = App.scalar(`SELECT COUNT(*) FROM betriebe b WHERE NOT ${App.betriebHatEmailSql('b')} AND (SELECT COUNT(*) FROM schueler sq WHERE sq.betrieb_id=b.id AND ${aktivClause.replace(/\bs\./g,'sq.')}) > 0${gfBet}`) || 0;
 
     // ── Arbeitsliste „Heute / diese Woche" ──
     const in7 = addDaysStr(7), in21 = addDaysStr(21);
@@ -2503,6 +2503,13 @@ const Views = {
             <p>• Dasselbe geht aus der Azubi-Liste (⋯ je Zeile, „→ Termin zuweisen“ für mehrere angehakte Azubis) und in der Durchsicht eines Azubis (⋯ unten rechts).</p>
           </div>
           <div class="help-abschnitt">
+            <h4 class="help-untertitel">Ansprechpartner je Betrieb – mehrere E-Mail-Adressen</h4>
+            <p>Ein Betrieb hat oft mehr als eine Adresse: das Büro und die Ausbilderin getrennt, oder mehrere Ausbilder. Unter <strong>Stammdaten → Betriebe → Bearbeiten → Reiter „Ansprechpartner“</strong> lassen sich beliebig viele Ansprechpartner eintragen – Vorname, Nachname, Funktion (Ausbilder/in, Büro, Inhaber/in …), E-Mail, Telefon, Mobil. Ein Name ist nicht nötig: „Büro“ mit einer Adresse genügt.</p>
+            <p style="margin-top:6px"><strong>Erhält E-Mails:</strong> Mit diesem Haken geht jedes Schreiben an den Betrieb auch an diese Adresse – Ankündigung, Ergebnis nach der Durchsicht, Mängelmitteilung und Erinnerung zur Wiedervorlage, Sammel-Erinnerung, Nachhol-Aufforderung, E-Mail-Entwurf aus dem Brief-Editor und die BCC-Rundmail. Alle Empfänger stehen gemeinsam im Feld „An“. Unter der Liste zeigt der Dialog, an wen die Schreiben gehen. Ansprechpartner ohne Haken stehen nur zur Auskunft da (Telefon, Rückfragen).</p>
+            <p style="margin-top:6px">Im Feld <strong>E-Mail</strong> des Betriebs (Reiter „Adresse & Kontakt“) dürfen ebenfalls mehrere Adressen stehen, mit Semikolon getrennt. Dieses Feld folgt dem IBYKUS-Import: steht die IBYKUS-Adresse schon darin, bleibt es unverändert, sonst ersetzt der Import den Inhalt. Zusätzliche Adressen sind deshalb als Ansprechpartner besser aufgehoben – die fasst der Import nicht an. Aus IBYKUS importierte Ausbilder erscheinen in derselben Liste, zunächst ohne Haken.</p>
+            <p style="margin-top:6px">Die Betriebsliste zeigt die erste Adresse und „+n“ für weitere Empfänger; „✉︎ E-Mail-Adressen“ und die Excel-Adressliste (Spalte „E-Mail-Empfänger (alle)“, Blatt „Ansprechpartner“) nehmen alle mit. Ein Azubi, dessen eigene Adresse schon unter den Empfängern des Betriebs steht, bekommt keinen zweiten Entwurf.</p>
+          </div>
+          <div class="help-abschnitt">
             <h4 class="help-untertitel">Listen exportieren (Excel, Kopieren)</h4>
             <p>Unter jeder Liste steht rechts eine schmale Leiste: <strong>⬇ Excel</strong> speichert die Liste als Excel-Datei, <strong>▤ Kopieren</strong> legt sie in die Zwischenablage (in Excel, Word oder einer E-Mail mit Strg+V einfügen). Exportiert wird immer die <strong>aktuelle Auswahl</strong>: die angehakten Zeilen – und ohne Häkchen alles, was gerade angezeigt wird (Filter, Suche und Sortierung gelten).</p>
             <p>• <strong>Betriebe</strong> – „Excel-Adressliste“ mit Ansprechpartner, Straße, PLZ und Ort in eigenen Spalten (so taugt die Datei als Datenquelle für einen Serienbrief), dazu Telefon, E-Mail und die Zahl der aktiven Azubis; weitere Blätter nennen die Ausbilder und die Azubis je Betrieb. <strong>✉︎ E-Mail-Adressen</strong> kopiert die Adressen der Auswahl für das Bcc-Feld einer Rundmail.</p>
@@ -3065,6 +3072,8 @@ const Views = {
             Prüfen Sie den BAV-Status-Filter in der Topbar (▤-Schaltfläche). Ist der Filter auf „Aktive BAV" eingestellt, werden Auszubildende mit dem BAV-Status „ENDE" (beendetes Ausbildungsverhältnis) ausgeblendet. Setzen Sie den Filter auf „Alle BAV", um sämtliche Datensätze anzuzeigen.</p>
             <p style="margin-top:8px"><strong>Ein Azubi hat sein Berichtsheft nicht dabei und will es als PDF schicken – wie halte ich das fest?</strong><br>
             In der Übersicht der Durchsicht in der Spalte „Heft · Notiz“ „wird digital nachgereicht“ wählen und bei Bedarf eine Notiz eintragen. Beim Abschließen des Termins entsteht daraus eine Wiedervorlage mit Frist; kommt die PDF, die Durchsicht des Azubis öffnen und das Ergebnis eintragen. Einzelheiten: Hilfe → Durchsicht → „Berichtsheft digital vorgelegt oder nachgereicht“.</p>
+            <p style="margin-top:8px"><strong>Ein Betrieb hat mehrere E-Mail-Adressen (Büro und Ausbilder) – wie bekommen alle die Schreiben?</strong><br>
+            Stammdaten → Betriebe → Bearbeiten → Reiter „Ansprechpartner“: je Adresse eine Zeile anlegen und „erhält E-Mails“ anhaken. Danach stehen alle angehakten Adressen zusammen mit der Adresse des Betriebs im Feld „An“ jeder E-Mail an diesen Betrieb. Einzelheiten: Hilfe → Stammdaten → „Ansprechpartner je Betrieb“.</p>
             <p style="margin-top:8px"><strong>Ein Betrieb schickt das Berichtsheft als PDF – muss ich es Seite für Seite durchsehen?</strong><br>
             Nein, wenn es der Export des AuGaLa-Berichtshefts ist: die PDF ins Fenster ziehen. Das Tool ordnet sie dem Azubi zu, prüft je Woche Tagesberichte, Wetter, Berufsschulthemen und Krankheitstage und zeigt eine Vorschau; „Übernehmen“ trägt das Ergebnis ins KW-Raster ein. Einzelheiten: Hilfe → Durchsicht → „Berichtsheft-PDF automatisch prüfen“.</p>
             <p style="margin-top:8px"><strong>Ein Azubi wird beim Hinzufügen zu einem Termin nicht gefunden.</strong><br>

@@ -616,7 +616,8 @@ const ImportHandler = {
       if (!b) { const al = App.aliasZiel('betrieb', name) || (bnr ? App.aliasZiel('betrieb', bnr) : null) || zugeordnet('betrieb', name); if (al) b = App.query('SELECT * FROM betriebe WHERE id=?', [al])[0]; }
       if (b) {
         // Always overwrite with newest import data (unless import field is empty)
-        if (email) App.run('UPDATE betriebe SET email=? WHERE id=?', [email, b.id]);
+        // Steht die IBYKUS-Adresse schon im Feld (auch neben weiteren, von Hand ergänzten), bleibt es unverändert
+        if (email && !App.emailListe(b.email).some(x => x.toLowerCase() === email.toLowerCase())) App.run('UPDATE betriebe SET email=? WHERE id=?', [email, b.id]);
         if (tel) App.run('UPDATE betriebe SET telefon=? WHERE id=?', [tel, b.id]);
         if (bVorname) App.run('UPDATE betriebe SET vorname=? WHERE id=?', [bVorname, b.id]);
         if (zusatz) App.run('UPDATE betriebe SET zusatzbezeichnung=?,firma=? WHERE id=?', [zusatz, zusatz, b.id]);

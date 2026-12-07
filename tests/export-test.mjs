@@ -105,19 +105,20 @@ console.log('══ Betriebe als Adressliste ══');
 {
   const bl = TE.blaetter('betriebe', [2, 1, 3]);
   const b = bl[0];
-  check(b.name === 'Betriebe' && b.kopf.join('|') === 'Betriebsnummer|Betrieb|Zusatzbezeichnung|Firma|Ansprechpartner|Straße|PLZ|Ort|Telefon|Fax|E-Mail|Aktive Azubis|Ausbilder|E-Mail (Ausbilder)', 'Kopf der Adressliste: Anschrift in eigenen Spalten');
+  check(b.name === 'Betriebe' && b.kopf.join('|') === 'Betriebsnummer|Betrieb|Zusatzbezeichnung|Firma|Ansprechpartner|Straße|PLZ|Ort|Telefon|Fax|E-Mail|E-Mail-Empfänger (alle)|Aktive Azubis|Ansprechpartner|E-Mail (Ansprechpartner)', 'Kopf der Adressliste: Anschrift in eigenen Spalten');
   check(spalte(b, 'Betrieb').join('|') === 'Baumschule Weber|Gärtnerei Müller|Obsthof Ohne', 'Reihenfolge wie am Bildschirm (Reihenfolge der Kennungen), Name mit Vornamen');
   const m = b.zeilen[1];
   check(m[0] === '4711' && m[2] === 'Garten- und Landschaftsbau' && m[3] === 'Müller GmbH' && m[4] === 'Herr Müller' && m[5] === 'Hauptstr. 1' && m[6] === '79098' && m[7] === 'Freiburg' && m[8] === '0761 208-0' && m[9] === '0761 208-9' && m[10] === 'info@mueller.example', 'Alle Adress- und Kontaktfelder des Betriebs');
   check(typeof b.zeilen[0][6] === 'string' && b.zeilen[0][6] === '01067' && b.zeilen[0][0] === '0815', 'PLZ und Betriebsnummer bleiben Text (führende Null)');
-  check(m[11] === 2 && b.zeilen[0][11] === 1 && b.zeilen[2][11] === 0, 'Aktive Azubis je Betrieb (inaktive zählen nicht)');
-  check(m[12] === 'Gabi Grün; Max Müller' && m[13] === 'gabi@mueller.example; max@mueller.example' && b.zeilen[2][12] === '', 'Ausbilder und ihre E-Mail-Adressen in einer Zelle');
-  check(bl[1].name === 'Ausbilder' && bl[1].zeilen.length === 3 && bl[1].zeilen[0].join('|') === 'Baumschule Weber|Dresden|Weber|Willi||||' && bl[1].zeilen[2].join('|') === 'Gärtnerei Müller|Freiburg|Müller|Max|Ausbilder|0761 1|0170 1|max@mueller.example', 'Zweites Blatt: Ausbilder je Betrieb');
+  check(m[12] === 2 && b.zeilen[0][12] === 1 && b.zeilen[2][12] === 0, 'Aktive Azubis je Betrieb (inaktive zählen nicht)');
+  check(m[11] === 'info@mueller.example' && b.zeilen[2][11] === '', 'Spalte „E-Mail-Empfänger (alle)“: ohne Haken an den Ansprechpartnern nur die Adresse des Betriebs');
+  check(m[13] === 'Gabi Grün; Max Müller' && m[14] === 'gabi@mueller.example; max@mueller.example' && b.zeilen[2][13] === '', 'Ansprechpartner und ihre E-Mail-Adressen in einer Zelle');
+  check(bl[1].name === 'Ansprechpartner' && bl[1].zeilen.length === 3 && bl[1].zeilen[0].join('|') === 'Baumschule Weber|Dresden|Weber|Willi|||||' && bl[1].zeilen[2].join('|') === 'Gärtnerei Müller|Freiburg|Müller|Max|Ausbilder|0761 1|0170 1|max@mueller.example|', 'Zweites Blatt: Ansprechpartner je Betrieb');
   check(bl[2].name === 'Azubis' && bl[2].zeilen.length === 3 && bl[2].zeilen.map(r => r[2]).join(',') === 'Drei,Eins,Zwei' && bl[2].zeilen[1].join('|') === 'Gärtnerei Müller|Freiburg|Eins|Anna|GaLaBau|S2027|BS Freiburg|GL S2027|01.09.2024|31.08.2027|0151 1|anna@example.org', 'Drittes Blatt: aktive Azubis je Betrieb');
   const nur = TE.blaetter('betriebe', [3]);
   check(nur.length === 1 && nur[0].zeilen.length === 1, 'Auswahl: nur die gewählten Betriebe, leere Zusatzblätter entfallen');
   App.filterFachrichtungen = [FR2];
-  check(blatt('betriebe', [1, 2]).zeilen.map(r => r[11]).join(',') === '0,1', 'Azubi-Zahlen folgen dem globalen Berufsfilter – wie in der Liste');
+  check(blatt('betriebe', [1, 2]).zeilen.map(r => r[12]).join(',') === '0,1', 'Azubi-Zahlen folgen dem globalen Berufsfilter – wie in der Liste');
   App.filterFachrichtungen = [];
   check(TE.blaetter('betriebe', []).length === 1 && TE.blaetter('betriebe', [])[0].zeilen.length === 0 && TE.blaetter('betriebe', ['x; DROP TABLE betriebe']).length === 1 && App.scalar('SELECT COUNT(*) FROM betriebe') === 3, 'Leere oder unbrauchbare Kennungen: leere Liste, kein SQL aus der Kennung');
 }

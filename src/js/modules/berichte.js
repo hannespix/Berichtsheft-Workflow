@@ -1081,7 +1081,7 @@ const BerichteHandler = {
       const edit = () => { App.closeModal(); StammdatenTab.editBetrieb(b.id); };
       if (b.cnt > 0) {
         if (!b.ort) add('warnung', 'Betrieb', b.name || '?', 'Kein Ort/Adresse hinterlegt', 'ort', edit);
-        if (!b.telefon && !b.email) add('warnung', 'Betrieb', b.name || '?', `Kein Kontakt (${b.cnt} aktive Azubis) – Anschreiben unmöglich`, 'telefon/email', edit);
+        if (!b.telefon && !App.betriebEmails(b.id, b.email).length) add('warnung', 'Betrieb', b.name || '?', `Kein Kontakt (${b.cnt} aktive Azubis) – Anschreiben unmöglich`, 'telefon/email', edit);
         if (!b.betriebsnummer) add('hinweis', 'Betrieb', b.name || '?', 'Betriebsnummer fehlt (Import-Zuordnung unsicher)', 'betriebsnummer', edit);
       }
     });

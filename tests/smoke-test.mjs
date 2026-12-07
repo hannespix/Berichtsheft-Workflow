@@ -674,6 +674,59 @@ console.log('\n══ Berichtsheft-PDF automatisch prüfen ══');
   check(errors.length === before, 'Berichtsheft-PDF ohne Konsolenfehler');
 }
 
+// ── Mehrere Ansprechpartner je Betrieb: Reiter bedienen, speichern, Empfänger in der E-Mail-Arbeitsliste ──
+console.log('\n══ Ansprechpartner je Betrieb ══');
+{
+  const before = errors.length;
+  await page.evaluate(() => { try { App.closeModal(); } catch (e) {} App.navigate('stammdaten'); });
+  await page.waitForTimeout(400);
+  const bid = await page.evaluate(() => {
+    const b = App.query("SELECT b.id FROM betriebe b WHERE b.email != '' AND EXISTS (SELECT 1 FROM schueler s WHERE s.betrieb_id=b.id AND s.aktiv=1) ORDER BY b.id LIMIT 1")[0];
+    App.run('DELETE FROM ausbilder WHERE betrieb_id=?', [b.id]);
+    StammdatenTab.show('betriebe'); StammdatenTab.editBetrieb(b.id);
+    return b.id;
+  });
+  await page.waitForTimeout(300);
+  await page.locator('.modal-tab-btn:has-text("Ansprechpartner")').click();
+  await page.locator('button:has-text("+ Ansprechpartner")').click();
+  await page.locator('#mBeAusbilderList .ap-zeile:last-child .mAuFunk').fill('Büro');
+  await page.locator('#mBeAusbilderList .ap-zeile:last-child .mAuEmail').fill('buero@smoke-betrieb.example');
+  await page.locator('button:has-text("+ Ansprechpartner")').click();
+  await page.locator('#mBeAusbilderList .ap-zeile:last-child .mAuNach').fill('Leise');
+  await page.locator('#mBeAusbilderList .ap-zeile:last-child .mAuEmail').fill('leise@smoke-betrieb.example');
+  await page.locator('#mBeAusbilderList .ap-zeile:last-child .mAuMail').uncheck();
+  await page.waitForTimeout(150);
+  const dlg = await page.evaluate(() => ({ text: document.getElementById('mBeEmpfaenger').textContent, zeilen: document.querySelectorAll('#mBeAusbilderList .ap-zeile').length,
+    klein: [...document.querySelectorAll('#mBeTab3 *')].filter(e => e.offsetParent && parseFloat(getComputedStyle(e).fontSize) < 12).length }));
+  check(dlg.zeilen === 2 && /gehen an: .*buero@smoke-betrieb\.example$/.test(dlg.text) && !/leise@/.test(dlg.text) && dlg.klein === 0, 'Reiter „Ansprechpartner“: zwei Zeilen, Empfängerzeile folgt den Haken, Schrift ≥ 12 px');
+  // Haken ohne Adresse wird abgewiesen
+  await page.locator('button:has-text("+ Ansprechpartner")').click();
+  await page.locator('#mBeAusbilderList .ap-zeile:last-child .mAuFunk').fill('Inhaber/in');
+  await page.locator('.modal-footer button:has-text("Speichern")').click();
+  await page.waitForTimeout(200);
+  check(await page.evaluate(() => document.getElementById('modalOverlay').classList.contains('active') && /hat aber keine E-Mail-Adresse/.test(document.querySelector('.toast:last-child')?.textContent || document.body.textContent)), 'Haken ohne Adresse: Speichern abgewiesen mit Erklärung');
+  await page.locator('#mBeAusbilderList .ap-zeile:last-child .ap-weg').click();
+  await page.locator('.modal-footer button:has-text("Speichern")').click();
+  await page.waitForTimeout(500);
+  const nach = await page.evaluate((bid) => {
+    const haupt = App.query('SELECT email FROM betriebe WHERE id=?', [bid])[0].email;
+    return { an: App.betriebEmails(bid), haupt, zelle: document.querySelector(`tr[data-id="${bid}"] .ap-mehr`)?.textContent || '',
+      zeilen: App.query('SELECT funktion, nachname, empfaenger FROM ausbilder WHERE betrieb_id=? ORDER BY id', [bid]) };
+  }, bid);
+  check(nach.an.length === 2 && nach.an[0] === nach.haupt && nach.an[1] === 'buero@smoke-betrieb.example' && nach.zeilen.length === 2 && nach.zeilen[0].empfaenger === 1 && nach.zeilen[1].empfaenger === 0, 'Gespeichert: Büro ist Empfänger, der zweite Ansprechpartner nicht');
+  check(nach.zelle === '+1', 'Betriebsliste zeigt „+1“ für die weitere Adresse');
+  // E-Mail-Arbeitsliste eines Termins mit diesem Betrieb
+  const liste = await page.evaluate((bid) => {
+    const t = App.query(`SELECT kt.id FROM kontrolltermine kt WHERE EXISTS (SELECT 1 FROM kontrollergebnisse ke JOIN schueler s ON s.id=ke.schueler_id WHERE ke.kontrolltermin_id=kt.id AND s.betrieb_id=?) ORDER BY kt.geplant_datum DESC LIMIT 1`, [bid])[0];
+    if (!t) return null;
+    const g = Workflows._betriebeDesTermins(t.id, true).betriebe.find(b => b.betriebId === bid);
+    return g ? { email: g.email, eml: App.emlErzeugen({ to: g.email, subject: 's', body: 'b' }) } : null;
+  }, bid);
+  if (liste) check(liste.email.split('; ').length === 2 && /\r\nTo: [^\r]+,\r\n buero@smoke-betrieb\.example\r\n/.test(liste.eml), `E-Mail an den Betrieb geht an beide Adressen (${liste.email})`);
+  else check(true, 'E-Mail-Arbeitsliste (kein Termin mit diesem Betrieb – übersprungen)');
+  check(errors.length === before, 'Ansprechpartner ohne Konsolenfehler');
+}
+
 if (errors.length) {
   console.log('\n──── Konsolenfehler ────');
   [...new Set(errors)].forEach(e => console.log('  ' + e));

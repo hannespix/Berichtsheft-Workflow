@@ -1891,3 +1891,13 @@ body.dark-mode .hp-code.an { color: #1F1D1B; }
   .hp-tabelle-rahmen { max-height: none; }
 }
 @media print { body.hp-ziehen::after { display: none; } }
+
+/* ── Ansprechpartner eines Betriebs (Stammdaten → Betrieb → Reiter Ansprechpartner) ── */
+.ap-zeile { display: grid; grid-template-columns: 0.85fr 0.85fr 0.85fr 2fr 0.85fr 0.85fr auto auto; gap: 6px; align-items: center; margin-bottom: 6px; }
+.ap-zeile .form-control { font-size: 13px; padding: 4px 8px; min-width: 0; }
+.ap-mail { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; cursor: pointer; }
+.ap-weg { color: var(--clr-red); padding: 2px 8px; }
+.ap-hinweis { font-size: 12px; color: var(--clr-text-light); line-height: 1.45; margin: 4px 0 10px; }
+.ap-empfaenger { margin-top: 10px; padding: 8px 10px; font-size: 13px; background: var(--clr-warm); border-radius: var(--radius); overflow-wrap: anywhere; }
+.ap-mehr { display: inline-block; padding: 0 6px; border-radius: 9px; font-size: 12px; background: var(--clr-warm); border: 1px solid var(--clr-sand); color: var(--clr-text-light); cursor: help; }
+@media (max-width: 900px) { .ap-zeile { grid-template-columns: 1fr 1fr; padding-bottom: 8px; border-bottom: 1px solid var(--clr-sand); } }
