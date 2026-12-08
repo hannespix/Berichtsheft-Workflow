@@ -170,7 +170,7 @@ const AzubiSeite = {
           ${zeile('Klasse an der Schule', App.schulklasseNormal(s.schulklasse))}
           ${zeile('Fachrichtung', k.fr)}
           ${zeile('Jahrgang', k.jg)}
-          ${zeile('Landesfachklasse', s.landesfachklasse)}
+          ${zeile('Landesfachklasse', App.lfkText(s))}
           ${!schule ? '<p class="az-leer">Keine Klasse zugeordnet.</p>' : ''}
           <h3 class="az-h3-abstand">Kontrollstand</h3>
           ${zeile('Ampel', `${k.ampel.icon || ''} ${esc(k.ampel.label || '')}`, { roh: true })}

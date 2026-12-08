@@ -1650,10 +1650,11 @@ const Views = {
 `,
       lfk: `      <!-- Landesfachklassen-Regeln -->
       <div class="card" style="margin-top:16px">
-        <div class="card-header">⇄ Landesfachklassen-Regeln (Fachrichtung → ab Ausbildungsjahr)</div>
-        <div style="font-size:12px;color:var(--clr-text-light);margin-bottom:6px">Je Zeile <code>Fachrichtungs-Code;ab AJ</code> (IBYKUS-Code, z.B. <code>034;2</code> = Obstbau ab dem 2. Jahr an der Landesfachklasse). Leer = Standard des Programms.</div>
-        <textarea class="form-control" id="setLfkRegeln" rows="5" style="font-size:12px;font-family:monospace">${esc(Object.entries(App.lfkRegeln()).map(([c, ab]) => `${c};${ab}`).join('\n'))}</textarea>
-        <div style="margin-top:6px"><button class="btn btn-secondary" onclick="const o=App.lfkRegelnSetzen(document.getElementById('setLfkRegeln').value);App.toast(Object.keys(o).length+' Regeln gespeichert','success')">Regeln speichern</button></div>
+        <div class="card-header">⇄ Landesfachklassen-Regeln (Fachrichtung → ab Ausbildungsjahr → Schule)</div>
+        <div style="font-size:12px;color:var(--clr-text-light);margin-bottom:6px">Je Zeile <code>Fachrichtungs-Code;ab AJ</code> oder <code>Fachrichtungs-Code;ab AJ;Schule</code> (IBYKUS-Code, z.B. <code>034;2</code> = Obstbau ab dem 2. Jahr an der Landesfachklasse). Ohne Schule gilt die Landesfachklasse, die IBYKUS beim Azubi nennt. Mit Schule gehen alle Azubis dieser Fachrichtung, die einer Landesfachklasse zugeordnet sind, ab diesem Jahr an die genannte Schule – z.B. <code>033;3;Edith-Stein-Schule Freiburg</code>. Den Namen so schreiben, wie die Schule unter Stammdaten → Berufsschulen heißt. Leer = Standard des Programms.</div>
+        <textarea class="form-control" id="setLfkRegeln" rows="8" aria-label="Landesfachklassen-Regeln" style="font-size:12px;font-family:monospace">${esc(App.lfkRegelnText())}</textarea>
+        <div style="margin-top:6px"><button class="btn btn-secondary" onclick="Views.saveLfkRegeln()">Regeln speichern</button></div>
+        <div id="lfkRegelnStand" style="margin-top:8px">${Views._lfkStandHtml()}</div>
       </div>
 
 `,
@@ -2078,6 +2079,26 @@ const Views = {
     App.toast(enabled ? 'Statistiken & Jahresbericht aktiviert — Seite neu laden' : 'Statistiken & Jahresbericht deaktiviert', 'success');
   },
 
+  // Landesfachklassen-Regeln: so wirken sie zurzeit (Schule aus den Stammdaten)
+  _lfkStandHtml() {
+    let stand = [];
+    try { stand = App.lfkRegelnStand(); } catch(e) {}
+    if (!stand.length) return '';
+    return `<table class="data-table" data-kein-export style="font-size:12px"><thead><tr><th>Code</th><th>Fachrichtung</th><th>ab</th><th>Schule der Landesfachklasse</th></tr></thead><tbody>
+      ${stand.map(r => `<tr><td>${esc(r.code)}</td><td>${esc(r.fachrichtung || '–')}</td><td>${r.ab}. Jahr</td><td>${
+        !r.schule ? '<span style="color:var(--clr-text-light)">wie in IBYKUS beim Azubi angegeben</span>'
+        : r.schule.id ? `<strong>${esc(r.schule.name)}</strong>${r.schule.ort ? ' · ' + esc(r.schule.ort) : ''}`
+        : `<strong>${esc(r.schule.name)}</strong> <span style="color:var(--clr-red)">⚠ nicht unter Stammdaten → Berufsschulen gefunden – dort anlegen oder den Namen hier angleichen</span>`
+      }</td></tr>`).join('')}
+    </tbody></table>`;
+  },
+  saveLfkRegeln() {
+    const o = App.lfkRegelnSetzen(document.getElementById('setLfkRegeln')?.value || '');
+    const n = Object.keys(o).length;
+    const feld = document.getElementById('setLfkRegeln'); if (feld) feld.value = App.lfkRegelnText();
+    const stand = document.getElementById('lfkRegelnStand'); if (stand) stand.innerHTML = this._lfkStandHtml();
+    App.toast(n ? n + ' Regeln gespeichert' : 'Standard des Programms wiederhergestellt', 'success');
+  },
   saveFeiertage() {
     const r = App.feiertageZusatzSetzen(document.getElementById('setFeiertageZusatz')?.value || '');
     if (r.fehler.length) App.toast(`Nicht lesbar und nicht gespeichert: „${r.fehler[0]}“${r.fehler.length > 1 ? ' und ' + (r.fehler.length - 1) + ' weitere' : ''} – bitte als „TT.MM. Name“ oder „TT.MM.JJJJ Name“ schreiben.`, 'warning', 9000);
@@ -2483,7 +2504,7 @@ const Views = {
             <p>• <strong>Termin / Kontrolltermin</strong> – ein Tag an einer Schule (oder eine Einsendung) mit vielen Durchsichten; Statuskette angefragt → bestätigt → durchgeführt → nachbereitet. Menü „Termine“ plant ihn, „Durchsicht“ führt ihn durch, „Termin abschließen“ beendet den Tag.</p>
             <p>• <strong>Kampagne</strong> – die Terminserie einer Kontrollrunde (z.B. 2.+3. Ausbildungsjahr im Nov./Dez., Zulassungskontrolle AP Sommer).</p>
             <p>• <strong>Kohorte / Jahrgang</strong> – Abschlussjahrgang (S2027, W2028) bzw. Zwischenprüfung (F2027, H2026); Lehrjahr wird aus dem Ausbildungsbeginn berechnet.</p>
-            <p>• <strong>LFK</strong> – Landesfachklasse: Azubi besucht in höheren Jahren eine andere Schule (Standort für Termin und Anschreiben).</p>
+            <p>• <strong>LFK</strong> – Landesfachklasse: Azubi besucht in höheren Jahren eine andere Schule (Standort für Termin und Anschreiben). Ab welchem Jahr und an welcher Schule, steht unter Einstellungen → Regeln → Landesfachklassen-Regeln: ohne Schule gilt die Angabe aus IBYKUS beim Azubi, mit Schule die dort eingetragene – Baumschule geht ab dem 3. Jahr an die Edith-Stein-Schule Freiburg.</p>
             <p>• <strong>Wiedervorlage (WV)</strong> – offener Vorgang nach einem Mangel mit Frist, Anschreiben (Versandnachweis, Mahnstufe) und Nachweis/Erledigung.</p>
             <p>• <strong>Fremdes Amt</strong> – Azubi eines anderen Regierungspräsidiums, der bei uns mitkontrolliert wird; Ergebnisse gehen per Übergabe an das zuständige Amt.</p>
           </div>

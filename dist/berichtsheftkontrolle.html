@@ -8238,7 +8238,7 @@ const App = {
   // Programmstand: build.sh setzt hier den Zeitpunkt des Builds ein. Zwei
   // Rechner mit verschiedenen Ständen der HTML-Datei sehen sich sonst nie an –
   // die Kennung steht im Zustandsbild und unter Wartung → Verbindung.
-  BUILD: '2026-12-08 07:27 UTC',
+  BUILD: '2026-12-08 12:17 UTC',
   db: null,
   dbFileHandle: null,
   dbLastModified: null,
@@ -17287,6 +17287,10 @@ const App = {
     // Gemüsebau (032/172): 3. AJ | Obstbau (034/174): 2.+3. AJ | Baumschule (033/173): 3. AJ | Stauden (035/175): 3. AJ
     const abAJ = this.lfkRegeln()[frCode];
     if (abAJ && aj >= abAJ) {
+      // Feste Schule der Landesfachklasse je Fachrichtung (z.B. Baumschule →
+      // Edith-Stein-Schule Freiburg) geht der Angabe aus IBYKUS vor
+      const fest = this.lfkSchuleFuer(frCode);
+      if (fest) return { schule: fest.name, isLandesfachklasse: true, lfkFest: true, lfkAngabe: lfk };
       return { schule: lfk, isLandesfachklasse: true };
     }
     return { schule: regulaereSchule, isLandesfachklasse: false };
@@ -17380,16 +17384,104 @@ const App = {
     } catch(e) {}
     return this.LFK_REGELN_STANDARD;
   },
-  lfkRegelnSetzen(text) {
-    // Zeilen "Code;abAJ" (z.B. "034;2"); leer = Standard
-    const o = {};
-    String(text || '').split('\n').map(z => z.trim()).filter(Boolean).forEach(z => {
-      const [code, ab] = z.split(/[;,\t ]+/);
-      const n = parseInt(ab);
-      if (code && n >= 1 && n <= 4) o[code.trim()] = n;
+  // ── Feste Schule der Landesfachklasse je Fachrichtung (Dez. 2026) ──
+  // Bisher kam die Schule allein aus der IBYKUS-Angabe je Azubi
+  // (schueler.landesfachklasse). Zieht eine Landesfachklasse um (Baumschule:
+  // von Offenburg an die Edith-Stein-Schule Freiburg), steht dort noch die alte
+  // Schule. Deshalb: Fachrichtungs-Code → Schule; sie gilt für alle Azubis der
+  // Fachrichtung, die einer Landesfachklasse zugeordnet sind, ab dem Jahr der
+  // Regel. Ohne Eintrag bleibt es bei der IBYKUS-Angabe. Eigene Einstellung
+  // `lfk_schulen` (getrennt von `lfk_regeln`, damit eine von Hand angepasste
+  // Jahres-Tabelle den Standard hier nicht verdeckt); '{}' = bewusst keine.
+  LFK_SCHULEN_STANDARD: { '033': 'Edith-Stein-Schule Freiburg', '173': 'Edith-Stein-Schule Freiburg' },
+  lfkSchulen() {
+    try {
+      const j = this.scalar("SELECT wert FROM einstellungen WHERE schluessel='lfk_schulen'");
+      if (j != null && String(j).trim()) { const o = JSON.parse(j); if (o && typeof o === 'object') return o; }
+    } catch(e) {}
+    return this.LFK_SCHULEN_STANDARD;
+  },
+  // Angabe aus der Regel → Berufsschule der Stammdaten. Der Name aus den
+  // Stammdaten gewinnt, damit die Landesfachklasse in Standortgruppen, Filtern
+  // und Terminen mit den übrigen Klassen dieser Schule zusammenfällt.
+  // Rückgabe { name, id, ort } – id null = nicht in den Stammdaten gefunden.
+  lfkSchuleAufloesen(text) {
+    const t = String(text || '').trim();
+    if (!t) return null;
+    let alle = [];
+    try { alle = this.query("SELECT id, name, ort FROM berufsschulen WHERE name != ''"); } catch(e) {}
+    const norm = v => ' ' + this.suchNorm(v).replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
+    const ziel = norm(t);
+    const treffer = b => ({ name: b.name, id: b.id, ort: b.ort || '' });
+    const exakt = alle.find(b => norm(b.name) === ziel) || alle.find(b => norm(b.name + ' ' + (b.ort || '')) === ziel);
+    if (exakt) return treffer(exakt);
+    // alle Wörter der Angabe stehen in Name + Ort („Edith-Stein-Schule Freiburg“
+    // trifft „Edith-Stein-Schule“ in Freiburg, nicht die gleichnamige anderswo)
+    const fuell = new Set(['schule', 'berufsschule', 'bs', 'die', 'der', 'in']);
+    const woerter = ziel.trim().split(' ').filter(w => w.length >= 2 && !fuell.has(w));
+    if (woerter.length) {
+      const passend = alle.filter(b => { const h = norm(b.name + ' ' + (b.ort || '')); return woerter.every(w => h.includes(w)); })
+        .sort((a, b) => a.name.length - b.name.length);
+      if (passend.length) return treffer(passend[0]);
+    }
+    const id = this.berufsschuleIdZuName(t);
+    const b = id ? alle.find(x => x.id === id) : null;
+    return b ? treffer(b) : { name: t, id: null, ort: '' };
+  },
+  lfkSchuleFuer(frCode) {
+    const angabe = String((this.lfkSchulen() || {})[frCode] || '').trim();
+    return angabe ? this.lfkSchuleAufloesen(angabe) : null;
+  },
+  // Zeilen der Regeltabelle für die Einstellungen: Code;ab Jahr;Schule
+  lfkRegelnText() {
+    const r = this.lfkRegeln(), s = this.lfkSchulen() || {};
+    return Object.entries(r).map(([c, ab]) => `${c};${ab}` + (String(s[c] || '').trim() ? ';' + String(s[c]).trim() : '')).join('\n');
+  },
+  // Wie die Regeln zurzeit wirken (Einstellungen, Hilfe bei der Fehlersuche)
+  lfkRegelnStand() {
+    const r = this.lfkRegeln(), s = this.lfkSchulen() || {};
+    return Object.entries(r).map(([code, ab]) => {
+      let fr = null;
+      try { fr = this.query('SELECT bezeichnung, typ FROM fachrichtungen WHERE code=?', [code])[0] || null; } catch(e) {}
+      const angabe = String(s[code] || '').trim();
+      return { code, ab, fachrichtung: fr ? (fr.typ === 'Fachwerker' ? 'FW ' : '') + fr.bezeichnung : '', angabe, schule: angabe ? this.lfkSchuleAufloesen(angabe) : null };
     });
-    if (Object.keys(o).length) this.run("INSERT OR REPLACE INTO einstellungen (schluessel,wert) VALUES ('lfk_regeln',?)", [JSON.stringify(o)]);
-    else this.run("DELETE FROM einstellungen WHERE schluessel='lfk_regeln'");
+  },
+  // Anzeige der Landesfachklasse eines Azubis: feste Schule der Fachrichtung,
+  // sonst die Angabe aus IBYKUS. '' = keiner Landesfachklasse zugeordnet.
+  lfkText(schueler) {
+    const lfk = String((schueler && schueler.landesfachklasse) || '').trim();
+    if (!lfk) return '';
+    let code = schueler.fr_code || '';
+    if (!code && schueler.fachrichtung_id) { try { code = this.scalar('SELECT code FROM fachrichtungen WHERE id=?', [schueler.fachrichtung_id]) || ''; } catch(e) {} }
+    const ab = code ? this.lfkRegeln()[code] : null;
+    const fest = ab ? this.lfkSchuleFuer(code) : null;
+    if (!fest) return lfk;
+    const gleich = this.suchNorm(fest.name).replace(/[^a-z0-9]/g, '') === this.suchNorm(lfk).replace(/[^a-z0-9]/g, '');
+    return `${fest.name} (ab dem ${ab}. Ausbildungsjahr` + (gleich ? ')' : ` · Angabe in IBYKUS: ${lfk})`);
+  },
+  lfkRegelnSetzen(text) {
+    // Zeilen "Code;abAJ" oder "Code;abAJ;Schule" (z.B. "033;3;Edith-Stein-Schule
+    // Freiburg"); ohne Schule gilt die Angabe aus IBYKUS. Leer = Standard.
+    const o = {}, schulen = {};
+    String(text || '').split('\n').map(z => z.trim()).filter(Boolean).forEach(z => {
+      let teile = z.split(/[;\t]/).map(t => t.trim());
+      if (teile.length < 2) teile = z.split(/[,\s]+/);
+      const code = (teile[0] || '').trim();
+      const n = parseInt(teile[1]);
+      if (!code || !(n >= 1 && n <= 4)) return;
+      o[code] = n;
+      const rest = z.match(/^[^;\t]*[;\t][^;\t]*[;\t](.*)$/);
+      const schule = rest ? rest[1].trim() : '';
+      if (schule) schulen[code] = schule;
+    });
+    if (Object.keys(o).length) {
+      this.run("INSERT OR REPLACE INTO einstellungen (schluessel,wert) VALUES ('lfk_regeln',?)", [JSON.stringify(o)]);
+      this.run("INSERT OR REPLACE INTO einstellungen (schluessel,wert) VALUES ('lfk_schulen',?)", [JSON.stringify(schulen)]);
+    } else {
+      this.run("DELETE FROM einstellungen WHERE schluessel='lfk_regeln'");
+      this.run("DELETE FROM einstellungen WHERE schluessel='lfk_schulen'");
+    }
     return o;
   },
 
@@ -22447,10 +22539,11 @@ const Views = {
 `,
       lfk: `      <!-- Landesfachklassen-Regeln -->
       <div class="card" style="margin-top:16px">
-        <div class="card-header">⇄ Landesfachklassen-Regeln (Fachrichtung → ab Ausbildungsjahr)</div>
-        <div style="font-size:12px;color:var(--clr-text-light);margin-bottom:6px">Je Zeile <code>Fachrichtungs-Code;ab AJ</code> (IBYKUS-Code, z.B. <code>034;2</code> = Obstbau ab dem 2. Jahr an der Landesfachklasse). Leer = Standard des Programms.</div>
-        <textarea class="form-control" id="setLfkRegeln" rows="5" style="font-size:12px;font-family:monospace">${esc(Object.entries(App.lfkRegeln()).map(([c, ab]) => `${c};${ab}`).join('\n'))}</textarea>
-        <div style="margin-top:6px"><button class="btn btn-secondary" onclick="const o=App.lfkRegelnSetzen(document.getElementById('setLfkRegeln').value);App.toast(Object.keys(o).length+' Regeln gespeichert','success')">Regeln speichern</button></div>
+        <div class="card-header">⇄ Landesfachklassen-Regeln (Fachrichtung → ab Ausbildungsjahr → Schule)</div>
+        <div style="font-size:12px;color:var(--clr-text-light);margin-bottom:6px">Je Zeile <code>Fachrichtungs-Code;ab AJ</code> oder <code>Fachrichtungs-Code;ab AJ;Schule</code> (IBYKUS-Code, z.B. <code>034;2</code> = Obstbau ab dem 2. Jahr an der Landesfachklasse). Ohne Schule gilt die Landesfachklasse, die IBYKUS beim Azubi nennt. Mit Schule gehen alle Azubis dieser Fachrichtung, die einer Landesfachklasse zugeordnet sind, ab diesem Jahr an die genannte Schule – z.B. <code>033;3;Edith-Stein-Schule Freiburg</code>. Den Namen so schreiben, wie die Schule unter Stammdaten → Berufsschulen heißt. Leer = Standard des Programms.</div>
+        <textarea class="form-control" id="setLfkRegeln" rows="8" aria-label="Landesfachklassen-Regeln" style="font-size:12px;font-family:monospace">${esc(App.lfkRegelnText())}</textarea>
+        <div style="margin-top:6px"><button class="btn btn-secondary" onclick="Views.saveLfkRegeln()">Regeln speichern</button></div>
+        <div id="lfkRegelnStand" style="margin-top:8px">${Views._lfkStandHtml()}</div>
       </div>
 
 `,
@@ -22875,6 +22968,26 @@ const Views = {
     App.toast(enabled ? 'Statistiken & Jahresbericht aktiviert — Seite neu laden' : 'Statistiken & Jahresbericht deaktiviert', 'success');
   },
 
+  // Landesfachklassen-Regeln: so wirken sie zurzeit (Schule aus den Stammdaten)
+  _lfkStandHtml() {
+    let stand = [];
+    try { stand = App.lfkRegelnStand(); } catch(e) {}
+    if (!stand.length) return '';
+    return `<table class="data-table" data-kein-export style="font-size:12px"><thead><tr><th>Code</th><th>Fachrichtung</th><th>ab</th><th>Schule der Landesfachklasse</th></tr></thead><tbody>
+      ${stand.map(r => `<tr><td>${esc(r.code)}</td><td>${esc(r.fachrichtung || '–')}</td><td>${r.ab}. Jahr</td><td>${
+        !r.schule ? '<span style="color:var(--clr-text-light)">wie in IBYKUS beim Azubi angegeben</span>'
+        : r.schule.id ? `<strong>${esc(r.schule.name)}</strong>${r.schule.ort ? ' · ' + esc(r.schule.ort) : ''}`
+        : `<strong>${esc(r.schule.name)}</strong> <span style="color:var(--clr-red)">⚠ nicht unter Stammdaten → Berufsschulen gefunden – dort anlegen oder den Namen hier angleichen</span>`
+      }</td></tr>`).join('')}
+    </tbody></table>`;
+  },
+  saveLfkRegeln() {
+    const o = App.lfkRegelnSetzen(document.getElementById('setLfkRegeln')?.value || '');
+    const n = Object.keys(o).length;
+    const feld = document.getElementById('setLfkRegeln'); if (feld) feld.value = App.lfkRegelnText();
+    const stand = document.getElementById('lfkRegelnStand'); if (stand) stand.innerHTML = this._lfkStandHtml();
+    App.toast(n ? n + ' Regeln gespeichert' : 'Standard des Programms wiederhergestellt', 'success');
+  },
   saveFeiertage() {
     const r = App.feiertageZusatzSetzen(document.getElementById('setFeiertageZusatz')?.value || '');
     if (r.fehler.length) App.toast(`Nicht lesbar und nicht gespeichert: „${r.fehler[0]}“${r.fehler.length > 1 ? ' und ' + (r.fehler.length - 1) + ' weitere' : ''} – bitte als „TT.MM. Name“ oder „TT.MM.JJJJ Name“ schreiben.`, 'warning', 9000);
@@ -23280,7 +23393,7 @@ const Views = {
             <p>• <strong>Termin / Kontrolltermin</strong> – ein Tag an einer Schule (oder eine Einsendung) mit vielen Durchsichten; Statuskette angefragt → bestätigt → durchgeführt → nachbereitet. Menü „Termine“ plant ihn, „Durchsicht“ führt ihn durch, „Termin abschließen“ beendet den Tag.</p>
             <p>• <strong>Kampagne</strong> – die Terminserie einer Kontrollrunde (z.B. 2.+3. Ausbildungsjahr im Nov./Dez., Zulassungskontrolle AP Sommer).</p>
             <p>• <strong>Kohorte / Jahrgang</strong> – Abschlussjahrgang (S2027, W2028) bzw. Zwischenprüfung (F2027, H2026); Lehrjahr wird aus dem Ausbildungsbeginn berechnet.</p>
-            <p>• <strong>LFK</strong> – Landesfachklasse: Azubi besucht in höheren Jahren eine andere Schule (Standort für Termin und Anschreiben).</p>
+            <p>• <strong>LFK</strong> – Landesfachklasse: Azubi besucht in höheren Jahren eine andere Schule (Standort für Termin und Anschreiben). Ab welchem Jahr und an welcher Schule, steht unter Einstellungen → Regeln → Landesfachklassen-Regeln: ohne Schule gilt die Angabe aus IBYKUS beim Azubi, mit Schule die dort eingetragene – Baumschule geht ab dem 3. Jahr an die Edith-Stein-Schule Freiburg.</p>
             <p>• <strong>Wiedervorlage (WV)</strong> – offener Vorgang nach einem Mangel mit Frist, Anschreiben (Versandnachweis, Mahnstufe) und Nachweis/Erledigung.</p>
             <p>• <strong>Fremdes Amt</strong> – Azubi eines anderen Regierungspräsidiums, der bei uns mitkontrolliert wird; Ergebnisse gehen per Übergabe an das zuständige Amt.</p>
           </div>
@@ -27372,7 +27485,7 @@ const ImportHandler = {
         ${wvCount ? `<span style="padding:3px 8px;background:var(--clr-red-light);border-radius:10px;color:var(--clr-red)">${wvCount} offene WV</span>` : ''}
         <span style="padding:3px 8px;background:${fehlGesamt>=77?'var(--clr-red-light)':'var(--clr-warm)'};border-radius:10px">${fehlGesamt} Fehltage</span>
         ${klasse ? `<span style="padding:3px 8px;background:var(--clr-green-light);border-radius:10px">${esc(klasse.schule)}</span>` : ''}
-        ${s.landesfachklasse ? `<span style="padding:3px 8px;background:var(--clr-purple-light);border-radius:10px;color:var(--clr-purple)">LFK: ${esc(s.landesfachklasse)}</span>` : ''}
+        ${s.landesfachklasse ? `<span style="padding:3px 8px;background:var(--clr-purple-light);border-radius:10px;color:var(--clr-purple)">LFK: ${esc(App.lfkText(s))}</span>` : ''}
         ${betrieb?.email ? `<span style="padding:3px 8px;background:var(--clr-warm);border-radius:10px">${esc(betrieb.email)}</span>` : ''}
       </div>
 
@@ -27448,7 +27561,7 @@ const ImportHandler = {
           <div class="form-group"><label>Zuständiges Amt</label><select class="form-control ibykus-feld" id="mSAmt" disabled>
             <option value="">–</option>${Object.entries(App.AEMTER).map(([code,name])=>`<option value="${code}" ${s.zustaendiges_amt===code?'selected':''}>${code} ${esc(name)}</option>`).join('')}
           </select></div>
-          <div class="form-group"><label>Landesfachklasse</label><input class="form-control ibykus-feld" id="mSLFK" value="${esc(s.landesfachklasse||'')}" placeholder="Gemüse, Obst, Baumschule, Stauden" disabled></div>
+          <div class="form-group"><label>Landesfachklasse</label><input class="form-control ibykus-feld" id="mSLFK" value="${esc(s.landesfachklasse||'')}" placeholder="Gemüse, Obst, Baumschule, Stauden" disabled>${(() => { const t = App.lfkText(s); return t && t !== String(s.landesfachklasse || '').trim() ? `<div style="font-size:12px;color:var(--clr-text-light);margin-top:3px">Es gilt: ${esc(t)} – Regel unter Einstellungen → Regeln</div>` : ''; })()}</div>
           <div class="form-group"><label>BAV-Status</label><input class="form-control ibykus-feld" id="mSBAV" value="${esc(s.bav_status||'')}" placeholder="z.B. BESTAET, BEARB, ENDE" disabled></div>
         </div>
         <div class="form-row">
@@ -28190,7 +28303,11 @@ const PlanungHandler = {
     const allSchueler = App.query(`SELECT s.*, COALESCE(b.name, s.ausbildungsstaette) as betrieb_display FROM schueler s LEFT JOIN betriebe b ON s.betrieb_id=b.id WHERE s.aktiv=1 ORDER BY s.nachname, s.vorname`);
 
     // Filter options – reguläre Schulen + aktuelle LFK-Schulen
-    const lfkSchulen = App.query("SELECT DISTINCT landesfachklasse FROM schueler WHERE aktiv=1 AND landesfachklasse != ''").map(r => r.landesfachklasse);
+    // (bei fester Schule je Fachrichtung – z.B. Baumschule → Edith-Stein-Schule –
+    // diese Schule statt der Angabe aus IBYKUS)
+    const lfkSchulen = App.query(`SELECT DISTINCT s.landesfachklasse, f.code FROM schueler s
+      LEFT JOIN fachrichtungen f ON s.fachrichtung_id=f.id WHERE s.aktiv=1 AND s.landesfachklasse != ''`)
+      .map(r => { const fest = r.code && App.lfkRegeln()[r.code] ? App.lfkSchuleFuer(r.code) : null; return fest ? fest.name : r.landesfachklasse; });
     const schulen = [...new Set([...klassen.map(k => k.schule), ...lfkSchulen])].sort();
     const jahrgaenge = [...new Set(klassen.map(k => k.jg_bez).filter(Boolean))].sort();
     const fachrichtungen = [...new Set(klassen.map(k => (k.fr_typ === 'Fachwerker' ? 'FW: ' : '') + (k.fr_bez || '')).filter(Boolean))].sort();
@@ -41962,7 +42079,7 @@ const AzubiSeite = {
           ${zeile('Klasse an der Schule', App.schulklasseNormal(s.schulklasse))}
           ${zeile('Fachrichtung', k.fr)}
           ${zeile('Jahrgang', k.jg)}
-          ${zeile('Landesfachklasse', s.landesfachklasse)}
+          ${zeile('Landesfachklasse', App.lfkText(s))}
           ${!schule ? '<p class="az-leer">Keine Klasse zugeordnet.</p>' : ''}
           <h3 class="az-h3-abstand">Kontrollstand</h3>
           ${zeile('Ampel', `${k.ampel.icon || ''} ${esc(k.ampel.label || '')}`, { roh: true })}

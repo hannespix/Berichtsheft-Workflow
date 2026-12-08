@@ -857,6 +857,47 @@ console.log('\n══ Fehltage: Summe und Anteil ohne Neuaufbau ══');
   check(errors.length === before, 'Fehltage live ohne Konsolenfehler');
 }
 
+// ── Landesfachklasse Baumschule: feste Schule aus der Regel, Karte in den Einstellungen ──
+console.log('\n══ Landesfachklasse: Baumschule an der Edith-Stein-Schule ══');
+{
+  const before = errors.length;
+  const r = await page.evaluate(() => {
+    const fr = App.query("SELECT id FROM fachrichtungen WHERE code='033'")[0];
+    const jg = App.query('SELECT id, jahr FROM abschlussjahrgaenge ORDER BY jahr')[0];
+    const s = App.query('SELECT id FROM schueler WHERE aktiv=1 ORDER BY id LIMIT 1')[0];
+    if (!fr || !jg || !s) return null;
+    App.run("UPDATE schueler SET fachrichtung_id=?, jahrgang_id=?, landesfachklasse='Offenburg' WHERE id=?", [fr.id, jg.id, s.id]);
+    const z = App.query(`SELECT s.*, f.code as fr_code, bs.name as schule FROM schueler s LEFT JOIN fachrichtungen f ON s.fachrichtung_id=f.id
+      LEFT JOIN klassen k ON s.klasse_id=k.id LEFT JOIN berufsschulen bs ON k.berufsschule_id=bs.id WHERE s.id=?`, [s.id])[0];
+    // Stichtag im letzten Schuljahr vor der Prüfung = 3. Jahr
+    const ak = App.getAktuelleSchule(z, (jg.jahr - 1) + '-11-15');
+    const stand = App.lfkSchuleFuer('033');
+    return { schule: ak.schule, lfk: ak.isLandesfachklasse, fest: !!ak.lfkFest, id: stand && stand.id, text: App.lfkText(z) };
+  });
+  if (r) {
+    check(r.lfk && r.fest && /Edith-Stein/.test(r.schule) && r.id, `Baumschule im 3. Jahr mit IBYKUS-Angabe „Offenburg“ → ${r.schule} (Schule der Stammdaten)`);
+    check(/Edith-Stein/.test(r.text) && /Angabe in IBYKUS: Offenburg/.test(r.text), `Anzeige beim Azubi: ${r.text}`);
+    await page.evaluate(() => { App.uSet('einst_tab', 'regeln'); App.navigate('einstellungen'); });
+    await page.waitForTimeout(400);
+    const k = await page.evaluate(() => {
+      const feld = document.getElementById('setLfkRegeln'), stand = document.getElementById('lfkRegelnStand');
+      return { text: feld ? feld.value : '', zeilen: stand ? stand.querySelectorAll('tbody tr').length : 0, stand: stand ? stand.textContent : '' };
+    });
+    check(/^033;3;Edith-Stein-Schule Freiburg$/m.test(k.text) && /^034;2$/m.test(k.text), 'Einstellungen → Regeln: Tabelle nennt die Schule in der dritten Spalte');
+    check(k.zeilen >= 8 && /Baumschule/.test(k.stand) && /Edith-Stein/.test(k.stand) && !/nicht unter Stammdaten/.test(k.stand) && /wie in IBYKUS beim Azubi angegeben/.test(k.stand),
+      `Stand der Regeln: ${k.zeilen} Zeilen, Schule in den Stammdaten gefunden`);
+    await page.evaluate(() => { document.getElementById('setLfkRegeln').value = '033;3;Gartenbauschule Nirgendwo\n034;2'; Views.saveLfkRegeln(); });
+    await page.waitForTimeout(200);
+    const w = await page.evaluate(() => ({ stand: document.getElementById('lfkRegelnStand').textContent, schule: App.lfkSchuleFuer('033').name }));
+    check(/nicht unter Stammdaten → Berufsschulen gefunden/.test(w.stand) && w.schule === 'Gartenbauschule Nirgendwo', 'Unbekannte Schule: gespeichert, mit Warnung');
+    await page.evaluate(() => { document.getElementById('setLfkRegeln').value = ''; Views.saveLfkRegeln(); });
+    await page.waitForTimeout(200);
+    const z = await page.evaluate(() => document.getElementById('setLfkRegeln').value);
+    check(/^033;3;Edith-Stein-Schule Freiburg$/m.test(z), 'Leere Tabelle gespeichert → Standard des Programms steht wieder da');
+  } else check(true, 'Landesfachklasse (Demo ohne Baumschule – übersprungen)');
+  check(errors.length === before, 'Landesfachklasse ohne Konsolenfehler');
+}
+
 if (errors.length) {
   console.log('\n──── Konsolenfehler ────');
   [...new Set(errors)].forEach(e => console.log('  ' + e));
