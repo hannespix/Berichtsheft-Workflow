@@ -9367,6 +9367,10 @@ const App = {
     // Gemüsebau (032/172): 3. AJ | Obstbau (034/174): 2.+3. AJ | Baumschule (033/173): 3. AJ | Stauden (035/175): 3. AJ
     const abAJ = this.lfkRegeln()[frCode];
     if (abAJ && aj >= abAJ) {
+      // Feste Schule der Landesfachklasse je Fachrichtung (z.B. Baumschule →
+      // Edith-Stein-Schule Freiburg) geht der Angabe aus IBYKUS vor
+      const fest = this.lfkSchuleFuer(frCode);
+      if (fest) return { schule: fest.name, isLandesfachklasse: true, lfkFest: true, lfkAngabe: lfk };
       return { schule: lfk, isLandesfachklasse: true };
     }
     return { schule: regulaereSchule, isLandesfachklasse: false };
@@ -9460,16 +9464,104 @@ const App = {
     } catch(e) {}
     return this.LFK_REGELN_STANDARD;
   },
-  lfkRegelnSetzen(text) {
-    // Zeilen "Code;abAJ" (z.B. "034;2"); leer = Standard
-    const o = {};
-    String(text || '').split('\n').map(z => z.trim()).filter(Boolean).forEach(z => {
-      const [code, ab] = z.split(/[;,\t ]+/);
-      const n = parseInt(ab);
-      if (code && n >= 1 && n <= 4) o[code.trim()] = n;
+  // ── Feste Schule der Landesfachklasse je Fachrichtung (Dez. 2026) ──
+  // Bisher kam die Schule allein aus der IBYKUS-Angabe je Azubi
+  // (schueler.landesfachklasse). Zieht eine Landesfachklasse um (Baumschule:
+  // von Offenburg an die Edith-Stein-Schule Freiburg), steht dort noch die alte
+  // Schule. Deshalb: Fachrichtungs-Code → Schule; sie gilt für alle Azubis der
+  // Fachrichtung, die einer Landesfachklasse zugeordnet sind, ab dem Jahr der
+  // Regel. Ohne Eintrag bleibt es bei der IBYKUS-Angabe. Eigene Einstellung
+  // `lfk_schulen` (getrennt von `lfk_regeln`, damit eine von Hand angepasste
+  // Jahres-Tabelle den Standard hier nicht verdeckt); '{}' = bewusst keine.
+  LFK_SCHULEN_STANDARD: { '033': 'Edith-Stein-Schule Freiburg', '173': 'Edith-Stein-Schule Freiburg' },
+  lfkSchulen() {
+    try {
+      const j = this.scalar("SELECT wert FROM einstellungen WHERE schluessel='lfk_schulen'");
+      if (j != null && String(j).trim()) { const o = JSON.parse(j); if (o && typeof o === 'object') return o; }
+    } catch(e) {}
+    return this.LFK_SCHULEN_STANDARD;
+  },
+  // Angabe aus der Regel → Berufsschule der Stammdaten. Der Name aus den
+  // Stammdaten gewinnt, damit die Landesfachklasse in Standortgruppen, Filtern
+  // und Terminen mit den übrigen Klassen dieser Schule zusammenfällt.
+  // Rückgabe { name, id, ort } – id null = nicht in den Stammdaten gefunden.
+  lfkSchuleAufloesen(text) {
+    const t = String(text || '').trim();
+    if (!t) return null;
+    let alle = [];
+    try { alle = this.query("SELECT id, name, ort FROM berufsschulen WHERE name != ''"); } catch(e) {}
+    const norm = v => ' ' + this.suchNorm(v).replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
+    const ziel = norm(t);
+    const treffer = b => ({ name: b.name, id: b.id, ort: b.ort || '' });
+    const exakt = alle.find(b => norm(b.name) === ziel) || alle.find(b => norm(b.name + ' ' + (b.ort || '')) === ziel);
+    if (exakt) return treffer(exakt);
+    // alle Wörter der Angabe stehen in Name + Ort („Edith-Stein-Schule Freiburg“
+    // trifft „Edith-Stein-Schule“ in Freiburg, nicht die gleichnamige anderswo)
+    const fuell = new Set(['schule', 'berufsschule', 'bs', 'die', 'der', 'in']);
+    const woerter = ziel.trim().split(' ').filter(w => w.length >= 2 && !fuell.has(w));
+    if (woerter.length) {
+      const passend = alle.filter(b => { const h = norm(b.name + ' ' + (b.ort || '')); return woerter.every(w => h.includes(w)); })
+        .sort((a, b) => a.name.length - b.name.length);
+      if (passend.length) return treffer(passend[0]);
+    }
+    const id = this.berufsschuleIdZuName(t);
+    const b = id ? alle.find(x => x.id === id) : null;
+    return b ? treffer(b) : { name: t, id: null, ort: '' };
+  },
+  lfkSchuleFuer(frCode) {
+    const angabe = String((this.lfkSchulen() || {})[frCode] || '').trim();
+    return angabe ? this.lfkSchuleAufloesen(angabe) : null;
+  },
+  // Zeilen der Regeltabelle für die Einstellungen: Code;ab Jahr;Schule
+  lfkRegelnText() {
+    const r = this.lfkRegeln(), s = this.lfkSchulen() || {};
+    return Object.entries(r).map(([c, ab]) => `${c};${ab}` + (String(s[c] || '').trim() ? ';' + String(s[c]).trim() : '')).join('\n');
+  },
+  // Wie die Regeln zurzeit wirken (Einstellungen, Hilfe bei der Fehlersuche)
+  lfkRegelnStand() {
+    const r = this.lfkRegeln(), s = this.lfkSchulen() || {};
+    return Object.entries(r).map(([code, ab]) => {
+      let fr = null;
+      try { fr = this.query('SELECT bezeichnung, typ FROM fachrichtungen WHERE code=?', [code])[0] || null; } catch(e) {}
+      const angabe = String(s[code] || '').trim();
+      return { code, ab, fachrichtung: fr ? (fr.typ === 'Fachwerker' ? 'FW ' : '') + fr.bezeichnung : '', angabe, schule: angabe ? this.lfkSchuleAufloesen(angabe) : null };
     });
-    if (Object.keys(o).length) this.run("INSERT OR REPLACE INTO einstellungen (schluessel,wert) VALUES ('lfk_regeln',?)", [JSON.stringify(o)]);
-    else this.run("DELETE FROM einstellungen WHERE schluessel='lfk_regeln'");
+  },
+  // Anzeige der Landesfachklasse eines Azubis: feste Schule der Fachrichtung,
+  // sonst die Angabe aus IBYKUS. '' = keiner Landesfachklasse zugeordnet.
+  lfkText(schueler) {
+    const lfk = String((schueler && schueler.landesfachklasse) || '').trim();
+    if (!lfk) return '';
+    let code = schueler.fr_code || '';
+    if (!code && schueler.fachrichtung_id) { try { code = this.scalar('SELECT code FROM fachrichtungen WHERE id=?', [schueler.fachrichtung_id]) || ''; } catch(e) {} }
+    const ab = code ? this.lfkRegeln()[code] : null;
+    const fest = ab ? this.lfkSchuleFuer(code) : null;
+    if (!fest) return lfk;
+    const gleich = this.suchNorm(fest.name).replace(/[^a-z0-9]/g, '') === this.suchNorm(lfk).replace(/[^a-z0-9]/g, '');
+    return `${fest.name} (ab dem ${ab}. Ausbildungsjahr` + (gleich ? ')' : ` · Angabe in IBYKUS: ${lfk})`);
+  },
+  lfkRegelnSetzen(text) {
+    // Zeilen "Code;abAJ" oder "Code;abAJ;Schule" (z.B. "033;3;Edith-Stein-Schule
+    // Freiburg"); ohne Schule gilt die Angabe aus IBYKUS. Leer = Standard.
+    const o = {}, schulen = {};
+    String(text || '').split('\n').map(z => z.trim()).filter(Boolean).forEach(z => {
+      let teile = z.split(/[;\t]/).map(t => t.trim());
+      if (teile.length < 2) teile = z.split(/[,\s]+/);
+      const code = (teile[0] || '').trim();
+      const n = parseInt(teile[1]);
+      if (!code || !(n >= 1 && n <= 4)) return;
+      o[code] = n;
+      const rest = z.match(/^[^;\t]*[;\t][^;\t]*[;\t](.*)$/);
+      const schule = rest ? rest[1].trim() : '';
+      if (schule) schulen[code] = schule;
+    });
+    if (Object.keys(o).length) {
+      this.run("INSERT OR REPLACE INTO einstellungen (schluessel,wert) VALUES ('lfk_regeln',?)", [JSON.stringify(o)]);
+      this.run("INSERT OR REPLACE INTO einstellungen (schluessel,wert) VALUES ('lfk_schulen',?)", [JSON.stringify(schulen)]);
+    } else {
+      this.run("DELETE FROM einstellungen WHERE schluessel='lfk_regeln'");
+      this.run("DELETE FROM einstellungen WHERE schluessel='lfk_schulen'");
+    }
     return o;
   },
 

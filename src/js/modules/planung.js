@@ -204,7 +204,11 @@ const PlanungHandler = {
     const allSchueler = App.query(`SELECT s.*, COALESCE(b.name, s.ausbildungsstaette) as betrieb_display FROM schueler s LEFT JOIN betriebe b ON s.betrieb_id=b.id WHERE s.aktiv=1 ORDER BY s.nachname, s.vorname`);
 
     // Filter options – reguläre Schulen + aktuelle LFK-Schulen
-    const lfkSchulen = App.query("SELECT DISTINCT landesfachklasse FROM schueler WHERE aktiv=1 AND landesfachklasse != ''").map(r => r.landesfachklasse);
+    // (bei fester Schule je Fachrichtung – z.B. Baumschule → Edith-Stein-Schule –
+    // diese Schule statt der Angabe aus IBYKUS)
+    const lfkSchulen = App.query(`SELECT DISTINCT s.landesfachklasse, f.code FROM schueler s
+      LEFT JOIN fachrichtungen f ON s.fachrichtung_id=f.id WHERE s.aktiv=1 AND s.landesfachklasse != ''`)
+      .map(r => { const fest = r.code && App.lfkRegeln()[r.code] ? App.lfkSchuleFuer(r.code) : null; return fest ? fest.name : r.landesfachklasse; });
     const schulen = [...new Set([...klassen.map(k => k.schule), ...lfkSchulen])].sort();
     const jahrgaenge = [...new Set(klassen.map(k => k.jg_bez).filter(Boolean))].sort();
     const fachrichtungen = [...new Set(klassen.map(k => (k.fr_typ === 'Fachwerker' ? 'FW: ' : '') + (k.fr_bez || '')).filter(Boolean))].sort();

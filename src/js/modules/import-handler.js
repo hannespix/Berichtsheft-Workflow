@@ -1113,7 +1113,7 @@ const ImportHandler = {
         ${wvCount ? `<span style="padding:3px 8px;background:var(--clr-red-light);border-radius:10px;color:var(--clr-red)">${wvCount} offene WV</span>` : ''}
         <span style="padding:3px 8px;background:${fehlGesamt>=77?'var(--clr-red-light)':'var(--clr-warm)'};border-radius:10px">${fehlGesamt} Fehltage</span>
         ${klasse ? `<span style="padding:3px 8px;background:var(--clr-green-light);border-radius:10px">${esc(klasse.schule)}</span>` : ''}
-        ${s.landesfachklasse ? `<span style="padding:3px 8px;background:var(--clr-purple-light);border-radius:10px;color:var(--clr-purple)">LFK: ${esc(s.landesfachklasse)}</span>` : ''}
+        ${s.landesfachklasse ? `<span style="padding:3px 8px;background:var(--clr-purple-light);border-radius:10px;color:var(--clr-purple)">LFK: ${esc(App.lfkText(s))}</span>` : ''}
         ${betrieb?.email ? `<span style="padding:3px 8px;background:var(--clr-warm);border-radius:10px">${esc(betrieb.email)}</span>` : ''}
       </div>
 
@@ -1189,7 +1189,7 @@ const ImportHandler = {
           <div class="form-group"><label>Zuständiges Amt</label><select class="form-control ibykus-feld" id="mSAmt" disabled>
             <option value="">–</option>${Object.entries(App.AEMTER).map(([code,name])=>`<option value="${code}" ${s.zustaendiges_amt===code?'selected':''}>${code} ${esc(name)}</option>`).join('')}
           </select></div>
-          <div class="form-group"><label>Landesfachklasse</label><input class="form-control ibykus-feld" id="mSLFK" value="${esc(s.landesfachklasse||'')}" placeholder="Gemüse, Obst, Baumschule, Stauden" disabled></div>
+          <div class="form-group"><label>Landesfachklasse</label><input class="form-control ibykus-feld" id="mSLFK" value="${esc(s.landesfachklasse||'')}" placeholder="Gemüse, Obst, Baumschule, Stauden" disabled>${(() => { const t = App.lfkText(s); return t && t !== String(s.landesfachklasse || '').trim() ? `<div style="font-size:12px;color:var(--clr-text-light);margin-top:3px">Es gilt: ${esc(t)} – Regel unter Einstellungen → Regeln</div>` : ''; })()}</div>
           <div class="form-group"><label>BAV-Status</label><input class="form-control ibykus-feld" id="mSBAV" value="${esc(s.bav_status||'')}" placeholder="z.B. BESTAET, BEARB, ENDE" disabled></div>
         </div>
         <div class="form-row">
