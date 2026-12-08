@@ -101,7 +101,7 @@ const Workflows = {
     return n.slice(0, -1).map(x => x + '.').join(', ') + ` und ${n[n.length - 1]}. Lehrjahr`;
   },
   _eLbl: { in_ordnung: 'In Ordnung', nachholung_naechste_durchsicht: 'Nachholung bei nächster Durchsicht', sachberichte_wetter_email: 'Erfahrungsberichte/Wetter per E-Mail nachreichen', berichte_bis_termin_email: 'Berichte per E-Mail nachreichen', persoenliche_vorlage_rp: 'Persönliche Vorlage im RP', post_an_rp: 'Vorlage per Post im RP' },
-  _codeLabels: { A: 'Unterschrift Azubi fehlt', B: 'Unterschrift Ausbilder fehlt', C: 'Berufsschulthemen fehlen', D: 'Wetteraufzeichnungen fehlen', E: 'Inhaltlich lückenhaft', F: 'Berichte fehlen komplett', G: 'Datum/KW falsch', H: 'Fehltage', I: 'Sonstiges (Hinweis)' },
+  _codeLabels: { A: 'Unterschrift Azubi fehlt', B: 'Unterschrift Ausbilder fehlt', C: 'Berufsschul-/ÜBA-Themen fehlen', D: 'Wetteraufzeichnungen fehlen', E: 'Inhaltlich lückenhaft', F: 'Berichte fehlen komplett', G: 'Datum/KW falsch', H: 'Fehltage', I: 'Sonstiges (Hinweis)' },
 
   // Gruppen (Fachrichtung + AJ) und Namensliste je Klasse für die Schul-Mails
   _gruppenUndListe(t) {
@@ -969,7 +969,7 @@ const Workflows = {
   // Nur zur Unterstützung – keine Rücksendung, nichts kommt zurück ins Tool.
   CHECKLISTE_PRUEFPUNKTE: [
     'Für jeden Arbeitstag ein Tagesbericht, Tätigkeiten vollständig',
-    'Berufsschulthemen eingetragen',
+    'Berufsschul- und ÜBA-Themen eingetragen',
     'Wetterbeobachtungen eingetragen',
     'Datum und Kalenderwoche richtig',
     'Jede Woche von der/dem Auszubildenden unterschrieben',

@@ -9098,7 +9098,7 @@ const App = {
 
   // ── Zulassung zur Abschlussprüfung, § 43 Abs. 1 Nr. 2 BBiG ──
   // Zulassungsrelevant sind Mängel an den Tagesberichten und den
-  // Unterschriften: A/B (Unterschriften), C (Berufsschulthemen, BIBB-
+  // Unterschriften: A/B (Unterschriften), C (Berufsschul-/ÜBA-Themen, BIBB-
   // Empfehlung 2020 Nr. 4), D (Wetterbeobachtungen), E/F (Inhalt, Fehlen),
   // G (KW/Datum). Wetterbeobachtungen sind für ALLE Auszubildenden Pflicht
   // (Vorgabe der Sachbearbeitung, Nov. 2026) – vorher zählte D nur mit
@@ -10772,11 +10772,18 @@ const App = {
   HINWEISE_CODES: {
     A: 'Unterschriften des/der Auszubildenden nachholen',
     B: 'Unterschriften des Ausbilders / der Ausbilderin nachholen',
-    C: 'Berufsschulthemen nachtragen',
+    C: 'Berufsschul-/ÜBA-Themen nachtragen',
     D: 'Wetterangaben nachtragen',
     E: 'Lückenhafte Tagesberichte vervollständigen',
     F: 'Fehlende Tagesberichte nachholen',
     G: 'Datum / Kalenderwoche berichtigen',
+  },
+  // Frühere Wortlaute der Code-Sätze – nur zum Erkennen: sie gelten weiter als
+  // automatische Zeile und werden beim nächsten Nachziehen durch die aktuelle
+  // Fassung ersetzt (Dez. 2026: Code C gilt auch für Themen der
+  // überbetrieblichen Ausbildung, vorher „Berufsschulthemen nachtragen“)
+  HINWEISE_CODES_ALT: {
+    C: ['Berufsschulthemen nachtragen'],
   },
   // Feste Reihenfolge der automatischen Zeilen am Ende der Bemerkung
   HINWEISE_REIHENFOLGE: ['p_1_1_ausbildungsplan', 'p_1_1_gefuehrt', 'p_1_1_unterschrift', 'p_1_4_auszubildende', 'p_1_5_bescheinigungen', 'p_1_5_gefuehrt', 'f_1_6_ausbildungsbetrieb', 'A', 'B', 'C', 'D', 'E', 'F', 'G'],
@@ -10786,7 +10793,7 @@ const App = {
   // Alle Sätze, an denen eine automatische Zeile zu `key` erkannt wird:
   // die aktuellen kurzen Fassungen (je Zustand) und die früheren langen
   autoHinweisStaemme(key) {
-    if (this.HINWEISE_CODES[key]) return [this.HINWEISE_CODES[key]];
+    if (this.HINWEISE_CODES[key]) return [this.HINWEISE_CODES[key], ...((this.HINWEISE_CODES_ALT || {})[key] || [])];
     return [...Object.values(this.HINWEISE_KURZ[key] || {}), ...(this.HINWEISE_ALT[key] || [])];
   },
   // Unterpunkt → Hauptpunkt. Fehlt der Hauptpunkt („nein“ / „nicht vorhanden“),
@@ -11004,7 +11011,7 @@ im Rahmen der Berufsausbildung zum/zur {fachrichtung} findet am {datum} an der {
 Bitte stellen Sie sicher, dass Ihr Auszubildender/Ihre Auszubildende das Berichtsheft vollständig und ordnungsgemäß geführt zur Durchsicht mitbringt.
 
 Folgende Unterlagen werden geprüft:
-- Tagesberichte (Teil 2.1, lückenlos geführt, mit Kalenderwoche, Datum und Berufsschulthemen)
+- Tagesberichte (Teil 2.1, lückenlos geführt, mit Kalenderwoche, Datum sowie Berufsschul- und ÜBA-Themen)
 - Unterschriften des Auszubildenden und des Ausbilders/der Ausbilderin mit Datum
 - Individueller Ausbildungsplan (ausgefüllt, unterschrieben und laufend geführt)
 - Bescheinigungen über die überbetriebliche Ausbildung
@@ -11030,7 +11037,7 @@ am {datum} findet an der {schule}{schule_ort} die Durchsicht der Berichtshefte (
 Bitte bringen Sie Ihr Berichtsheft an diesem Tag vollständig geführt und mit allen erforderlichen Unterschriften mit.
 
 Geprüft werden:
-- Tagesberichte (Teil 2.1, lückenlos geführt, mit Kalenderwoche, Datum und Berufsschulthemen)
+- Tagesberichte (Teil 2.1, lückenlos geführt, mit Kalenderwoche, Datum sowie Berufsschul- und ÜBA-Themen)
 - Ihre Unterschrift und die Ihrer Ausbilderin/Ihres Ausbilders mit Datum
 - Individueller Ausbildungsplan (ausgefüllt, unterschrieben und laufend geführt)
 - Bescheinigungen über die überbetriebliche Ausbildung
@@ -11058,7 +11065,7 @@ Folgende Ihrer Auszubildenden sind betroffen:
 
 Bitte stellen Sie sicher, dass die Berichtshefte vollständig geführt, mit allen erforderlichen Unterschriften versehen und am Kontrolltag in der Berufsschule vorliegen.
 
-Geprüft werden: Tagesberichte (lückenlos, mit Berufsschulthemen), Wetterbeobachtungen, Unterschriften mit Datum, individueller Ausbildungsplan, ÜBA-Bescheinigungen – bei Zusatzvereinbarung auch Erfahrungsberichte und Pflanze der Woche.
+Geprüft werden: Tagesberichte (lückenlos, mit Berufsschul- und ÜBA-Themen), Wetterbeobachtungen, Unterschriften mit Datum, individueller Ausbildungsplan, ÜBA-Bescheinigungen – bei Zusatzvereinbarung auch Erfahrungsberichte und Pflanze der Woche.
 
 {digital_hinweis}
 
@@ -11109,7 +11116,7 @@ am {datum} findet an der {schule}{schule_ort} die Durchsicht der Berichtshefte (
 
 Bitte bringen Sie Ihr Berichtsheft an diesem Tag vollständig geführt und mit allen erforderlichen Unterschriften mit.
 
-Geprüft werden: Tagesberichte (lückenlos, mit Berufsschulthemen), Wetterbeobachtungen, Unterschriften mit Datum, individueller Ausbildungsplan, ÜBA-Bescheinigungen – bei Zusatzvereinbarung auch Erfahrungsberichte und Pflanze der Woche.
+Geprüft werden: Tagesberichte (lückenlos, mit Berufsschul- und ÜBA-Themen), Wetterbeobachtungen, Unterschriften mit Datum, individueller Ausbildungsplan, ÜBA-Bescheinigungen – bei Zusatzvereinbarung auch Erfahrungsberichte und Pflanze der Woche.
 
 {digital_hinweis}
 

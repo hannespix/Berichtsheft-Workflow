@@ -347,7 +347,7 @@ const BerichteHandler = {
       .forEach(r => r.maengel_codes.split(',').filter(Boolean).forEach(c => { if (c !== 'H') codeCount[c] = (codeCount[c] || 0) + 1; }));
     D.sortedCodes = Object.entries(codeCount).sort((a, b) => b[1] - a[1]);
     D.totalCodeEntries = D.sortedCodes.reduce((sum, [, c]) => sum + c, 0);
-    D.codeLabels = { A: 'Unterschrift Azubi', B: 'Unterschrift Ausbilder', C: 'BS-Themen', D: 'Wetter', E: 'Inhaltlich lückenhaft', F: 'Berichte fehlen', G: 'Datum/KW', H: 'Fehltage', I: 'Sonstiges' };
+    D.codeLabels = { A: 'Unterschrift Azubi', B: 'Unterschrift Ausbilder', C: 'BS-/ÜBA-Themen', D: 'Wetter', E: 'Inhaltlich lückenhaft', F: 'Berichte fehlen', G: 'Datum/KW', H: 'Fehltage', I: 'Sonstiges' };
     D.schoolStats = this.statistikGruppe('schule_gesamt', { von, bis }).map(r => ({ schule: r.schule, ort: r.ort, total: r.gesamt, ok: r.ok, mangel: r.mangelhaft, offen: r.unkontrolliert }));
     D.frStats = this.statistikGruppe('fachrichtung', { von, bis }).map(r => ({ fachrichtung: r.fachrichtung, total: r.gesamt, ok: r.ok, mangel: r.mangelhaft }));
     D.betriebRank = App.query(`SELECT

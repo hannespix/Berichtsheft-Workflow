@@ -1978,7 +1978,7 @@ const KontrolleHandler = {
     const codes = [
       { code: 'A', label: 'Unterschrift Azubi' },
       { code: 'B', label: 'Unterschrift Ausbilder' },
-      { code: 'C', label: 'Berufsschulthemen' },
+      { code: 'C', label: 'Berufsschul-/ÜBA-Themen' },
       { code: 'D', label: 'Wetter' },
       { code: 'E', label: 'Inhaltlich lückenhaft' },
       { code: 'F', label: 'Komplette Berichte fehlen' },
@@ -2095,7 +2095,7 @@ const KontrolleHandler = {
     const kwLegendHtml = `<div class="kw-legend${legendHidden?' hidden':''}" id="kwLegendBar" role="region" aria-label="Mängelcodes und Tastenkürzel">
       <span class="leg-item"><kbd>A</kbd>Unterschr. Azubi</span>
       <span class="leg-item"><kbd>B</kbd>Unterschr. Ausbilder</span>
-      <span class="leg-item"><kbd>C</kbd>BS-Themen</span>
+      <span class="leg-item"><kbd>C</kbd>BS-/ÜBA-Themen</span>
       <span class="leg-item" title="Wetterbeobachtungen – für alle Auszubildenden Pflicht (Zulassungsmangel)"><kbd>D</kbd>Wetter</span>
       <span class="leg-item"><kbd>E</kbd>Lückenhaft</span>
       <span class="leg-item"><kbd>F</kbd>Berichte fehlen</span>
@@ -2345,7 +2345,7 @@ const KontrolleHandler = {
           <input type="text" id="keHeftNotiz" class="form-control" maxlength="${App.HEFT_NOTIZ_MAX}" value="${esc(ke.heft_notiz || '')}" placeholder="Notiz für die Übersicht (intern)" autocomplete="off" onchange="KontrolleHandler.saveField('heft_notiz', this.value)" aria-label="Notiz für die Übersicht – intern, steht nicht auf dem Bogen" title="Kurze interne Notiz, erscheint in der Übersicht des Termins – nicht auf dem Bogen, nicht an den Betrieb">
         </div>
         <div class="heft-pdf">
-          <button type="button" class="btn btn-sm btn-secondary" onclick="HeftPdf.waehlen()" title="Per E-Mail eingesandtes Berichtsheft (PDF) automatisch prüfen: Tagesberichte, Wetter, Berufsschulthemen und Krankheitstage je Woche. Die Datei lässt sich auch einfach ins Fenster ziehen.">▤ Berichtsheft-PDF prüfen …</button>
+          <button type="button" class="btn btn-sm btn-secondary" onclick="HeftPdf.waehlen()" title="Per E-Mail eingesandtes Berichtsheft (PDF) automatisch prüfen: Tagesberichte, Wetter, Berufsschul-/ÜBA-Themen und Krankheitstage je Woche. Die Datei lässt sich auch einfach ins Fenster ziehen.">▤ Berichtsheft-PDF prüfen …</button>
           <span class="hp-leise">oder die PDF ins Fenster ziehen</span>
         </div>
       </div>
@@ -2956,7 +2956,7 @@ const KontrolleHandler = {
   editKW(keId, aj, kw, cellEl) {
     // Full modal fallback (opened via Space key or click)
     const codes = ['A','B','C','D','E','F','G','H','I'];
-    const labels = ['Unterschrift Azubi','Unterschrift Ausbilder','Berufsschulthemen','Wetter','Inhaltlich lückenhaft','Komplette Berichte fehlen','Datum/KW','Fehltage','Sonstiges'];
+    const labels = ['Unterschrift Azubi','Unterschrift Ausbilder','Berufsschul-/ÜBA-Themen','Wetter','Inhaltlich lückenhaft','Komplette Berichte fehlen','Datum/KW','Fehltage','Sonstiges'];
 
     const s = this.currentSchuelerList[this.currentIndex];
     const sid = cellEl?.dataset?.sid ? parseInt(cellEl.dataset.sid) : (s ? s.id : null);

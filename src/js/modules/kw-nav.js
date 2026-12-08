@@ -1,6 +1,6 @@
 const KWNav = {
   CODES: ['A','B','C','D','E','F','G','H','I'],
-  CODE_LABELS: {A:'Unterschr. Azubi',B:'Unterschr. Ausbilder',C:'BS-Themen',D:'Wetter',E:'Lückenhaft',F:'Berichte fehlen',G:'Datum/KW',H:'Fehltage',I:'Sonstiges'},
+  CODE_LABELS: {A:'Unterschr. Azubi',B:'Unterschr. Ausbilder',C:'BS-/ÜBA-Themen',D:'Wetter',E:'Lückenhaft',F:'Berichte fehlen',G:'Datum/KW',H:'Fehltage',I:'Sonstiges'},
   activePopover: null,
   _selectedCells: new Set(),
   _anchorCell: null,

@@ -431,6 +431,21 @@ console.log('\n══ Automatische Bemerkung: fehlende Pflichtteile und Mängel-
   check(App.HINWEISE_CODES.F === 'Fehlende Tagesberichte nachholen' && /Auszubildenden nachholen/.test(App.HINWEISE_CODES.A) && /Ausbilders/.test(App.HINWEISE_CODES.B) && ['C', 'D', 'E', 'G'].every(c => App.HINWEISE_CODES[c]) && !App.HINWEISE_CODES.H && !App.HINWEISE_CODES.I, 'Texte je Mängel-Code A–G (H Fehltage und I Sonstiges ohne Satz)');
   // Reine Textlogik
   check(App.autoHinweisPflicht('p_1_1_ausbildungsplan', 'nein') === F11 && App.autoHinweisPflicht('p_1_1_ausbildungsplan', 'nicht_vorhanden') === F11 && App.autoHinweisPflicht('p_1_1_ausbildungsplan', 'ja') === null && App.autoHinweisPflicht('p_1_1_gefuehrt', 'nein') === G11, '„nein“ und „nicht vorhanden“ ergeben den Satz, „ja“ keinen');
+  // Code C gilt auch für die überbetriebliche Ausbildung (Dez. 2026): neuer
+  // Wortlaut, der frühere Satz wird weiter als automatische Zeile erkannt
+  {
+    const C_NEU = 'Berufsschul-/ÜBA-Themen nachtragen', C_ALT = 'Berufsschulthemen nachtragen';
+    check(App.HINWEISE_CODES.C === C_NEU && App.autoHinweisStamm('C') === C_NEU && App.autoHinweisStaemme('C').join('|') === C_NEU + '|' + C_ALT, 'Autotext zu Code C: „Berufsschul-/ÜBA-Themen nachtragen“, alter Wortlaut bleibt erkennbar');
+    check(App._autoZeileKey(C_NEU + ' (1 Woche: AJ 2: KW 40)') === 'C' && App._autoZeileKey(C_ALT + ' (1 Woche: AJ 2: KW 40)') === 'C' && App._autoZeileKey(C_ALT) === 'C' && App._autoZeileKey(C_ALT + ' und mehr') === null, 'Alte und neue Zeile gelten als automatisch, ein von Hand ergänzter Satz nicht');
+    check(App.bemerkungMitAutoZeilen('Notiz\n' + C_ALT + ' (1 Woche: AJ 2: KW 40)', { C: C_NEU + ' (2 Wochen: AJ 2: KW 40, 41)' }) === 'Notiz\n' + C_NEU + ' (2 Wochen: AJ 2: KW 40, 41)', 'Beim Nachziehen ersetzt die neue Fassung die alte – keine doppelte Zeile');
+    check(App.bemerkungMitAutoZeilen('Notiz\n' + C_ALT + ' (1 Woche: AJ 2: KW 40)', { C: null }) === 'Notiz', 'Code entfernt: auch die alte Zeile verschwindet');
+    check(App.hinweisCodeZeile([{ ausbildungsjahr: 2, kalenderwoche: 40, maengel_codes: 'C' }], 'C').startsWith(C_NEU + ' ('), 'Zeile mit Wochen nutzt den neuen Wortlaut (Bemerkung und Schreiben an den Betrieb)');
+    const K = read('src/js/modules/kontrolle.js'), W = read('src/js/modules/workflows.js'), P = read('src/js/modules/pdf-export.js'), V = read('src/js/modules/views.js');
+    check(/\{ code: 'C', label: 'Berufsschul-\/ÜBA-Themen' \}/.test(K) && /'Unterschrift Ausbilder','Berufsschul-\/ÜBA-Themen','Wetter'/.test(K), 'Kürzel-Leiste und KW-Fenster: C = Berufsschul-/ÜBA-Themen');
+    check(/C: 'Berufsschul-\/ÜBA-Themen fehlen'/.test(W) && /'Berufsschul- und ÜBA-Themen eingetragen'/.test(W) && /C:'Berufsschul-\/ÜBA-Themen'/.test(P), 'Schreiben, Checkliste und Legende des Bogens nennen beides');
+    check(/<strong>C<\/strong><span>Berufsschulthemen oder Themen der überbetrieblichen Ausbildung \(ÜBA\) fehlen/.test(V), 'Hilfe erklärt Code C für Berufsschule und ÜBA');
+    check(![K, W, P].some(x => /'Berufsschulthemen/.test(x)), 'Keine alte Beschriftung mehr in Durchsicht, Schreiben und Bogen');
+  }
   const t1 = App.bemerkungMitAutoZeilen('Eigener Text', { p_1_5_bescheinigungen: F15 });
   const t2 = App.bemerkungMitAutoZeilen(t1, { p_1_1_ausbildungsplan: F11 });
   check(t2 === 'Eigener Text\n' + F11 + '\n' + F15, 'Automatische Zeilen stehen hinter dem eigenen Text in fester Reihenfolge (1.1 vor 1.5)');
