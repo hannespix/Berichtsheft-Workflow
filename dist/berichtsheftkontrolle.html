@@ -8238,7 +8238,7 @@ const App = {
   // Programmstand: build.sh setzt hier den Zeitpunkt des Builds ein. Zwei
   // Rechner mit verschiedenen Ständen der HTML-Datei sehen sich sonst nie an –
   // die Kennung steht im Zustandsbild und unter Wartung → Verbindung.
-  BUILD: '2026-12-07 13:58 UTC',
+  BUILD: '2026-12-08 07:27 UTC',
   db: null,
   dbFileHandle: null,
   dbLastModified: null,
@@ -17018,7 +17018,7 @@ const App = {
 
   // ── Zulassung zur Abschlussprüfung, § 43 Abs. 1 Nr. 2 BBiG ──
   // Zulassungsrelevant sind Mängel an den Tagesberichten und den
-  // Unterschriften: A/B (Unterschriften), C (Berufsschulthemen, BIBB-
+  // Unterschriften: A/B (Unterschriften), C (Berufsschul-/ÜBA-Themen, BIBB-
   // Empfehlung 2020 Nr. 4), D (Wetterbeobachtungen), E/F (Inhalt, Fehlen),
   // G (KW/Datum). Wetterbeobachtungen sind für ALLE Auszubildenden Pflicht
   // (Vorgabe der Sachbearbeitung, Nov. 2026) – vorher zählte D nur mit
@@ -18692,11 +18692,18 @@ const App = {
   HINWEISE_CODES: {
     A: 'Unterschriften des/der Auszubildenden nachholen',
     B: 'Unterschriften des Ausbilders / der Ausbilderin nachholen',
-    C: 'Berufsschulthemen nachtragen',
+    C: 'Berufsschul-/ÜBA-Themen nachtragen',
     D: 'Wetterangaben nachtragen',
     E: 'Lückenhafte Tagesberichte vervollständigen',
     F: 'Fehlende Tagesberichte nachholen',
     G: 'Datum / Kalenderwoche berichtigen',
+  },
+  // Frühere Wortlaute der Code-Sätze – nur zum Erkennen: sie gelten weiter als
+  // automatische Zeile und werden beim nächsten Nachziehen durch die aktuelle
+  // Fassung ersetzt (Dez. 2026: Code C gilt auch für Themen der
+  // überbetrieblichen Ausbildung, vorher „Berufsschulthemen nachtragen“)
+  HINWEISE_CODES_ALT: {
+    C: ['Berufsschulthemen nachtragen'],
   },
   // Feste Reihenfolge der automatischen Zeilen am Ende der Bemerkung
   HINWEISE_REIHENFOLGE: ['p_1_1_ausbildungsplan', 'p_1_1_gefuehrt', 'p_1_1_unterschrift', 'p_1_4_auszubildende', 'p_1_5_bescheinigungen', 'p_1_5_gefuehrt', 'f_1_6_ausbildungsbetrieb', 'A', 'B', 'C', 'D', 'E', 'F', 'G'],
@@ -18706,7 +18713,7 @@ const App = {
   // Alle Sätze, an denen eine automatische Zeile zu `key` erkannt wird:
   // die aktuellen kurzen Fassungen (je Zustand) und die früheren langen
   autoHinweisStaemme(key) {
-    if (this.HINWEISE_CODES[key]) return [this.HINWEISE_CODES[key]];
+    if (this.HINWEISE_CODES[key]) return [this.HINWEISE_CODES[key], ...((this.HINWEISE_CODES_ALT || {})[key] || [])];
     return [...Object.values(this.HINWEISE_KURZ[key] || {}), ...(this.HINWEISE_ALT[key] || [])];
   },
   // Unterpunkt → Hauptpunkt. Fehlt der Hauptpunkt („nein“ / „nicht vorhanden“),
@@ -18924,7 +18931,7 @@ im Rahmen der Berufsausbildung zum/zur {fachrichtung} findet am {datum} an der {
 Bitte stellen Sie sicher, dass Ihr Auszubildender/Ihre Auszubildende das Berichtsheft vollständig und ordnungsgemäß geführt zur Durchsicht mitbringt.
 
 Folgende Unterlagen werden geprüft:
-- Tagesberichte (Teil 2.1, lückenlos geführt, mit Kalenderwoche, Datum und Berufsschulthemen)
+- Tagesberichte (Teil 2.1, lückenlos geführt, mit Kalenderwoche, Datum sowie Berufsschul- und ÜBA-Themen)
 - Unterschriften des Auszubildenden und des Ausbilders/der Ausbilderin mit Datum
 - Individueller Ausbildungsplan (ausgefüllt, unterschrieben und laufend geführt)
 - Bescheinigungen über die überbetriebliche Ausbildung
@@ -18950,7 +18957,7 @@ am {datum} findet an der {schule}{schule_ort} die Durchsicht der Berichtshefte (
 Bitte bringen Sie Ihr Berichtsheft an diesem Tag vollständig geführt und mit allen erforderlichen Unterschriften mit.
 
 Geprüft werden:
-- Tagesberichte (Teil 2.1, lückenlos geführt, mit Kalenderwoche, Datum und Berufsschulthemen)
+- Tagesberichte (Teil 2.1, lückenlos geführt, mit Kalenderwoche, Datum sowie Berufsschul- und ÜBA-Themen)
 - Ihre Unterschrift und die Ihrer Ausbilderin/Ihres Ausbilders mit Datum
 - Individueller Ausbildungsplan (ausgefüllt, unterschrieben und laufend geführt)
 - Bescheinigungen über die überbetriebliche Ausbildung
@@ -18978,7 +18985,7 @@ Folgende Ihrer Auszubildenden sind betroffen:
 
 Bitte stellen Sie sicher, dass die Berichtshefte vollständig geführt, mit allen erforderlichen Unterschriften versehen und am Kontrolltag in der Berufsschule vorliegen.
 
-Geprüft werden: Tagesberichte (lückenlos, mit Berufsschulthemen), Wetterbeobachtungen, Unterschriften mit Datum, individueller Ausbildungsplan, ÜBA-Bescheinigungen – bei Zusatzvereinbarung auch Erfahrungsberichte und Pflanze der Woche.
+Geprüft werden: Tagesberichte (lückenlos, mit Berufsschul- und ÜBA-Themen), Wetterbeobachtungen, Unterschriften mit Datum, individueller Ausbildungsplan, ÜBA-Bescheinigungen – bei Zusatzvereinbarung auch Erfahrungsberichte und Pflanze der Woche.
 
 {digital_hinweis}
 
@@ -19029,7 +19036,7 @@ am {datum} findet an der {schule}{schule_ort} die Durchsicht der Berichtshefte (
 
 Bitte bringen Sie Ihr Berichtsheft an diesem Tag vollständig geführt und mit allen erforderlichen Unterschriften mit.
 
-Geprüft werden: Tagesberichte (lückenlos, mit Berufsschulthemen), Wetterbeobachtungen, Unterschriften mit Datum, individueller Ausbildungsplan, ÜBA-Bescheinigungen – bei Zusatzvereinbarung auch Erfahrungsberichte und Pflanze der Woche.
+Geprüft werden: Tagesberichte (lückenlos, mit Berufsschul- und ÜBA-Themen), Wetterbeobachtungen, Unterschriften mit Datum, individueller Ausbildungsplan, ÜBA-Bescheinigungen – bei Zusatzvereinbarung auch Erfahrungsberichte und Pflanze der Woche.
 
 {digital_hinweis}
 
@@ -21162,7 +21169,7 @@ const Views = {
           AND s.ausbildungsbeginn != '' AND s.ausbildungsende != ''`) || 0;
 
         // ── 6) Mängel-Codes ──
-        const codeLabels = {A:'Unterschr. Azubi',B:'Unterschr. Ausb.',C:'BS-Themen',D:'Wetter',E:'Inhaltl. lückenhaft',F:'Berichte fehlen',G:'Datum/KW',H:'Fehltage',I:'Sonstiges'};
+        const codeLabels = {A:'Unterschr. Azubi',B:'Unterschr. Ausb.',C:'BS-/ÜBA-Themen',D:'Wetter',E:'Inhaltl. lückenhaft',F:'Berichte fehlen',G:'Datum/KW',H:'Fehltage',I:'Sonstiges'};
         const maengelCodes = App.query(`SELECT maengel_codes FROM kw_status ks JOIN schueler s ON ks.schueler_id=s.id WHERE ks.maengel_codes != '' AND ks.maengel_codes != 'H' AND ${_ak}${gf}`);
         const codeCounts = {};
         maengelCodes.forEach(r => r.maengel_codes.split(',').forEach(c => { c = c.trim(); if (c && c !== 'H') codeCounts[c] = (codeCounts[c]||0) + 1; }));
@@ -21477,7 +21484,7 @@ const Views = {
 
     // ── 4) Mängel-Radar (Polar Area) ──
     try {
-      const codeLabels = {A:'Unterschr. Azubi',B:'Unterschr. Ausb.',C:'BS-Themen',D:'Wetter',E:'Inhaltl. lückenhaft',F:'Berichte fehlen',G:'Datum/KW',H:'Fehltage',I:'Sonstiges'};
+      const codeLabels = {A:'Unterschr. Azubi',B:'Unterschr. Ausb.',C:'BS-/ÜBA-Themen',D:'Wetter',E:'Inhaltl. lückenhaft',F:'Berichte fehlen',G:'Datum/KW',H:'Fehltage',I:'Sonstiges'};
       const mRows = App.query("SELECT maengel_codes FROM kw_status ks JOIN schueler s ON ks.schueler_id=s.id WHERE ks.maengel_codes != '' AND ks.maengel_codes != 'H' AND " + _ak + gf);
       const counts = {};
       mRows.forEach(r => r.maengel_codes.split(',').forEach(c => { c = c.trim(); if (c && c !== 'H') counts[c] = (counts[c]||0) + 1; }));
@@ -23495,7 +23502,7 @@ const Views = {
             <ul style="margin:4px 0 0 18px;line-height:1.55">
               <li><strong>E</strong> – an einzelnen Tagen fehlt der Tagesbericht; <strong>F</strong> – in der Woche steht kein einziger Bericht oder die Woche fehlt im Heft</li>
               <li><strong>D</strong> – zu einem Arbeitstag im Betrieb fehlt das Wetter</li>
-              <li><strong>C</strong> – „Berufsschule“ ohne Themen</li>
+              <li><strong>C</strong> – „Berufsschule“ oder „ÜBA“ / „Lehrgang“ ohne Themen</li>
               <li><strong>G</strong> – Kalenderwoche oder Datum fehlen oder passen nicht zusammen</li>
               <li><strong>H</strong> – Tage mit dem Eintrag „Krank“ zählen als Fehltage</li>
             </ul>
@@ -23512,7 +23519,7 @@ const Views = {
             <div style="display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:12px;margin:8px 0">
               <strong>A</strong><span>Unterschrift des Auszubildenden fehlt</span>
               <strong>B</strong><span>Unterschrift des Ausbildenden/Ausbilders fehlt</span>
-              <strong>C</strong><span>Berufsschulthemen fehlen oder sind unvollständig</span>
+              <strong>C</strong><span>Berufsschulthemen oder Themen der überbetrieblichen Ausbildung (ÜBA) fehlen oder sind unvollständig</span>
               <strong>D</strong><span>Witterungsangaben fehlen oder sind unvollständig – für alle Auszubildenden Pflicht (Zulassungsmangel)</span>
               <strong>E</strong><span>Inhaltlich lückenhaft (Tätigkeitsbeschreibungen unzureichend)</span>
               <strong>F</strong><span>Ausbildungsnachweise fehlen vollständig</span>
@@ -23901,7 +23908,7 @@ const Views = {
             <p style="margin-top:8px"><strong>Zählen Feiertage bei den Fehlzeiten als Arbeitstage?</strong><br>
             Nein. Die gesetzlichen Feiertage in Baden-Württemberg, die auf Montag bis Freitag fallen, sind abgezogen; weitere arbeitsfreie Tage (Heiligabend, Silvester) lassen sich unter Einstellungen → Regeln eintragen. Einzelheiten: Hilfe → Kontrolltag → „Feiertage (Baden-Württemberg)“.</p>
             <p style="margin-top:8px"><strong>Ein Betrieb schickt das Berichtsheft als PDF – muss ich es Seite für Seite durchsehen?</strong><br>
-            Nein, wenn es der Export des AuGaLa-Berichtshefts ist: die PDF ins Fenster ziehen. Das Tool ordnet sie dem Azubi zu, prüft je Woche Tagesberichte, Wetter, Berufsschulthemen und Krankheitstage und zeigt eine Vorschau; „Übernehmen“ trägt das Ergebnis ins KW-Raster ein. Einzelheiten: Hilfe → Durchsicht → „Berichtsheft-PDF automatisch prüfen“.</p>
+            Nein, wenn es der Export des AuGaLa-Berichtshefts ist: die PDF ins Fenster ziehen. Das Tool ordnet sie dem Azubi zu, prüft je Woche Tagesberichte, Wetter, Berufsschul-/ÜBA-Themen und Krankheitstage und zeigt eine Vorschau; „Übernehmen“ trägt das Ergebnis ins KW-Raster ein. Einzelheiten: Hilfe → Durchsicht → „Berichtsheft-PDF automatisch prüfen“.</p>
             <p style="margin-top:8px"><strong>Ein Azubi wird beim Hinzufügen zu einem Termin nicht gefunden.</strong><br>
             Die Namenssuche (Termin-Dialog „Einzelne Azubis hinzufügen“, Durchsicht „+ Azubi hinzufügen“, Azubi-Liste) ist tolerant gegen Groß- und Kleinschreibung, Umlaute und ß: „weiss“ findet „Weiß“, „aermel“ und „ärmel“ finden „Ärmel“. Mehrere Wörter grenzen ein („weiß jonas“); der Nachname zählt zuerst. Steht dort „Keine Treffer“, nennt der Hinweis den Grund: der Azubi ist schon im Termin bzw. schon ausgewählt, oder er ist <em>inaktiv</em> (dann in den Stammdaten wieder aktiv setzen). Schneller geht es von der Azubi-Seite aus: Menü „Termin“ → „Einem Termin zuweisen“.</p>
             <p style="margin-top:8px"><strong>Die Suche (Strg+K) findet eine Azubi, die Azubi-Liste zeigt sie nicht.</strong><br>
@@ -29857,7 +29864,7 @@ const PDFExport = {
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF('p', 'mm', 'a4');
     const eLbl = {in_ordnung:'In Ordnung',nachholung_naechste_durchsicht:'Nachholung bis nächste Durchsicht',sachberichte_wetter_email:'Erfahrungsberichte (Wetter) per E-Mail',berichte_bis_termin_email:'Berichte per E-Mail bis Termin',persoenliche_vorlage_rp:'Persönliche Vorlage im RP',post_an_rp:'Per Post ans RP'};
-    const codeLabels = {A:'Unterschrift Azubi',B:'Unterschrift Ausbilder',C:'Berufsschulthemen',D:'Wetter',E:'Inhaltlich lückenhaft',F:'Berichte fehlen komplett',G:'Datum/KW falsch',H:'Fehltage',I:'Sonstiges'};
+    const codeLabels = {A:'Unterschrift Azubi',B:'Unterschrift Ausbilder',C:'Berufsschul-/ÜBA-Themen',D:'Wetter',E:'Inhaltlich lückenhaft',F:'Berichte fehlen komplett',G:'Datum/KW falsch',H:'Fehltage',I:'Sonstiges'};
     const LM = 10; // left margin
     const RM = 200; // right margin (210 - 10)
     const PW = RM - LM; // page width usable = 190
@@ -32438,7 +32445,7 @@ const KontrolleHandler = {
     const codes = [
       { code: 'A', label: 'Unterschrift Azubi' },
       { code: 'B', label: 'Unterschrift Ausbilder' },
-      { code: 'C', label: 'Berufsschulthemen' },
+      { code: 'C', label: 'Berufsschul-/ÜBA-Themen' },
       { code: 'D', label: 'Wetter' },
       { code: 'E', label: 'Inhaltlich lückenhaft' },
       { code: 'F', label: 'Komplette Berichte fehlen' },
@@ -32555,7 +32562,7 @@ const KontrolleHandler = {
     const kwLegendHtml = `<div class="kw-legend${legendHidden?' hidden':''}" id="kwLegendBar" role="region" aria-label="Mängelcodes und Tastenkürzel">
       <span class="leg-item"><kbd>A</kbd>Unterschr. Azubi</span>
       <span class="leg-item"><kbd>B</kbd>Unterschr. Ausbilder</span>
-      <span class="leg-item"><kbd>C</kbd>BS-Themen</span>
+      <span class="leg-item"><kbd>C</kbd>BS-/ÜBA-Themen</span>
       <span class="leg-item" title="Wetterbeobachtungen – für alle Auszubildenden Pflicht (Zulassungsmangel)"><kbd>D</kbd>Wetter</span>
       <span class="leg-item"><kbd>E</kbd>Lückenhaft</span>
       <span class="leg-item"><kbd>F</kbd>Berichte fehlen</span>
@@ -32805,7 +32812,7 @@ const KontrolleHandler = {
           <input type="text" id="keHeftNotiz" class="form-control" maxlength="${App.HEFT_NOTIZ_MAX}" value="${esc(ke.heft_notiz || '')}" placeholder="Notiz für die Übersicht (intern)" autocomplete="off" onchange="KontrolleHandler.saveField('heft_notiz', this.value)" aria-label="Notiz für die Übersicht – intern, steht nicht auf dem Bogen" title="Kurze interne Notiz, erscheint in der Übersicht des Termins – nicht auf dem Bogen, nicht an den Betrieb">
         </div>
         <div class="heft-pdf">
-          <button type="button" class="btn btn-sm btn-secondary" onclick="HeftPdf.waehlen()" title="Per E-Mail eingesandtes Berichtsheft (PDF) automatisch prüfen: Tagesberichte, Wetter, Berufsschulthemen und Krankheitstage je Woche. Die Datei lässt sich auch einfach ins Fenster ziehen.">▤ Berichtsheft-PDF prüfen …</button>
+          <button type="button" class="btn btn-sm btn-secondary" onclick="HeftPdf.waehlen()" title="Per E-Mail eingesandtes Berichtsheft (PDF) automatisch prüfen: Tagesberichte, Wetter, Berufsschul-/ÜBA-Themen und Krankheitstage je Woche. Die Datei lässt sich auch einfach ins Fenster ziehen.">▤ Berichtsheft-PDF prüfen …</button>
           <span class="hp-leise">oder die PDF ins Fenster ziehen</span>
         </div>
       </div>
@@ -33416,7 +33423,7 @@ const KontrolleHandler = {
   editKW(keId, aj, kw, cellEl) {
     // Full modal fallback (opened via Space key or click)
     const codes = ['A','B','C','D','E','F','G','H','I'];
-    const labels = ['Unterschrift Azubi','Unterschrift Ausbilder','Berufsschulthemen','Wetter','Inhaltlich lückenhaft','Komplette Berichte fehlen','Datum/KW','Fehltage','Sonstiges'];
+    const labels = ['Unterschrift Azubi','Unterschrift Ausbilder','Berufsschul-/ÜBA-Themen','Wetter','Inhaltlich lückenhaft','Komplette Berichte fehlen','Datum/KW','Fehltage','Sonstiges'];
 
     const s = this.currentSchuelerList[this.currentIndex];
     const sid = cellEl?.dataset?.sid ? parseInt(cellEl.dataset.sid) : (s ? s.id : null);
@@ -34728,7 +34735,7 @@ const KontrolleHandler = {
 // ── kw-nav.js ──
 const KWNav = {
   CODES: ['A','B','C','D','E','F','G','H','I'],
-  CODE_LABELS: {A:'Unterschr. Azubi',B:'Unterschr. Ausbilder',C:'BS-Themen',D:'Wetter',E:'Lückenhaft',F:'Berichte fehlen',G:'Datum/KW',H:'Fehltage',I:'Sonstiges'},
+  CODE_LABELS: {A:'Unterschr. Azubi',B:'Unterschr. Ausbilder',C:'BS-/ÜBA-Themen',D:'Wetter',E:'Lückenhaft',F:'Berichte fehlen',G:'Datum/KW',H:'Fehltage',I:'Sonstiges'},
   activePopover: null,
   _selectedCells: new Set(),
   _anchorCell: null,
@@ -36452,7 +36459,7 @@ const Workflows = {
     return n.slice(0, -1).map(x => x + '.').join(', ') + ` und ${n[n.length - 1]}. Lehrjahr`;
   },
   _eLbl: { in_ordnung: 'In Ordnung', nachholung_naechste_durchsicht: 'Nachholung bei nächster Durchsicht', sachberichte_wetter_email: 'Erfahrungsberichte/Wetter per E-Mail nachreichen', berichte_bis_termin_email: 'Berichte per E-Mail nachreichen', persoenliche_vorlage_rp: 'Persönliche Vorlage im RP', post_an_rp: 'Vorlage per Post im RP' },
-  _codeLabels: { A: 'Unterschrift Azubi fehlt', B: 'Unterschrift Ausbilder fehlt', C: 'Berufsschulthemen fehlen', D: 'Wetteraufzeichnungen fehlen', E: 'Inhaltlich lückenhaft', F: 'Berichte fehlen komplett', G: 'Datum/KW falsch', H: 'Fehltage', I: 'Sonstiges (Hinweis)' },
+  _codeLabels: { A: 'Unterschrift Azubi fehlt', B: 'Unterschrift Ausbilder fehlt', C: 'Berufsschul-/ÜBA-Themen fehlen', D: 'Wetteraufzeichnungen fehlen', E: 'Inhaltlich lückenhaft', F: 'Berichte fehlen komplett', G: 'Datum/KW falsch', H: 'Fehltage', I: 'Sonstiges (Hinweis)' },
 
   // Gruppen (Fachrichtung + AJ) und Namensliste je Klasse für die Schul-Mails
   _gruppenUndListe(t) {
@@ -37320,7 +37327,7 @@ const Workflows = {
   // Nur zur Unterstützung – keine Rücksendung, nichts kommt zurück ins Tool.
   CHECKLISTE_PRUEFPUNKTE: [
     'Für jeden Arbeitstag ein Tagesbericht, Tätigkeiten vollständig',
-    'Berufsschulthemen eingetragen',
+    'Berufsschul- und ÜBA-Themen eingetragen',
     'Wetterbeobachtungen eingetragen',
     'Datum und Kalenderwoche richtig',
     'Jede Woche von der/dem Auszubildenden unterschrieben',
@@ -39616,7 +39623,7 @@ const BerichteHandler = {
       .forEach(r => r.maengel_codes.split(',').filter(Boolean).forEach(c => { if (c !== 'H') codeCount[c] = (codeCount[c] || 0) + 1; }));
     D.sortedCodes = Object.entries(codeCount).sort((a, b) => b[1] - a[1]);
     D.totalCodeEntries = D.sortedCodes.reduce((sum, [, c]) => sum + c, 0);
-    D.codeLabels = { A: 'Unterschrift Azubi', B: 'Unterschrift Ausbilder', C: 'BS-Themen', D: 'Wetter', E: 'Inhaltlich lückenhaft', F: 'Berichte fehlen', G: 'Datum/KW', H: 'Fehltage', I: 'Sonstiges' };
+    D.codeLabels = { A: 'Unterschrift Azubi', B: 'Unterschrift Ausbilder', C: 'BS-/ÜBA-Themen', D: 'Wetter', E: 'Inhaltlich lückenhaft', F: 'Berichte fehlen', G: 'Datum/KW', H: 'Fehltage', I: 'Sonstiges' };
     D.schoolStats = this.statistikGruppe('schule_gesamt', { von, bis }).map(r => ({ schule: r.schule, ort: r.ort, total: r.gesamt, ok: r.ok, mangel: r.mangelhaft, offen: r.unkontrolliert }));
     D.frStats = this.statistikGruppe('fachrichtung', { von, bis }).map(r => ({ fachrichtung: r.fachrichtung, total: r.gesamt, ok: r.ok, mangel: r.mangelhaft }));
     D.betriebRank = App.query(`SELECT
@@ -44013,7 +44020,7 @@ const HeftPdf = {
   // Codes, die die Auswertung selbst setzt und wieder nimmt. A, B (Unterschriften)
   // und I (Sonstiges) bleiben, wie sie von Hand eingetragen wurden.
   AUTO_CODES: ['C', 'D', 'E', 'F', 'G'],
-  CODE_TEXT: { C: 'Berufsschulthemen fehlen', D: 'Wetter fehlt', E: 'Tagesberichte lückenhaft', F: 'Tagesberichte fehlen komplett', G: 'Datum / KW falsch' },
+  CODE_TEXT: { C: 'Berufsschul-/ÜBA-Themen fehlen', D: 'Wetter fehlt', E: 'Tagesberichte lückenhaft', F: 'Tagesberichte fehlen komplett', G: 'Datum / KW falsch' },
   ART_TEXT: { betrieb: 'Betrieb', schule: 'Berufsschule', ueberb: 'überbetrieblich', urlaub: 'Urlaub / frei', krank: 'krank', feiertag: 'Feiertag', leer: 'kein Eintrag' },
   MAX_BYTES: 80 * 1024 * 1024,
   SEITE_B: 595.276,          // Breite des Vordrucks (A4 hoch) – Maße unten beziehen sich darauf
@@ -44326,6 +44333,16 @@ const HeftPdf = {
       .replace(/[^a-z]+/g, '');
     return rest.length >= 4;
   },
+  // Nennt ein Tag der überbetrieblichen Ausbildung außer „ÜBA“ / „Lehrgang“
+  // auch, worum es ging? (Ort oder Träger allein – „DEULA Kirchheim“ – gilt
+  // vorsichtshalber als Angabe; gemeldet wird nur der nackte Eintrag.)
+  uebaThema(text) {
+    const rest = this._norm(text)
+      .replace(/uberbetrieblich\w*|ausbildung\w*|lehrgang\w*|deula|augala|kurs(woche|tag)?(?= |$)/g, ' ')
+      .replace(/(^| )(uba|ula|ual|heute|war|ich|in|der|die|den|im|am|bei|beim|tag|block|woche|ganztags|ganzen|von|bis|uhr|std|stunden?|teil)(?= |$)/g, ' ')
+      .replace(/[^a-z]+/g, '');
+    return rest.length >= 4;
+  },
   wetterStand(w) {
     const n = ['ns', 'hoch', 'tief', 'text'].filter(k => String((w && w[k]) || '').trim()).length;
     return n === 0 ? 'fehlt' : n === 4 ? 'ok' : 'teil';
@@ -44405,6 +44422,7 @@ const HeftPdf = {
         tage: [], codes: [], gruende: {}, fehltage: 0, faellig: 0, fehlend: 0, status: '', wochenende: (k.w && k.w.wochenende) || '' };
       const laufend = this._plus(k.montag, 4) >= stichtag;
       const vorAb = ab && k.montag < ab;
+      const fehltUeba = [];
       const fehltBericht = [], fehltWetter = [], teilWetter = [], fehltThema = [];
       for (let n = 0; n < 5; n++) {
         const d = this._plus(k.montag, n), quelle = k.w ? k.w.tage[n] : { text: '', wetter: {} };
@@ -44427,6 +44445,8 @@ const HeftPdf = {
           if (braucht && T.wetter === 'fehlt') { fehltWetter.push(n); T.mangel.push('wetter'); }
           else if (braucht && T.wetter === 'teil') { teilWetter.push(n); T.mangel.push(r.wetterStreng ? 'wetter' : 'wetterteil'); }
           if (art === 'schule' && !this.schulThema(text)) { fehltThema.push(n); T.mangel.push('thema'); }
+          // Code C gilt auch für die überbetriebliche Ausbildung (Dez. 2026)
+          if (art === 'ueberb' && !this.uebaThema(text)) { fehltUeba.push(n); T.mangel.push('thema'); }
         }
         W.tage.push(T);
       }
@@ -44439,7 +44459,10 @@ const HeftPdf = {
         else if (W.fehlend) { W.codes.push('E'); W.gruende.E = `Tagesbericht fehlt: ${liste(fehltBericht)}`; }
         const wetterTage = r.wetterStreng ? [...fehltWetter, ...teilWetter].sort() : fehltWetter;
         if (wetterTage.length) { W.codes.push('D'); W.gruende.D = `Wetter fehlt: ${liste(wetterTage)}` + (r.wetterStreng && teilWetter.length ? ` (unvollständig: ${liste(teilWetter)})` : ''); }
-        if (fehltThema.length) { W.codes.push('C'); W.gruende.C = `Berufsschule ohne Themen: ${liste(fehltThema)}`; }
+        if (fehltThema.length || fehltUeba.length) {
+          W.codes.push('C');
+          W.gruende.C = [fehltThema.length ? `Berufsschule ohne Themen: ${liste(fehltThema)}` : '', fehltUeba.length ? `ÜBA ohne Themen: ${liste(fehltUeba)}` : ''].filter(Boolean).join(' · ');
+        }
         if (k.kopfFehler.length) { W.codes.push('G'); W.gruende.G = k.kopfFehler.join('; '); }
         W.codes.sort();
         if (!r.wetterStreng && teilWetter.length) W.hinweis = `Wetter unvollständig: ${liste(teilWetter)}`;
@@ -44700,7 +44723,7 @@ const HeftPdf = {
   },
   _tagHtml(t, n) {
     const kz = { betrieb: '✓', schule: 'S', ueberb: 'Ü', urlaub: 'U', krank: 'K', feiertag: 'F', leer: '–' }[t.art];
-    const maengel = { bericht: 'Tagesbericht fehlt', wetter: 'Wetter fehlt', wetterteil: 'Wetter unvollständig', thema: 'Berufsschule ohne Themen' };
+    const maengel = { bericht: 'Tagesbericht fehlt', wetter: 'Wetter fehlt', wetterteil: 'Wetter unvollständig', thema: t.art === 'ueberb' ? 'ÜBA ohne Themen' : 'Berufsschule ohne Themen' };
     const d = this._ausIso(t.datum);
     const wt = t.wetterRoh || {};
     const titel = [`${this.TAGE[n]} ${this._de(d)}`, t.ausserhalb ? 'außerhalb der Ausbildungszeit' : this.ART_TEXT[t.art] + (t.feiertag ? ` (${t.feiertag})` : ''),

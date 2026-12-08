@@ -18,7 +18,7 @@ const HeftPdf = {
   // Codes, die die Auswertung selbst setzt und wieder nimmt. A, B (Unterschriften)
   // und I (Sonstiges) bleiben, wie sie von Hand eingetragen wurden.
   AUTO_CODES: ['C', 'D', 'E', 'F', 'G'],
-  CODE_TEXT: { C: 'Berufsschulthemen fehlen', D: 'Wetter fehlt', E: 'Tagesberichte lückenhaft', F: 'Tagesberichte fehlen komplett', G: 'Datum / KW falsch' },
+  CODE_TEXT: { C: 'Berufsschul-/ÜBA-Themen fehlen', D: 'Wetter fehlt', E: 'Tagesberichte lückenhaft', F: 'Tagesberichte fehlen komplett', G: 'Datum / KW falsch' },
   ART_TEXT: { betrieb: 'Betrieb', schule: 'Berufsschule', ueberb: 'überbetrieblich', urlaub: 'Urlaub / frei', krank: 'krank', feiertag: 'Feiertag', leer: 'kein Eintrag' },
   MAX_BYTES: 80 * 1024 * 1024,
   SEITE_B: 595.276,          // Breite des Vordrucks (A4 hoch) – Maße unten beziehen sich darauf
@@ -331,6 +331,16 @@ const HeftPdf = {
       .replace(/[^a-z]+/g, '');
     return rest.length >= 4;
   },
+  // Nennt ein Tag der überbetrieblichen Ausbildung außer „ÜBA“ / „Lehrgang“
+  // auch, worum es ging? (Ort oder Träger allein – „DEULA Kirchheim“ – gilt
+  // vorsichtshalber als Angabe; gemeldet wird nur der nackte Eintrag.)
+  uebaThema(text) {
+    const rest = this._norm(text)
+      .replace(/uberbetrieblich\w*|ausbildung\w*|lehrgang\w*|deula|augala|kurs(woche|tag)?(?= |$)/g, ' ')
+      .replace(/(^| )(uba|ula|ual|heute|war|ich|in|der|die|den|im|am|bei|beim|tag|block|woche|ganztags|ganzen|von|bis|uhr|std|stunden?|teil)(?= |$)/g, ' ')
+      .replace(/[^a-z]+/g, '');
+    return rest.length >= 4;
+  },
   wetterStand(w) {
     const n = ['ns', 'hoch', 'tief', 'text'].filter(k => String((w && w[k]) || '').trim()).length;
     return n === 0 ? 'fehlt' : n === 4 ? 'ok' : 'teil';
@@ -410,6 +420,7 @@ const HeftPdf = {
         tage: [], codes: [], gruende: {}, fehltage: 0, faellig: 0, fehlend: 0, status: '', wochenende: (k.w && k.w.wochenende) || '' };
       const laufend = this._plus(k.montag, 4) >= stichtag;
       const vorAb = ab && k.montag < ab;
+      const fehltUeba = [];
       const fehltBericht = [], fehltWetter = [], teilWetter = [], fehltThema = [];
       for (let n = 0; n < 5; n++) {
         const d = this._plus(k.montag, n), quelle = k.w ? k.w.tage[n] : { text: '', wetter: {} };
@@ -432,6 +443,8 @@ const HeftPdf = {
           if (braucht && T.wetter === 'fehlt') { fehltWetter.push(n); T.mangel.push('wetter'); }
           else if (braucht && T.wetter === 'teil') { teilWetter.push(n); T.mangel.push(r.wetterStreng ? 'wetter' : 'wetterteil'); }
           if (art === 'schule' && !this.schulThema(text)) { fehltThema.push(n); T.mangel.push('thema'); }
+          // Code C gilt auch für die überbetriebliche Ausbildung (Dez. 2026)
+          if (art === 'ueberb' && !this.uebaThema(text)) { fehltUeba.push(n); T.mangel.push('thema'); }
         }
         W.tage.push(T);
       }
@@ -444,7 +457,10 @@ const HeftPdf = {
         else if (W.fehlend) { W.codes.push('E'); W.gruende.E = `Tagesbericht fehlt: ${liste(fehltBericht)}`; }
         const wetterTage = r.wetterStreng ? [...fehltWetter, ...teilWetter].sort() : fehltWetter;
         if (wetterTage.length) { W.codes.push('D'); W.gruende.D = `Wetter fehlt: ${liste(wetterTage)}` + (r.wetterStreng && teilWetter.length ? ` (unvollständig: ${liste(teilWetter)})` : ''); }
-        if (fehltThema.length) { W.codes.push('C'); W.gruende.C = `Berufsschule ohne Themen: ${liste(fehltThema)}`; }
+        if (fehltThema.length || fehltUeba.length) {
+          W.codes.push('C');
+          W.gruende.C = [fehltThema.length ? `Berufsschule ohne Themen: ${liste(fehltThema)}` : '', fehltUeba.length ? `ÜBA ohne Themen: ${liste(fehltUeba)}` : ''].filter(Boolean).join(' · ');
+        }
         if (k.kopfFehler.length) { W.codes.push('G'); W.gruende.G = k.kopfFehler.join('; '); }
         W.codes.sort();
         if (!r.wetterStreng && teilWetter.length) W.hinweis = `Wetter unvollständig: ${liste(teilWetter)}`;
@@ -705,7 +721,7 @@ const HeftPdf = {
   },
   _tagHtml(t, n) {
     const kz = { betrieb: '✓', schule: 'S', ueberb: 'Ü', urlaub: 'U', krank: 'K', feiertag: 'F', leer: '–' }[t.art];
-    const maengel = { bericht: 'Tagesbericht fehlt', wetter: 'Wetter fehlt', wetterteil: 'Wetter unvollständig', thema: 'Berufsschule ohne Themen' };
+    const maengel = { bericht: 'Tagesbericht fehlt', wetter: 'Wetter fehlt', wetterteil: 'Wetter unvollständig', thema: t.art === 'ueberb' ? 'ÜBA ohne Themen' : 'Berufsschule ohne Themen' };
     const d = this._ausIso(t.datum);
     const wt = t.wetterRoh || {};
     const titel = [`${this.TAGE[n]} ${this._de(d)}`, t.ausserhalb ? 'außerhalb der Ausbildungszeit' : this.ART_TEXT[t.art] + (t.feiertag ? ` (${t.feiertag})` : ''),

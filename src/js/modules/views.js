@@ -372,7 +372,7 @@ const Views = {
           AND s.ausbildungsbeginn != '' AND s.ausbildungsende != ''`) || 0;
 
         // ── 6) Mängel-Codes ──
-        const codeLabels = {A:'Unterschr. Azubi',B:'Unterschr. Ausb.',C:'BS-Themen',D:'Wetter',E:'Inhaltl. lückenhaft',F:'Berichte fehlen',G:'Datum/KW',H:'Fehltage',I:'Sonstiges'};
+        const codeLabels = {A:'Unterschr. Azubi',B:'Unterschr. Ausb.',C:'BS-/ÜBA-Themen',D:'Wetter',E:'Inhaltl. lückenhaft',F:'Berichte fehlen',G:'Datum/KW',H:'Fehltage',I:'Sonstiges'};
         const maengelCodes = App.query(`SELECT maengel_codes FROM kw_status ks JOIN schueler s ON ks.schueler_id=s.id WHERE ks.maengel_codes != '' AND ks.maengel_codes != 'H' AND ${_ak}${gf}`);
         const codeCounts = {};
         maengelCodes.forEach(r => r.maengel_codes.split(',').forEach(c => { c = c.trim(); if (c && c !== 'H') codeCounts[c] = (codeCounts[c]||0) + 1; }));
@@ -687,7 +687,7 @@ const Views = {
 
     // ── 4) Mängel-Radar (Polar Area) ──
     try {
-      const codeLabels = {A:'Unterschr. Azubi',B:'Unterschr. Ausb.',C:'BS-Themen',D:'Wetter',E:'Inhaltl. lückenhaft',F:'Berichte fehlen',G:'Datum/KW',H:'Fehltage',I:'Sonstiges'};
+      const codeLabels = {A:'Unterschr. Azubi',B:'Unterschr. Ausb.',C:'BS-/ÜBA-Themen',D:'Wetter',E:'Inhaltl. lückenhaft',F:'Berichte fehlen',G:'Datum/KW',H:'Fehltage',I:'Sonstiges'};
       const mRows = App.query("SELECT maengel_codes FROM kw_status ks JOIN schueler s ON ks.schueler_id=s.id WHERE ks.maengel_codes != '' AND ks.maengel_codes != 'H' AND " + _ak + gf);
       const counts = {};
       mRows.forEach(r => r.maengel_codes.split(',').forEach(c => { c = c.trim(); if (c && c !== 'H') counts[c] = (counts[c]||0) + 1; }));
@@ -2705,7 +2705,7 @@ const Views = {
             <ul style="margin:4px 0 0 18px;line-height:1.55">
               <li><strong>E</strong> – an einzelnen Tagen fehlt der Tagesbericht; <strong>F</strong> – in der Woche steht kein einziger Bericht oder die Woche fehlt im Heft</li>
               <li><strong>D</strong> – zu einem Arbeitstag im Betrieb fehlt das Wetter</li>
-              <li><strong>C</strong> – „Berufsschule“ ohne Themen</li>
+              <li><strong>C</strong> – „Berufsschule“ oder „ÜBA“ / „Lehrgang“ ohne Themen</li>
               <li><strong>G</strong> – Kalenderwoche oder Datum fehlen oder passen nicht zusammen</li>
               <li><strong>H</strong> – Tage mit dem Eintrag „Krank“ zählen als Fehltage</li>
             </ul>
@@ -2722,7 +2722,7 @@ const Views = {
             <div style="display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:12px;margin:8px 0">
               <strong>A</strong><span>Unterschrift des Auszubildenden fehlt</span>
               <strong>B</strong><span>Unterschrift des Ausbildenden/Ausbilders fehlt</span>
-              <strong>C</strong><span>Berufsschulthemen fehlen oder sind unvollständig</span>
+              <strong>C</strong><span>Berufsschulthemen oder Themen der überbetrieblichen Ausbildung (ÜBA) fehlen oder sind unvollständig</span>
               <strong>D</strong><span>Witterungsangaben fehlen oder sind unvollständig – für alle Auszubildenden Pflicht (Zulassungsmangel)</span>
               <strong>E</strong><span>Inhaltlich lückenhaft (Tätigkeitsbeschreibungen unzureichend)</span>
               <strong>F</strong><span>Ausbildungsnachweise fehlen vollständig</span>
@@ -3111,7 +3111,7 @@ const Views = {
             <p style="margin-top:8px"><strong>Zählen Feiertage bei den Fehlzeiten als Arbeitstage?</strong><br>
             Nein. Die gesetzlichen Feiertage in Baden-Württemberg, die auf Montag bis Freitag fallen, sind abgezogen; weitere arbeitsfreie Tage (Heiligabend, Silvester) lassen sich unter Einstellungen → Regeln eintragen. Einzelheiten: Hilfe → Kontrolltag → „Feiertage (Baden-Württemberg)“.</p>
             <p style="margin-top:8px"><strong>Ein Betrieb schickt das Berichtsheft als PDF – muss ich es Seite für Seite durchsehen?</strong><br>
-            Nein, wenn es der Export des AuGaLa-Berichtshefts ist: die PDF ins Fenster ziehen. Das Tool ordnet sie dem Azubi zu, prüft je Woche Tagesberichte, Wetter, Berufsschulthemen und Krankheitstage und zeigt eine Vorschau; „Übernehmen“ trägt das Ergebnis ins KW-Raster ein. Einzelheiten: Hilfe → Durchsicht → „Berichtsheft-PDF automatisch prüfen“.</p>
+            Nein, wenn es der Export des AuGaLa-Berichtshefts ist: die PDF ins Fenster ziehen. Das Tool ordnet sie dem Azubi zu, prüft je Woche Tagesberichte, Wetter, Berufsschul-/ÜBA-Themen und Krankheitstage und zeigt eine Vorschau; „Übernehmen“ trägt das Ergebnis ins KW-Raster ein. Einzelheiten: Hilfe → Durchsicht → „Berichtsheft-PDF automatisch prüfen“.</p>
             <p style="margin-top:8px"><strong>Ein Azubi wird beim Hinzufügen zu einem Termin nicht gefunden.</strong><br>
             Die Namenssuche (Termin-Dialog „Einzelne Azubis hinzufügen“, Durchsicht „+ Azubi hinzufügen“, Azubi-Liste) ist tolerant gegen Groß- und Kleinschreibung, Umlaute und ß: „weiss“ findet „Weiß“, „aermel“ und „ärmel“ finden „Ärmel“. Mehrere Wörter grenzen ein („weiß jonas“); der Nachname zählt zuerst. Steht dort „Keine Treffer“, nennt der Hinweis den Grund: der Azubi ist schon im Termin bzw. schon ausgewählt, oder er ist <em>inaktiv</em> (dann in den Stammdaten wieder aktiv setzen). Schneller geht es von der Azubi-Seite aus: Menü „Termin“ → „Einem Termin zuweisen“.</p>
             <p style="margin-top:8px"><strong>Die Suche (Strg+K) findet eine Azubi, die Azubi-Liste zeigt sie nicht.</strong><br>

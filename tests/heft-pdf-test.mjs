@@ -179,6 +179,8 @@ console.log('\n══ Tage einordnen ══');
   check(art('Baustelle Nordpark\nPlanum fertig gemacht und danach Schlechtwetter gemacht') === 'betrieb' && art('Neubau Schule Nordpark') === 'betrieb', 'Arbeitsberichte bleiben Betrieb (auch „Schlechtwetter gemacht“, Baustelle „Schule“)');
   check(!H.schulThema('Berufsschule') && !H.schulThema('Schule') && !H.schulThema('Berufsschule 1. Tag') && !H.schulThema('BS'), 'Berufsschule ohne Themen');
   check(H.schulThema('Berufsschule Fachrechnen') && H.schulThema('Berufsschule\nFachkunde\nDeutsch') && H.schulThema('Schule: Pflanzenkunde'), 'Berufsschule mit Themen');
+  check(['ÜBA', 'Lehrgang', 'Überbetriebliche Ausbildung', 'DEULA', 'AuGaLa Lehrgang 2. Tag', 'ÜA'].every(t => !H.uebaThema(t)), 'Überbetriebliche Ausbildung ohne Themen');
+  check(['Deula Lehrgang Pflasterbau', 'Überbetriebliche Ausbildung Pflasterkurs', 'AuGaLa Kurs Vermessung', 'ÜBA Motorsäge', 'Lehrgang\nTreppenbau und Mauerbau'].every(t => H.uebaThema(t)), 'Überbetriebliche Ausbildung mit Themen');
 }
 
 console.log('\n══ Regeln je Woche ══');
@@ -204,6 +206,15 @@ const wo = (b, montag) => b.wochen.find(w => w.montag === montag);
   check(d.codes.join('') === 'D' && d.gruende.D === 'Wetter fehlt: Di, Do', 'Bericht ohne Wetter → D mit den Tagen');
   const c = wo(b, '2026-10-19');
   check(c.codes.join('') === 'C' && c.gruende.C === 'Berufsschule ohne Themen: Mo' && c.tage[1].art === 'schule', 'Berufsschule ohne Themen → C, mit Themen in Ordnung');
+  // Code C gilt auch für die überbetriebliche Ausbildung (Dez. 2026)
+  {
+    const u = pruefe([woche(1, '2026-11-16', ['ÜBA', 'Deula Lehrgang Pflasterbau', 'Lehrgang', 'Berufsschule', 'B'])]).wochen[0];
+    check(u.codes.join('') === 'C' && u.gruende.C === 'Berufsschule ohne Themen: Do · ÜBA ohne Themen: Mo, Mi', `ÜBA-Tage ohne Themen → C, getrennt von der Berufsschule genannt (${u.gruende.C})`);
+    check(u.tage[0].art === 'ueberb' && u.tage[0].mangel.join() === 'thema' && u.tage[1].mangel.length === 0, 'ÜBA-Tag mit Thema bleibt ohne Befund');
+    const nur = pruefe([woche(1, '2026-11-16', ['Überbetriebliche Ausbildung', 'B', 'B', 'B', 'B'])]).wochen[0];
+    check(nur.codes.join('') === 'C' && nur.gruende.C === 'ÜBA ohne Themen: Mo', 'Nur ÜBA betroffen: Grund ohne Berufsschule');
+    check(H.CODE_TEXT.C === 'Berufsschul-/ÜBA-Themen fehlen', 'Vorschau beschriftet C mit beidem');
+  }
   const k = wo(b, '2026-10-12');
   check(k.fehltage === 3 && k.codes.length === 0 && k.status === 'befund', 'Drei Krankheitstage → 3 Fehltage, kein Mangel (auch ohne Wetter am Krankheitstag)');
   check(k.tage[4].art === 'urlaub' && k.tage[4].mangel.length === 0, 'Urlaub ist ein Eintrag – nichts zu beanstanden');
@@ -237,7 +248,7 @@ const wo = (b, montag) => b.wochen.find(w => w.montag === montag);
 }
 {
   // Wetter-Regeln
-  const seiten = [woche(1, '2026-11-16', [['Berufsschule\nFachkunde', null], ['Deula Lehrgang', null], ['Baustelle', ['', '12°C', '', 'Regen']], 'B', ['Urlaub', null]])];
+  const seiten = [woche(1, '2026-11-16', [['Berufsschule\nFachkunde', null], ['Deula Lehrgang Pflasterbau', null], ['Baustelle', ['', '12°C', '', 'Regen']], 'B', ['Urlaub', null]])];
   const mild = wo(pruefe(seiten), '2026-11-16');
   check(mild.codes.length === 0 && mild.hinweis === 'Wetter unvollständig: Mi' && mild.status === 'ok', 'Vorgabe: Schule/Lehrgang ohne Wetter und unvollständiges Wetter sind kein Mangel (nur Hinweis)');
   const schule = wo(pruefe(seiten, { wetterSchule: true }), '2026-11-16');
