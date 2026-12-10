@@ -42,6 +42,7 @@ page.on('console', m => { if (m.type() === 'error') errors.push('[console] ' + m
 page.on('pageerror', e => errors.push('[pageerror] ' + (e.message || String(e)).slice(0, 250)));
 
 let failed = 0, passed = 0;
+const App_suchNorm = (x) => String(x ?? '').normalize('NFC').toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
 const check = (c, m) => { if (c) { passed++; console.log('  ✓ ' + m); } else { failed++; console.error('  ✗ FEHLER: ' + m); } };
 
 await page.goto(APP, { waitUntil: 'load' });
@@ -1004,8 +1005,15 @@ console.log('\n══ Übersicht kehrt an ihre Stelle zurück ══');
     const t = App.query(`SELECT kt.id, (SELECT COUNT(*) FROM kontrolltermin_klassen kk JOIN schueler s ON s.klasse_id=kk.klasse_id WHERE kk.kontrolltermin_id=kt.id AND s.aktiv=1) n
       FROM kontrolltermine kt WHERE kt.status='geplant' ORDER BY n DESC LIMIT 1`)[0];
     if (!t) return null;
+    // Die Demo-Daten sind zufällig: hat kein geplanter Termin eine lange Liste,
+    // kommen weitere Azubis als Einzelzuordnung dazu (nur im Speicher der Demo)
+    if (t.n < 20) {
+      App.query('SELECT id FROM schueler WHERE aktiv=1 ORDER BY id LIMIT 30').forEach(s => App.run('INSERT OR IGNORE INTO kontrolltermin_schueler (kontrolltermin_id, schueler_id) VALUES (?,?)', [t.id, s.id]));
+      if (App.invalidateTerminCache) App.invalidateTerminCache();
+    }
     KontrolleHandler.activePruefer = App.currentUser;
     KontrolleHandler._viewMode = 'uebersicht';
+    KontrolleHandler._geladenerTermin = null;
     App.navigate('kontrolle'); KontrolleHandler.loadTermin(t.id); await warte(800);
     if (KontrolleHandler.currentSchuelerList.length < 4) return { kurz: true, n: KontrolleHandler.currentSchuelerList.length };
     KontrolleHandler._viewMode = 'uebersicht'; KontrolleHandler.renderUebersicht(); await warte(400);
@@ -1042,6 +1050,65 @@ console.log('\n══ Übersicht kehrt an ihre Stelle zurück ══');
     check(Math.abs(r.nachZeichnen - r.gesetzt) <= 2, `Neuzeichnen der Übersicht versetzt die Liste nicht (${r.gesetzt} → ${r.nachZeichnen})`);
   } else check(false, `Scrollstelle der Übersicht: kein Termin mit langer Liste in der Demo (${JSON.stringify(r)})`);
   check(errors.length === before, 'Scrollstelle der Übersicht ohne Konsolenfehler');
+}
+
+// ── Suchfeld der Übersicht: filtern, markieren, mit Enter öffnen ──
+console.log('\n══ Suchfeld in der Übersicht der Durchsicht ══');
+{
+  const before = errors.length;
+  const lage = () => page.evaluate(() => ({
+    zeilen: [...document.querySelectorAll('.ueb-tabelle tbody tr[data-sid]')].filter(t => t.offsetParent).length,
+    stand: (document.getElementById('uebSucheStand') || {}).textContent || '',
+    marken: [...document.querySelectorAll('.ueb-tabelle mark.ueb-mark')].filter(m => m.offsetParent).map(m => m.textContent),
+    ziel: (document.querySelector('.ueb-tabelle tr.ueb-such-ziel') || { dataset: {} }).dataset.sid || null,
+    fokus: document.activeElement ? document.activeElement.id : '',
+    wert: (document.getElementById('uebSuche') || {}).value,
+  }));
+  const vorb = await page.evaluate(async () => {
+    const warte = (ms) => new Promise(r => setTimeout(r, ms));
+    if (KontrolleHandler.weiterModusSetzen) KontrolleHandler.weiterModusSetzen('uebersicht');
+    KontrolleHandler._viewMode = 'uebersicht'; KontrolleHandler.renderUebersicht(); await warte(300);
+    if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    const liste = KontrolleHandler.currentSchuelerList;
+    const s = liste[liste.length - 1];
+    // Suchwort: Anfang des Nachnamens, klein geschrieben und ohne Umlaute
+    const wort = App.suchNorm(s.nachname).slice(0, 4);
+    const erwartet = liste.filter(x => App.suchPasst(KontrolleHandler._uebSuchHeu(x), App.suchWoerter(wort))).length;
+    return { n: liste.length, id: s.id, wort, voll: App.suchNorm(s.vorname) + ' ' + App.suchNorm(s.nachname), erwartet };
+  });
+  await page.keyboard.press('/'); await page.waitForTimeout(150);
+  const a = await lage();
+  check(a.fokus === 'uebSuche' && a.zeilen === vorb.n, `Taste / setzt die Schreibmarke ins Suchfeld (${a.zeilen} Azubis sichtbar)`);
+  await page.keyboard.type(vorb.wort, { delay: 20 }); await page.waitForTimeout(250);
+  const b = await lage();
+  check(b.zeilen === vorb.erwartet && b.zeilen >= 1 && b.zeilen < vorb.n && b.stand.startsWith(`${b.zeilen} von ${vorb.n}`), `„${vorb.wort}“ filtert beim Tippen: ${b.stand}`);
+  check(b.marken.length >= 1 && b.marken.every(m => App_suchNorm(m) === vorb.wort || vorb.wort.includes(App_suchNorm(m)) || App_suchNorm(m).includes(vorb.wort.slice(0, 2))) && !!b.ziel, `Treffer gelb markiert (${b.marken.slice(0, 3).join(', ')}), ein Treffer als Enter-Ziel hervorgehoben`);
+  await page.keyboard.press('Control+a'); await page.keyboard.type(vorb.voll, { delay: 10 }); await page.waitForTimeout(250);
+  const c = await lage();
+  check(c.zeilen >= 1 && c.ziel === String(vorb.id) || c.zeilen > 1, `Vor- und Nachname grenzen ein (${c.zeilen} Treffer)`);
+  // Abgleich zeichnet neu: Text, Fokus und Schreibmarke bleiben
+  const d = await page.evaluate(async () => { App._smartRefresh(); await new Promise(r => setTimeout(r, 200)); const f = document.getElementById('uebSuche'); return { fokus: document.activeElement === f, wert: f.value, caret: f.selectionStart, zeilen: [...document.querySelectorAll('.ueb-tabelle tbody tr[data-sid]')].filter(t => t.offsetParent).length }; });
+  check(d.fokus && d.wert === vorb.voll && d.caret === vorb.voll.length && d.zeilen === c.zeilen, 'Neuzeichnen durch den Abgleich: Suchtext, Fokus und Schreibmarke bleiben');
+  await page.keyboard.press('Enter'); await page.waitForTimeout(700);
+  const e = await page.evaluate(() => ({ modus: KontrolleHandler._viewMode, sid: (KontrolleHandler.currentSchuelerList[KontrolleHandler.currentIndex] || {}).id, kopf: !!document.querySelector('#kontrolleContent .ke-leiste'), top: Math.round(document.getElementById('mainContent').scrollTop) }));
+  check(e.modus === 'einzeln' && e.kopf && String(e.sid) === c.ziel && e.top === 0, 'Enter öffnet den markierten Treffer in der Einzelansicht (oben)');
+  await page.evaluate(async () => { KontrolleHandler.fertig(); await new Promise(r => setTimeout(r, 900)); });
+  const f = await lage();
+  const blick = await page.evaluate((id) => { const tr = document.querySelector(`.ueb-tabelle tr[data-sid="${id}"]`); if (!tr) return null; const r = tr.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }, c.ziel);
+  check(f.zeilen === vorb.n && f.wert === '' && f.fokus === 'uebSuche', 'Nach „Fertig“: Liste wieder vollständig, Suche leer, Schreibmarke im Suchfeld');
+  check(blick === true, 'Die Zeile des eben geprüften Azubis steht im Blick');
+  await page.keyboard.type('qqqxyz', { delay: 10 }); await page.waitForTimeout(200);
+  const g = await lage();
+  check(g.zeilen === 0 && /Kein Treffer/.test(g.stand) && /Azubi hinzufügen/.test(g.stand), `Ohne Treffer: „${g.stand}“`);
+  await page.keyboard.press('Escape'); await page.waitForTimeout(200);
+  const h = await lage();
+  check(h.zeilen === vorb.n && h.wert === '' && h.fokus === 'uebSuche', 'Esc leert die Suche, alle Azubis wieder sichtbar');
+  // „Alle auswählen“ mit Filter nur die angezeigten
+  await page.keyboard.type(vorb.wort, { delay: 10 }); await page.waitForTimeout(200);
+  await page.locator('#uebAlle').click(); await page.waitForTimeout(200);
+  const i = await page.evaluate(() => { const n = KontrolleHandler._uebAuswahl.size; KontrolleHandler.uebAuswahlLeeren(); KontrolleHandler.uebSucheLeeren(false); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); return n; });
+  check(i === vorb.erwartet, `Häkchen im Tabellenkopf wählt mit aktiver Suche nur die ${vorb.erwartet} angezeigten`);
+  check(errors.length === before, 'Suchfeld der Übersicht ohne Konsolenfehler');
 }
 
 if (errors.length) {

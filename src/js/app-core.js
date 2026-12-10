@@ -4146,7 +4146,9 @@ const App = {
   _smartRefresh() {
     // Don't interrupt active editing
     const active = document.activeElement;
-    const isEditing = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT');
+    // Das Suchfeld der Übersicht zählt nicht: renderUebersicht erhält dort Text,
+    // Fokus und Schreibmarke – sonst hielte ein stehendes Suchfeld fremde Änderungen auf
+    const isEditing = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT') && active.id !== 'uebSuche';
     let neuGezeichnet = false;
 
     if (this.currentView === 'kontrolle') {
@@ -4202,7 +4204,7 @@ const App = {
     if (typeof KontrolleHandler === 'undefined' || !KontrolleHandler._uebNachholen) return false;
     if (this.currentView !== 'kontrolle' || KontrolleHandler._viewMode !== 'uebersicht') { KontrolleHandler._uebNachholen = false; return false; }
     const active = document.activeElement;
-    if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')) return false;
+    if (active && active.id !== 'uebSuche' && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT')) return false;
     KontrolleHandler._uebNachholen = false;
     const mc = document.getElementById('mainContent');
     const scrollY = mc ? mc.scrollTop : 0;
