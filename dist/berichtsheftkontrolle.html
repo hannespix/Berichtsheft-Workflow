@@ -8253,7 +8253,7 @@ const App = {
   // Programmstand: build.sh setzt hier den Zeitpunkt des Builds ein. Zwei
   // Rechner mit verschiedenen Ständen der HTML-Datei sehen sich sonst nie an –
   // die Kennung steht im Zustandsbild und unter Wartung → Verbindung.
-  BUILD: '2026-12-10 09:57 UTC',
+  BUILD: '2026-12-10 10:00 UTC',
   db: null,
   dbFileHandle: null,
   dbLastModified: null,
@@ -35615,10 +35615,10 @@ const KWNav = {
     cls += ' kw-session'; // currently being edited = in session
     if (this._selectedCells.has(cell)) cls += ' kw-selected'; // Selektion nicht verlieren
     // Halbes Feld (KW 52 und 53 teilen sich eins) bleibt halb – sonst bräche die Zeile um
-    const halb = cell.classList.contains('kw-halb');
+    const halb = !!(cell.classList && cell.classList.contains && cell.classList.contains('kw-halb'));
     if (halb) cls += ' kw-halb';
     // Feiertags-Marke der Woche behalten (ging beim Neuzeichnen der Zelle verloren)
-    const ft = cell.querySelector('.kw-ft');
+    const ft = typeof cell.querySelector === 'function' ? cell.querySelector('.kw-ft') : null;
     const ftHtml = ft ? ft.outerHTML : '';
     cell.className = cls;
     const fehlHtml = fehl > 0 ? `<span class="kw-fehltage">${fehl}</span>` : '';

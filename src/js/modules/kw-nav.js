@@ -684,10 +684,10 @@ const KWNav = {
     cls += ' kw-session'; // currently being edited = in session
     if (this._selectedCells.has(cell)) cls += ' kw-selected'; // Selektion nicht verlieren
     // Halbes Feld (KW 52 und 53 teilen sich eins) bleibt halb – sonst bräche die Zeile um
-    const halb = cell.classList.contains('kw-halb');
+    const halb = !!(cell.classList && cell.classList.contains && cell.classList.contains('kw-halb'));
     if (halb) cls += ' kw-halb';
     // Feiertags-Marke der Woche behalten (ging beim Neuzeichnen der Zelle verloren)
-    const ft = cell.querySelector('.kw-ft');
+    const ft = typeof cell.querySelector === 'function' ? cell.querySelector('.kw-ft') : null;
     const ftHtml = ft ? ft.outerHTML : '';
     cell.className = cls;
     const fehlHtml = fehl > 0 ? `<span class="kw-fehltage">${fehl}</span>` : '';
