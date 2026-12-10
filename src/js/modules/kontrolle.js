@@ -68,6 +68,7 @@ const KontrolleHandler = {
       this._bereich = Array.isArray(auft) ? { von: auft[0], bis: auft[1] } : null;
       this._ajZustand = new Map();
       this._uebScroll = null;
+      this._uebSuchText = ''; this._uebSuchPos = 0; this._uebSuchSprung = false;
       this._uebAuswahl = new Set();
       this._uebLetzte = null;
       this._geladenerTermin = this.currentTerminId;
@@ -592,7 +593,8 @@ const KontrolleHandler = {
   },
   // Einzelne Zeile; Umschalt+Klick wählt den Bereich seit dem letzten Klick (in Anzeige-Reihenfolge)
   uebWaehlen(sid, an, ev) {
-    const folge = (this._uebFolge || this._reihenfolge()).map(i => this.currentSchuelerList[i].id);
+    const sicht = new Set(this._uebSichtbareIds());
+    const folge = (this._uebFolge || this._reihenfolge()).map(i => this.currentSchuelerList[i].id).filter(id => sicht.has(id));
     if (ev && ev.shiftKey && this._uebLetzte != null && folge.includes(this._uebLetzte)) {
       const a = folge.indexOf(this._uebLetzte), b = folge.indexOf(sid);
       folge.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(id => { if (an) this._uebAuswahl.add(id); else this._uebAuswahl.delete(id); });
@@ -603,11 +605,15 @@ const KontrolleHandler = {
   uebGruppeWaehlen(key, an) {
     const g = this._uebGruppen().find(x => x.key === key);
     if (!g) return;
-    g.indizes.forEach(i => { const id = this.currentSchuelerList[i].id; if (an) this._uebAuswahl.add(id); else this._uebAuswahl.delete(id); });
+    const sicht = new Set(this._uebSichtbareIds());
+    g.indizes.forEach(i => { const id = this.currentSchuelerList[i].id; if (!sicht.has(id)) return; if (an) this._uebAuswahl.add(id); else this._uebAuswahl.delete(id); });
     this._uebSammelZeigen();
   },
+  // Mit aktiver Suche: nur die angezeigten Zeilen (die übrige Auswahl bleibt)
   uebAlleWaehlen(an) {
-    this._uebAuswahl = new Set(an ? this.currentSchuelerList.map(s => s.id) : []);
+    if (this._uebSuchWoerter().length) {
+      this._uebSichtbareIds().forEach(id => { if (an) this._uebAuswahl.add(id); else this._uebAuswahl.delete(id); });
+    } else this._uebAuswahl = new Set(an ? this.currentSchuelerList.map(s => s.id) : []);
     this._uebSammelZeigen();
   },
   uebAuswahlLeeren() { this._uebAuswahl = new Set(); this._uebLetzte = null; this._uebSammelZeigen(); },
@@ -615,6 +621,7 @@ const KontrolleHandler = {
   _uebSammelZeigen() {
     const ids = this._uebAuswahlIds();
     const n = ids.length;
+    const sichtSet = this._uebSuchWoerter().length ? new Set(this._uebSichtbareIds()) : null;
     if (document.querySelectorAll) {
       document.querySelectorAll('.ueb-chk').forEach(c => {
         const an = this._uebAuswahl.has(parseInt(c.dataset.sid));
@@ -624,11 +631,16 @@ const KontrolleHandler = {
       const gruppen = n || document.querySelector('.ueb-gruppe-chk') ? this._uebGruppen() : [];
       document.querySelectorAll('.ueb-gruppe-chk').forEach(c => {
         const g = gruppen.find(x => x.key === c.dataset.gruppe);
-        c.checked = !!g && g.indizes.length > 0 && g.indizes.every(i => this._uebAuswahl.has(this.currentSchuelerList[i].id));
+        const gIds = g ? g.indizes.map(i => this.currentSchuelerList[i].id).filter(id => !sichtSet || sichtSet.has(id)) : [];
+        c.checked = gIds.length > 0 && gIds.every(id => this._uebAuswahl.has(id));
       });
     }
     const alle = document.getElementById('uebAlle');
-    if (alle) { alle.checked = n > 0 && n === this.currentSchuelerList.length; alle.indeterminate = n > 0 && n < this.currentSchuelerList.length; }
+    if (alle) {
+      const basis = sichtSet ? [...sichtSet] : this.currentSchuelerList.map(s => s.id);
+      const nSicht = basis.filter(id => this._uebAuswahl.has(id)).length;
+      alle.checked = nSicht > 0 && nSicht === basis.length; alle.indeterminate = nSicht > 0 && nSicht < basis.length;
+    }
     const leiste = document.getElementById('uebSammel');
     if (!leiste) return;
     if (!n) { leiste.style.display = 'none'; leiste.innerHTML = ''; return; }
@@ -961,6 +973,10 @@ const KontrolleHandler = {
     const uebCtx = this._uebKontext(terminId);
     const werte = [];
     const gewaehlt = this._uebAuswahl || (this._uebAuswahl = new Set());
+    const suchExtra = this._uebSuchExtra = {};
+    // Suchfeld: Fokus und Schreibmarke über das Neuzeichnen retten
+    const suchAlt = document.getElementById('uebSuche');
+    const suchFokus = suchAlt && document.activeElement === suchAlt ? { von: suchAlt.selectionStart, bis: suchAlt.selectionEnd } : null;
     const rows = schueler.map((s, i) => {
       const frName = frLookup[s.fachrichtung_id] || '–';
       const isExtraSchueler = !linkedKlassenIds.has(s.klasse_id);
@@ -1040,16 +1056,17 @@ const KontrolleHandler = {
       const zulZeigen = this._zulAlle || imLetztenAJ || isZulassung || isPA || !!(this._zulZeigen && this._zulZeigen[s.id]);
       const w = this._uebWert(s, i, ke, uebCtx, fehlGesamt);
       werte.push(w);
+      suchExtra[s.id] = (frName !== '–' ? frName : '') + (w.lehrjahr ? ` ${w.lehrjahr}. Lj. ${w.lehrjahr}. Lehrjahr` : '');
       const nameLang = `${esc(s.nachname)}, ${esc(s.vorname)}`;
-      return `<tr data-sid="${s.id}" class="${gewaehlt.has(s.id) ? 'ueb-gewaehlt' : ''}" style="${isPA ? 'background:var(--clr-red-light) !important;border-left:4px solid var(--clr-red)' : !isAnw ? 'opacity:0.5;background:var(--clr-warm)' : isDone && !isOK ? 'background:var(--clr-red-light)' : isDone && isOK ? 'background:var(--clr-green-light)' : heft === 'digital_offen' ? 'background:var(--clr-blue-light)' : ''}">
+      return `<tr data-sid="${s.id}" data-idx="${i}" class="${gewaehlt.has(s.id) ? 'ueb-gewaehlt' : ''}" style="${isPA ? 'background:var(--clr-red-light) !important;border-left:4px solid var(--clr-red)' : !isAnw ? 'opacity:0.5;background:var(--clr-warm)' : isDone && !isOK ? 'background:var(--clr-red-light)' : isDone && isOK ? 'background:var(--clr-green-light)' : heft === 'digital_offen' ? 'background:var(--clr-blue-light)' : ''}">
         <td class="ueb-nr"><label title="Für Sammelaktionen auswählen (Umschalt+Klick: Bereich)"><input type="checkbox" class="ueb-chk" data-sid="${s.id}" ${gewaehlt.has(s.id) ? 'checked' : ''} onclick="KontrolleHandler.uebWaehlen(${s.id}, this.checked, event)" aria-label="Auswählen: ${nameLang}"> ${i+1}</label></td>
         <td data-sort="${esc(s.nachname)}, ${esc(s.vorname)}">
-          <strong>${esc(s.nachname)}</strong>, ${esc(s.vorname)}
+          <strong class="ueb-sn">${esc(s.nachname)}</strong>, <span class="ueb-sv">${esc(s.vorname)}</span>
           ${isExtraSchueler ? '<span style="font-size:12px;padding:1px 5px;background:var(--clr-blue-light);color:var(--clr-blue);border-radius:8px;margin-left:4px" title="Manuell hinzugefügt (andere Klasse)">Extra</span>' : ''}
           ${s.zustaendiges_amt && s.zustaendiges_amt !== App.EIGENES_AMT ? `<span style="font-size:12px;padding:1px 5px;background:var(--clr-blue-light);border-radius:8px;margin-left:4px;font-weight:600" title="Fremdes zuständiges Amt: ${esc(App.amtLabel(s.zustaendiges_amt))} – Ergebnis nach der Kontrolle über &quot;§ Ämter&quot; weitergeben">§ ${esc(s.zustaendiges_amt)}</span>` : ''}
           ${App.isVerkuerzer(s.ausbildungsbeginn, s.ausbildungsende, s.id) ? '<span style="font-size:12px;padding:1px 5px;background:var(--clr-purple-light);color:var(--clr-purple);border-radius:8px;margin-left:4px" title="Verkürzte Ausbildung">Verk.</span>' : ''}
           ${isPA ? '<span style="font-size:12px;padding:1px 5px;background:var(--clr-red);color:white;border-radius:8px;margin-left:4px;font-weight:700" title="An Prüfungsausschuss übergeben">PA</span>' : ''}
-          <div style="font-size:12px;color:var(--clr-text-light)"><span title="${esc(ampel.label)}" aria-label="${esc(ampel.label)}">${ampel.icon}</span> ${esc(s.ausbildungsstaette||'')}${frName !== '–' ? ` · ${esc(frName)}` : ''}${w.lehrjahr ? ` · ${w.lehrjahr}. Lj.` : ''} ${typeof AzubiSeite!=='undefined'?`<a href="#" onclick="event.preventDefault();AzubiSeite.oeffnen(${s.id}, 'uebersicht', { zurueck: { terminId: ${terminId}, schuelerId: ${s.id} } })" style="color:var(--clr-forest);text-decoration:none" title="Azubi-Seite (Kontakt, Betrieb, Schule, Ausbildungsstand) – mit Rückweg in diese Durchsicht">${svgIcon('dashboard', 12)}</a>`:''}</div>
+          <div style="font-size:12px;color:var(--clr-text-light)"><span title="${esc(ampel.label)}" aria-label="${esc(ampel.label)}">${ampel.icon}</span> <span class="ueb-sb">${esc(s.ausbildungsstaette||'')}</span>${frName !== '–' ? ` · ${esc(frName)}` : ''}${w.lehrjahr ? ` · ${w.lehrjahr}. Lj.` : ''} ${typeof AzubiSeite!=='undefined'?`<a href="#" onclick="event.preventDefault();AzubiSeite.oeffnen(${s.id}, 'uebersicht', { zurueck: { terminId: ${terminId}, schuelerId: ${s.id} } })" style="color:var(--clr-forest);text-decoration:none" title="Azubi-Seite (Kontakt, Betrieb, Schule, Ausbildungsstand) – mit Rückweg in diese Durchsicht">${svgIcon('dashboard', 12)}</a>`:''}</div>
         </td>
         <td class="ueb-klasse-zelle" data-sort="${esc(w.klasse)}">
           <input type="text" class="form-control ueb-klasse" list="uebKlassenListe" maxlength="${App.SCHULKLASSE_MAX}" value="${esc(w.klasse)}" data-sid="${s.id}" placeholder="–" autocomplete="off"
@@ -1143,7 +1160,16 @@ const KontrolleHandler = {
         </div>
 
         <!-- Gruppieren · Sortieren (je Person gemerkt) -->
-        <div class="ueb-leiste" role="group" aria-label="Liste ordnen">
+        <div class="ueb-leiste" role="group" aria-label="Liste durchsuchen und ordnen">
+          <span class="ueb-suche">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <input type="text" id="uebSuche" class="form-control" placeholder="Azubi suchen …  ( / )" autocomplete="off" spellcheck="false" value="${esc(this._uebSuchText || '')}"
+              aria-label="Azubi in dieser Liste suchen – Name, Betrieb, Klasse oder Fachrichtung. Enter öffnet den markierten Treffer, Pfeiltasten wechseln ihn, Esc leert die Suche"
+              title="Filtert die Liste beim Tippen (Name, Betrieb, Klasse, Fachrichtung; mehrere Wörter möglich). Enter öffnet den markierten Treffer · ↓ ↑ wechseln ihn · Esc leert die Suche · Taste / springt ins Feld"
+              oninput="KontrolleHandler.uebSuchen(this.value)" onkeydown="KontrolleHandler.uebSuchTaste(event)">
+            <button type="button" id="uebSucheLeeren" class="ueb-suche-x" onclick="KontrolleHandler.uebSucheLeeren(true)" aria-label="Suche leeren" title="Suche leeren (Esc)" style="display:none">✕</button>
+          </span>
+          <span id="uebSucheStand" class="ueb-suche-stand" role="status" aria-live="polite"></span>
           <label>Gruppieren <select id="uebGruppe" class="form-control" onchange="KontrolleHandler.uebGruppeSetzen(this.value)">${this.UEB_GRUPPEN.map(([k, l]) => `<option value="${k}" ${ordnung.gruppe === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
           <label>Sortieren <select id="uebSort" class="form-control" onchange="KontrolleHandler.uebSortSetzen(this.value)">${this.UEB_SORT.map(([k, l]) => `<option value="${k}" ${ordnung.sort === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
           <button class="btn btn-sm btn-secondary" onclick="KontrolleHandler.uebSortRichtung()" title="Sortierrichtung umkehren" aria-label="Sortierrichtung umkehren (${ordnung.ab ? 'absteigend' : 'aufsteigend'})">${ordnung.ab ? '↓ absteigend' : '↑ aufsteigend'}</button>
@@ -1156,7 +1182,7 @@ const KontrolleHandler = {
           <table class="data-table ueb-tabelle" data-sort-eigen="1" data-kein-export>
             <thead><tr>
               <th class="ueb-nr"><label title="Alle auswählen"><input type="checkbox" id="uebAlle" onclick="KontrolleHandler.uebAlleWaehlen(this.checked)" aria-label="Alle Azubis auswählen"></label> ${this._uebSortKopf('nr', '#', ordnung)}</th>
-              <th>${this._uebSortKopf('name', 'Azubi', ordnung)}</th>
+              <th style="min-width:210px">${this._uebSortKopf('name', 'Azubi', ordnung)}</th>
               <th style="width:104px" title="Klasse an der Berufsschule – frei eintragbar (z. B. G2a), wird beim Azubi gespeichert. Unabhängig von Fachrichtung und Jahrgang: drei GaLaBau-Klassen oder eine gemischte Produktionsgärtner-Klasse lassen sich so abbilden.">${this._uebSortKopf('klasse', 'Klasse', ordnung)}</th>
               <th style="width:50px;text-align:center" title="${istEinsendung ? 'Berichtsheft eingegangen (Hersendung ans RP)' : 'Anwesend bei der Durchsicht'}">${istEinsendung ? 'Heft da' : 'Anw.'}</th>
               <th style="width:204px" title="Vorlage des Berichtshefts (Papier · digital · wird digital nachgereicht) und eine kurze interne Notiz – z. B. „schickt PDF bis Freitag“. Die Notiz steht nicht auf dem Bogen und geht nicht an den Betrieb.">${this._uebSortKopf('heft', 'Heft', ordnung)} · Notiz</th>
@@ -1193,8 +1219,161 @@ const KontrolleHandler = {
     `;
     // Terminzeile (Menü „Termin ▾“ mit den aktuellen Zahlen) nachziehen
     this._terminZeile();
+    this._uebSucheAnwenden();
     this._uebSammelZeigen();
     if (ausEinzel) this._uebScrollWiederherstellen(terminId);
+    // Suchfeld: Fokus behalten (Neuzeichnen beim Abgleich) bzw. nach einem Sprung
+    // aus der Suche wieder hineinsetzen – der nächste Name lässt sich sofort tippen
+    const suchNeu = document.getElementById('uebSuche');
+    if (suchNeu && (suchFokus || (ausEinzel && (this._uebSuchSprung || this._uebSuchText)))) {
+      try { suchNeu.focus({ preventScroll: true }); } catch (e) { try { suchNeu.focus(); } catch (e2) {} }
+      try { if (suchFokus) suchNeu.setSelectionRange(suchFokus.von, suchFokus.bis); else suchNeu.select(); } catch (e) {}
+    }
+    if (ausEinzel) this._uebSuchSprung = false;
+  },
+
+  // ── Suchfeld der Übersicht: filtern, markieren, springen ──
+  // Der Suchbegriff gilt je Termin (loadTermin leert ihn). Gefiltert wird ohne
+  // Neuzeichnen: Zeilen ohne Treffer bekommen .ueb-versteckt, Gruppenköpfe ohne
+  // sichtbare Zeile ebenso. Die Nummern (#) und die Reihenfolge bleiben.
+  _uebSuchText: '',
+  _uebSuchExtra: {},
+  _uebSuchPos: 0,
+  _uebSuchSprung: false,
+  UEB_SUCHE_FELDER: ['nachname', 'vorname', 'ausbildungsstaette', 'schulklasse'],
+  _uebSuchWoerter() { return App.suchWoerter(this._uebSuchText || ''); },
+  _uebSuchHeu(s) {
+    return App.suchText(...this.UEB_SUCHE_FELDER.map(f => s[f]), (this._uebSuchExtra || {})[s.id]);
+  },
+  // Kennungen der Azubis, die zur Suche passen, in Anzeige-Reihenfolge (ohne Suche: alle)
+  _uebSichtbareIds() {
+    const w = this._uebSuchWoerter();
+    const folge = (this._uebFolge || this._reihenfolge()).map(i => this.currentSchuelerList[i]).filter(Boolean);
+    return (w.length ? folge.filter(s => App.suchPasst(this._uebSuchHeu(s), w)) : folge).map(s => s.id);
+  },
+  // Treffer im Text hervorheben – zeichenweise normalisiert, damit „mueller“
+  // auch „Müller“ markiert und „weiss“ auch „Weiß“
+  _uebMarkiere(text, woerter) {
+    const t = String(text ?? '');
+    if (!t || !woerter || !woerter.length) return esc(t);
+    const an = new Array(t.length).fill(false);
+    [0, 1].forEach(form => {
+      let norm = ''; const map = [];
+      for (let i = 0; i < t.length; i++) {
+        const z = /\s/.test(t[i]) ? ' ' : (form ? App.suchNorm2(t[i]) : App.suchNorm(t[i]));
+        for (let k = 0; k < z.length; k++) map.push(i);
+        norm += z;
+      }
+      woerter.forEach(paar => {
+        const wort = paar[form];
+        if (!wort) return;
+        for (let p = norm.indexOf(wort); p >= 0; p = norm.indexOf(wort, p + 1)) {
+          for (let k = p; k < p + wort.length; k++) an[map[k]] = true;
+        }
+      });
+    });
+    let html = '';
+    for (let i = 0; i < t.length;) {
+      let j = i; while (j < t.length && an[j] === an[i]) j++;
+      html += an[i] ? `<mark class="ueb-mark">${esc(t.slice(i, j))}</mark>` : esc(t.slice(i, j));
+      i = j;
+    }
+    return html;
+  },
+  uebSuchen(text) {
+    this._uebSuchText = String(text ?? '');
+    this._uebSuchPos = 0;
+    this._uebSucheAnwenden();
+    this._uebSammelZeigen();
+  },
+  uebSucheLeeren(fokus) {
+    const feld = document.getElementById('uebSuche');
+    if (feld) { feld.value = ''; if (fokus) { try { feld.focus({ preventScroll: true }); } catch (e) {} } }
+    this.uebSuchen('');
+  },
+  _uebSucheAnwenden() {
+    const w = this._uebSuchWoerter();
+    const aktiv = w.length > 0;
+    const sichtbar = new Set(this._uebSichtbareIds());
+    const nachId = {};
+    this.currentSchuelerList.forEach(s => { nachId[s.id] = s; });
+    const tabelle = document.querySelector('#kontrolleContent .ueb-tabelle');
+    const zeilen = tabelle ? [...tabelle.querySelectorAll('tbody tr')] : [];
+    const treffer = [];
+    let gruppe = null, gruppeHat = false;
+    const gruppeZu = () => { if (gruppe) gruppe.classList.toggle('ueb-versteckt', aktiv && !gruppeHat); };
+    zeilen.forEach(tr => {
+      if (tr.classList.contains('ueb-gruppe')) { gruppeZu(); gruppe = tr; gruppeHat = false; return; }
+      const sid = parseInt(tr.dataset.sid);
+      const s = nachId[sid];
+      if (!s) return;
+      const da = !aktiv || sichtbar.has(sid);
+      tr.classList.toggle('ueb-versteckt', !da);
+      tr.classList.remove('ueb-such-ziel');
+      if (da) { gruppeHat = true; if (aktiv) treffer.push(tr); }
+      // Markierung nur neu setzen, wenn sie sich ändert (Tippen bleibt flüssig)
+      const marke = da && aktiv ? (this._uebSuchText || '') : '';
+      if ((tr.dataset.marke || '') !== marke) {
+        tr.dataset.marke = marke;
+        [['.ueb-sn', s.nachname], ['.ueb-sv', s.vorname], ['.ueb-sb', s.ausbildungsstaette || '']].forEach(([sel, wert]) => {
+          const el = tr.querySelector(sel);
+          if (el) el.innerHTML = marke ? this._uebMarkiere(wert, w) : esc(wert);
+        });
+      }
+    });
+    gruppeZu();
+    // Ziel für Enter: der markierte Treffer (Pfeiltasten wechseln ihn)
+    this._uebSuchPos = Math.max(0, Math.min(this._uebSuchPos || 0, treffer.length - 1));
+    if (aktiv && treffer.length) treffer[this._uebSuchPos].classList.add('ueb-such-ziel');
+    this._uebSuchTreffer = treffer;
+    const stand = document.getElementById('uebSucheStand');
+    if (stand) {
+      const n = this.currentSchuelerList.length;
+      stand.innerHTML = !aktiv ? ''
+        : treffer.length ? `<strong>${treffer.length}</strong> von ${n}${treffer.length > 1 ? ' · Enter öffnet den markierten' : ' · Enter öffnet'}`
+        : `Kein Treffer in dieser Durchsicht · <a href="#" onclick="event.preventDefault();KontrolleHandler.showAddSchueler()">+ Azubi hinzufügen</a>`;
+      stand.classList.toggle('leer', aktiv && !treffer.length);
+    }
+    const x = document.getElementById('uebSucheLeeren');
+    if (x) x.style.display = (this._uebSuchText || '') ? '' : 'none';
+    return treffer.length;
+  },
+  uebSuchTaste(ev) {
+    if (!ev) return;
+    const treffer = this._uebSuchTreffer || [];
+    if (ev.key === 'Enter') {
+      ev.preventDefault();
+      if (this._uebSuchWoerter().length && treffer.length) this.uebSuchOeffnen();
+    } else if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      if (!treffer.length) return;
+      ev.preventDefault();
+      this._uebSuchPos = (this._uebSuchPos + (ev.key === 'ArrowDown' ? 1 : treffer.length - 1)) % treffer.length;
+      treffer.forEach((tr, i) => tr.classList.toggle('ueb-such-ziel', i === this._uebSuchPos));
+      try { treffer[this._uebSuchPos].scrollIntoView({ block: 'nearest' }); } catch (e) {}
+    } else if (ev.key === 'Escape') {
+      // Erst leeren, beim zweiten Esc das Feld verlassen
+      ev.preventDefault(); ev.stopPropagation();
+      if (this._uebSuchText) this.uebSucheLeeren(true);
+      else { try { ev.target.blur(); } catch (e) {} }
+    }
+  },
+  // Markierten Treffer in der Einzelansicht öffnen; die Suche ist danach leer,
+  // und beim Zurückkommen steht die Schreibmarke wieder im Feld
+  uebSuchOeffnen() {
+    const tr = (this._uebSuchTreffer || [])[this._uebSuchPos || 0];
+    const idx = tr ? parseInt(tr.dataset.idx) : NaN;
+    if (!(idx >= 0) || !this.currentSchuelerList[idx]) return false;
+    this._uebSuchText = '';
+    const feld = document.getElementById('uebSuche'); if (feld) feld.value = '';
+    this._uebSuchSprung = true;
+    this._viewMode = 'einzeln';
+    this.currentIndex = idx;
+    const sid = this.currentSchuelerList[idx].id;
+    this.enterSchüler();
+    // Die gemerkte Scrollstelle gehörte zur gefilterten Liste – beim Zurückkommen
+    // (ungefiltert) steht stattdessen die Zeile dieses Azubis im Blick
+    this._uebScroll = { terminId: this.currentTerminId, sid };
+    return true;
   },
   // ── Scrollstand der Übersicht ──
   // Die Einzelansicht öffnet oben; Übersicht und Einzelansicht teilen sich aber
@@ -1210,7 +1389,18 @@ const KontrolleHandler = {
     const mc = document.getElementById('mainContent');
     if (!mc) return;
     const m = this._uebScroll;
-    const ziel = m && m.terminId === terminId ? m.top : 0;
+    // Nach einem Sprung aus der Suche: die Zeile dieses Azubis in die Mitte
+    if (m && m.terminId === terminId && m.sid != null) {
+      const tr = document.querySelector(`#kontrolleContent .ueb-tabelle tr[data-sid="${parseInt(m.sid)}"]`);
+      if (tr && !tr.classList.contains('ueb-versteckt')) {
+        try {
+          const r = tr.getBoundingClientRect(), rm = mc.getBoundingClientRect();
+          mc.scrollTop = Math.max(0, mc.scrollTop + (r.top - rm.top) - (mc.clientHeight - r.height) / 2);
+        } catch(e) {}
+        return;
+      }
+    }
+    const ziel = m && m.terminId === terminId && m.top != null ? m.top : 0;
     try { mc.scrollTop = Math.max(0, Math.min(ziel, mc.scrollHeight - mc.clientHeight)); } catch(e) {}
   },
 

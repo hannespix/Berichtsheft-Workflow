@@ -331,6 +331,114 @@ console.log('\n══ Klasse eines Kollegen erscheint in der offenen Durchsicht 
   db.run("UPDATE schueler SET schulklasse='', ausbildungsstaette='Blumen Zeh' WHERE id=3");
 }
 
+console.log('\n══ Suchfeld der Übersicht: filtern, markieren, springen ══');
+{
+  sandbox.esc = (x) => String(x ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  db.run("UPDATE schueler SET nachname='Müller-Weiß', vorname='Zoë', schulklasse='G2a' WHERE id=2");
+  const klassenAlt = App.query('SELECT id, schulklasse FROM schueler WHERE id <= 5');
+  db.run("UPDATE schueler SET schulklasse='' WHERE id <= 5");
+  db.run("UPDATE schueler SET schulklasse='G2a' WHERE id IN (1,2)");
+  KH.currentSchuelerList = App.query('SELECT * FROM schueler WHERE id <= 5 ORDER BY id');
+  KH._uebFolge = null; KH._uebAuswahl = new Set();
+  KH._uebSuchExtra = { 1: 'GaLaBau 2. Lj. 2. Lehrjahr', 2: 'GaLaBau 2. Lj. 2. Lehrjahr', 3: 'Zierpflanzenbau 2. Lj. 2. Lehrjahr', 4: 'GaLaBau 1. Lj. 1. Lehrjahr', 5: 'Baumschule 2. Lj. 2. Lehrjahr' };
+  const such = (q) => { KH._uebSuchText = q; return KH._uebSichtbareIds().slice().sort((x, y) => x - y).join(','); };
+  check(such('') === '1,2,3,4,5', 'ohne Suchbegriff bleiben alle Azubis sichtbar');
+  check(such('mueller') === '2' && such('MÜLLER') === '2' && such('muller') === '2', 'Umlaute und Groß/Klein spielen keine Rolle (mueller, MÜLLER, muller)');
+  check(such('weiss') === '2' && such('weiß') === '2' && such('zoe') === '2', 'ß ↔ ss und Akzente (weiss, weiß, zoe)');
+  check(such('grünbau') === '1,4' && such('gruenbau dana') === '4', 'Betrieb wird durchsucht; mehrere Wörter grenzen ein (Reihenfolge egal)');
+  check(such('g2a') === '1,2' && such('zierpfl') === '3' && such('baumschule') === '5', 'Klasse an der Berufsschule und Fachrichtung werden durchsucht');
+  check(such('1. lj') === '4' && such('xyz') === '', 'Lehrjahr als Suchwort; ohne Treffer leere Liste');
+  // Reihenfolge = Anzeige-Reihenfolge
+  KH._uebFolge = [4, 3, 2, 1, 0];
+  KH._uebSuchText = 'grünbau';
+  check(KH._uebSichtbareIds().join(',') === '4,1', 'Treffer in der Anzeige-Reihenfolge der Liste');
+  KH._uebFolge = null;
+
+  // Markierung
+  const w = (q) => App.suchWoerter(q);
+  check(KH._uebMarkiere('Müller-Weiß', w('mueller')) === '<mark class="ueb-mark">Müller</mark>-Weiß', '„mueller“ markiert „Müller“');
+  check(KH._uebMarkiere('Müller-Weiß', w('weiss')) === 'Müller-<mark class="ueb-mark">Weiß</mark>', '„weiss“ markiert „Weiß“');
+  check(KH._uebMarkiere('Müller-Weiß', w('mul wei')) === '<mark class="ueb-mark">Mül</mark>ler-<mark class="ueb-mark">Wei</mark>ß', 'mehrere Wörter, auch ohne Umlaut-Umschrift (mul)');
+  check(KH._uebMarkiere('Adler', w('xyz')) === 'Adler' && KH._uebMarkiere('Adler', []) === 'Adler' && KH._uebMarkiere('', w('a')) === '', 'ohne Treffer oder ohne Suche bleibt der Text unverändert');
+  check(KH._uebMarkiere('A<b> & Co', w('co')) === 'A&lt;b&gt; &amp; <mark class="ueb-mark">Co</mark>', 'Sonderzeichen werden maskiert');
+  check(KH._uebMarkiere('Anna', w('a')) === '<mark class="ueb-mark">A</mark>nn<mark class="ueb-mark">a</mark>', 'jedes Vorkommen wird markiert');
+
+  // Auswahl: mit Suche nur die angezeigten
+  KH._uebSuchText = 'grünbau';
+  KH.uebAlleWaehlen(true);
+  check([...KH._uebAuswahl].sort().join(',') === '1,4', '„Alle auswählen“ mit aktiver Suche wählt nur die angezeigten Azubis');
+  KH._uebSuchText = 'conrad'; KH.uebAlleWaehlen(true);
+  check([...KH._uebAuswahl].sort().join(',') === '1,3,4', 'die übrige Auswahl bleibt dabei erhalten');
+  KH.uebAlleWaehlen(false);
+  check([...KH._uebAuswahl].sort().join(',') === '1,4', 'Abwählen nimmt nur die angezeigten heraus');
+  KH._uebSuchText = ''; KH.uebAlleWaehlen(true);
+  check(KH._uebAuswahl.size === 5, 'ohne Suche wie bisher: alle');
+  KH.uebAlleWaehlen(false);
+  // Umschalt+Klick: Bereich nur über angezeigte Zeilen
+  KH._uebSuchText = 'g2a'; KH._uebLetzte = null;
+  KH.uebWaehlen(1, true, {}); KH.uebWaehlen(2, true, { shiftKey: true });
+  check([...KH._uebAuswahl].sort().join(',') === '1,2', 'Umschalt+Klick wählt den Bereich nur über die angezeigten Zeilen');
+  KH._uebSuchText = ''; KH._uebAuswahl = new Set(); KH._uebLetzte = null;
+
+  // Tasten: Enter öffnet den markierten Treffer, Pfeile wechseln ihn, Esc leert
+  const zeile = (idx) => { const kl = new Set(); return { dataset: { idx: String(idx) }, classList: { toggle: (c, an) => an ? kl.add(c) : kl.delete(c), add: (c) => kl.add(c), contains: (c) => kl.has(c) }, scrollIntoView() {}, kl }; };
+  let geoeffnet = null; const enterAlt = KH.enterSchüler; KH.enterSchüler = () => { geoeffnet = KH.currentIndex; };
+  KH._uebSuchText = 'grünbau'; KH._uebSuchTreffer = [zeile(0), zeile(3)]; KH._uebSuchPos = 0; KH._viewMode = 'uebersicht'; KH._uebSuchSprung = false;
+  let verhindert = 0; const ev = (key) => ({ key, preventDefault() { verhindert++; }, stopPropagation() {}, target: { blur() {} } });
+  KH.uebSuchTaste(ev('ArrowDown'));
+  check(KH._uebSuchPos === 1 && KH._uebSuchTreffer[1].kl.has('ueb-such-ziel') && !KH._uebSuchTreffer[0].kl.has('ueb-such-ziel'), '↓ setzt die Markierung auf den nächsten Treffer');
+  KH.uebSuchTaste(ev('ArrowDown'));
+  check(KH._uebSuchPos === 0, '↓ am Ende beginnt wieder oben');
+  KH.uebSuchTaste(ev('ArrowUp'));
+  check(KH._uebSuchPos === 1, '↑ am Anfang springt ans Ende');
+  KH.uebSuchTaste(ev('Enter'));
+  check(geoeffnet === 3 && KH._viewMode === 'einzeln', 'Enter öffnet den markierten Treffer in der Einzelansicht');
+  check(KH._uebSuchText === '' && KH._uebSuchSprung === true, 'danach ist die Suche leer und der Rücksprung ins Suchfeld vorgemerkt');
+  check(KH._uebScroll && KH._uebScroll.sid === KH.currentSchuelerList[3].id && KH._uebScroll.terminId === 10, 'beim Zurückkommen steht die Zeile dieses Azubis im Blick (statt der Scrollstelle der gefilterten Liste)');
+  geoeffnet = null; KH._viewMode = 'uebersicht'; KH._uebSuchText = ''; KH._uebSuchTreffer = [];
+  KH.uebSuchTaste(ev('Enter'));
+  check(geoeffnet === null, 'Enter ohne Suchbegriff öffnet nichts');
+  KH._uebSuchText = 'xyz'; KH._uebSuchTreffer = [];
+  KH.uebSuchTaste(ev('Enter'));
+  check(geoeffnet === null, 'Enter ohne Treffer öffnet nichts');
+  KH._uebSuchText = 'abc';
+  KH.uebSuchTaste(ev('Escape'));
+  check(KH._uebSuchText === '', 'Esc leert die Suche');
+  KH.enterSchüler = enterAlt; KH._uebScroll = null; KH._uebSuchSprung = false; KH._viewMode = 'uebersicht';
+
+  // Abgleich: das Suchfeld hält das Neuzeichnen nicht auf
+  let gezeichnet = 0; const renderAlt = KH.renderUebersicht; KH.renderUebersicht = () => { gezeichnet++; };
+  const viewAlt = App.currentView, docAlt = sandbox.document.activeElement, badgesAlt = App.updateBadges;
+  App.currentView = 'kontrolle'; App.updateBadges = () => {};
+  sandbox.document.activeElement = { tagName: 'INPUT', id: 'uebSuche' };
+  App._smartRefresh();
+  check(gezeichnet === 1 && !KH._uebNachholen, 'fremde Änderung bei Fokus im Suchfeld: Übersicht wird trotzdem neu gezeichnet');
+  sandbox.document.activeElement = { tagName: 'INPUT', id: '' };
+  App._smartRefresh();
+  check(gezeichnet === 1 && KH._uebNachholen === true, 'bei jedem anderen Eingabefeld weiter: vormerken statt neu zeichnen');
+  sandbox.document.activeElement = { tagName: 'INPUT', id: 'uebSuche' };
+  check(App._uebersichtNachholen() === true && gezeichnet === 2, 'das Nachholen läuft auch mit Fokus im Suchfeld');
+  KH.renderUebersicht = renderAlt; App.currentView = viewAlt; sandbox.document.activeElement = docAlt; App.updateBadges = badgesAlt;
+
+  // Verdrahtung
+  const K = read('src/js/modules/kontrolle.js'), C = read('src/css/styles.css'), T = read('src/js/modules/keyboard-shortcuts.js'), V = read('src/js/modules/views.js');
+  const ue = K.split('  renderUebersicht() {')[1].split('  // Einen Azubi direkt aus der Übersicht')[0];
+  check(/id="uebSuche"[^>]*value="\$\{esc\(this\._uebSuchText \|\| ''\)\}"/.test(ue) && /oninput="KontrolleHandler\.uebSuchen\(this\.value\)" onkeydown="KontrolleHandler\.uebSuchTaste\(event\)"/.test(ue), 'Suchfeld in der Leiste über der Tabelle, Begriff bleibt über ein Neuzeichnen');
+  check(/id="uebSuche"[\s\S]{0,200}aria-label="Azubi in dieser Liste suchen/.test(ue) && /id="uebSucheLeeren"[^>]*aria-label="Suche leeren"/.test(ue) && /id="uebSucheStand" class="ueb-suche-stand" role="status" aria-live="polite"/.test(ue), 'Feld, Leeren-Knopf und Trefferzahl sind beschriftet');
+  check(/<tr data-sid="\$\{s\.id\}" data-idx="\$\{i\}"/.test(ue) && /<strong class="ueb-sn">/.test(ue) && /<span class="ueb-sv">/.test(ue) && /<span class="ueb-sb">/.test(ue), 'Zeilen tragen Index und Spannen für die Markierung');
+  check(/const suchFokus = suchAlt && document\.activeElement === suchAlt/.test(ue) && /suchNeu\.setSelectionRange\(suchFokus\.von, suchFokus\.bis\)/.test(ue), 'Neuzeichnen erhält Fokus und Schreibmarke im Suchfeld');
+  check(/ausEinzel && \(this\._uebSuchSprung \|\| this\._uebSuchText\)/.test(ue), 'zurück aus der Einzelansicht: Schreibmarke wieder im Suchfeld (nur wenn die Suche benutzt wurde)');
+  check(/this\._uebSuchText = ''; this\._uebSuchPos = 0; this\._uebSuchSprung = false;/.test(K.slice(K.indexOf('  loadTermin(terminId) {'), K.indexOf('  renderUebersicht() {'))), 'Terminwechsel leert die Suche');
+  check(/tr\.classList\.toggle\('ueb-versteckt', !da\)/.test(K) && /gruppe\.classList\.toggle\('ueb-versteckt', aktiv && !gruppeHat\)/.test(K), 'Zeilen ohne Treffer und leere Gruppenköpfe werden ausgeblendet (ohne Neuzeichnen)');
+  check(/Kein Treffer in dieser Durchsicht · <a href="#" onclick="event\.preventDefault\(\);KontrolleHandler\.showAddSchueler\(\)">/.test(K), 'ohne Treffer: Hinweis mit „+ Azubi hinzufügen“');
+  check(/getElementById\('kontrolleSearch'\), document\.getElementById\('uebSuche'\)\]\.find\(el => el && el\.offsetParent !== null\)/.test(T), 'Taste / springt in der Übersicht ins Suchfeld');
+  check(/\.ueb-tabelle tr\.ueb-versteckt \{ display: none; \}/.test(C) && /\.ueb-suche input\.form-control \{[^}]*font-size: 13px/.test(C) && /\.ueb-suche input\.form-control:focus-visible/.test(C) && /mark\.ueb-mark \{ background: var\(--clr-gelb\); color: var\(--clr-text\)/.test(C), 'Gestaltung: ausgeblendete Zeilen, Schrift ≥ 12 px, sichtbarer Fokus, Markierung in Landesgelb');
+  check(/Suchen in der Liste/.test(V), 'Hilfe erklärt die Suche');
+  db.run("UPDATE schueler SET nachname='Bauer', vorname='Ben' WHERE id=2");
+  klassenAlt.forEach(r => db.run('UPDATE schueler SET schulklasse=? WHERE id=?', [r.schulklasse || '', r.id]));
+  KH.currentSchuelerList = App.query('SELECT * FROM schueler WHERE id <= 5 ORDER BY nachname');
+}
+
 console.log('\n══ Verdrahtung ══');
 {
   const K = read('src/js/modules/kontrolle.js'), C = read('src/css/styles.css'), B = read('src/js/modules/berichte.js'), I = read('src/js/modules/import-handler.js'), T = read('src/js/modules/table-sort.js'), V = read('src/js/modules/views.js');

@@ -1764,6 +1764,22 @@ body.dark-mode .aktionen-menue .menue-liste { background: var(--clr-white); bord
 .ueb-leiste label { display: inline-flex; align-items: center; gap: 6px; color: var(--clr-text-light); }
 .ueb-leiste select.form-control { width: auto; padding: 3px 8px; font-size: 13px; }
 .ueb-leiste-hinweis { margin-left: auto; font-size: 12px; color: var(--clr-text-light); }
+/* Suchfeld der Übersicht: filtert die Zeilen, markiert Treffer, Enter öffnet */
+.ueb-suche { position: relative; display: inline-flex; align-items: center; }
+.ueb-suche svg { position: absolute; left: 8px; opacity: 0.55; pointer-events: none; }
+.ueb-suche input.form-control { width: 230px; max-width: 60vw; padding: 4px 26px 4px 28px; font-size: 13px; }
+.ueb-suche input.form-control:focus-visible { outline: 3px solid var(--clr-gelb); outline-offset: 1px; }
+.ueb-suche-x { position: absolute; right: 3px; border: 0; background: none; color: var(--clr-text-light); font-size: 12px; line-height: 1; padding: 5px 6px; cursor: pointer; border-radius: 4px; }
+.ueb-suche-x:hover { color: var(--clr-red); }
+.ueb-suche-x:focus-visible { outline: 3px solid var(--clr-gelb); outline-offset: 1px; }
+.ueb-suche-stand { font-size: 12px; color: var(--clr-text-light); }
+.ueb-suche-stand.leer { color: var(--clr-amber); font-weight: 600; }
+.ueb-suche-stand a { color: var(--clr-forest); }
+.ueb-tabelle tr.ueb-versteckt { display: none; }
+.ueb-tabelle tr.ueb-such-ziel > td:first-child { box-shadow: inset 4px 0 0 var(--clr-text); }
+.ueb-tabelle tr.ueb-such-ziel > td { border-top: 2px solid var(--clr-text); border-bottom: 2px solid var(--clr-text); }
+mark.ueb-mark { background: var(--clr-gelb); color: var(--clr-text); padding: 0 1px; border-radius: 2px; }
+body.dark-mode mark.ueb-mark { background: var(--clr-gelb-soft); box-shadow: inset 0 -2px 0 var(--clr-gelb); }
 .ueb-sort { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer; white-space: nowrap; }
 .ueb-sort:hover { text-decoration: underline; }
 .ueb-sort.aktiv { font-weight: 700; }

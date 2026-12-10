@@ -792,7 +792,7 @@ console.log('\n══ Einzelansicht öffnet oben ══');
     'Beim Öffnen eines Azubis merkt sich die Übersicht ihre Scrollstelle – nur, wenn sie gerade zu sehen ist');
   check(/const ausEinzel = !!document\.querySelector\('#kontrolleContent \.ke-leiste'\);/.test(ueb) && /if \(ausEinzel\) this\._uebScrollWiederherstellen\(terminId\);/.test(ueb),
     'renderUebersicht stellt die Stelle nur wieder her, wenn es aus der Einzelansicht kommt');
-  check(/m && m\.terminId === terminId \? m\.top : 0/.test(K) && /this\._uebScroll = null;/.test(K.slice(K.indexOf('  loadTermin(terminId) {'), K.indexOf('  renderUebersicht() {'))),
+  check(/m && m\.terminId === terminId && m\.top != null \? m\.top : 0/.test(K) && /this\._uebScroll = null;/.test(K.slice(K.indexOf('  loadTermin(terminId) {'), K.indexOf('  renderUebersicht() {'))),
     'Die gemerkte Stelle gilt je Termin; ein anderer Termin beginnt oben');
 }
 
