@@ -100,7 +100,7 @@ console.log('\n══ UI-Vereinfachung Paket 6: Durchsicht-Übersicht ══');
   check(/class="seg" role="group" aria-label="Ansicht der Durchsicht"/.test(ue) && !/<strong style="font-size:16px;font-family:var\(--font-display\)/.test(ue), 'Umschalter Übersicht | Einzelansicht; kein zweiter Termin-Kopf in der Karte (der steht in der Terminzeile)');
   const tz = K.split('  _terminZeile() {')[1].split('  _terminMenue(termin) {')[0];
   check(/class="tz-sub"/.test(tz) && /App\._isoKW\(d\)/.test(tz) && /\$\{liste\.length\} Azubi/.test(tz) && /t\.pruefer \|\| ''\]/.test(tz), 'Terminzeile: Datum (KW) · Ort · Azubis · Prüfer in einer Zeile, Klassen leise darunter');
-  check(/this\._terminZeile\(\);\n    this\._uebSammelZeigen\(\);\n  \},\n\n  \/\/ Einen Azubi direkt aus der Übersicht/.test(K), 'Übersicht zieht die Terminzeile nach (Zahlen im Menü aktuell)');
+  check(/this\._terminZeile\(\);\n    this\._uebSammelZeigen\(\);\n    if \(ausEinzel\) this\._uebScrollWiederherstellen\(terminId\);\n  \},/.test(K), 'Übersicht zieht die Terminzeile nach (Zahlen im Menü aktuell)');
   check(/\.zul-zelle \{ white-space: nowrap; font-size: 12px; \}/.test(CSS) && /\.fortschritt \.fs-balken \{/.test(CSS) && /\.termin-zeile \.tz-sub \{/.test(CSS), 'Stile für Zulassungszelle, Fortschritt und Terminzeile');
 }
 

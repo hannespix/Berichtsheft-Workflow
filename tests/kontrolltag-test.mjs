@@ -786,6 +786,14 @@ console.log('\n══ Einzelansicht öffnet oben ══');
   check(/this\.renderSchueler\(\);[\s\S]*this\._nachOben\(\);\s*this\.startLiveSync\(\);/.test(enter), 'enterSchüler setzt die Seite nach dem Zeichnen nach oben');
   check(/_nachOben\(\) \{[\s\S]{0,200}mc\.scrollTop = 0;[\s\S]{0,120}App\.kopfZeigen\(\)/.test(K), '_nachOben: Scrollbereich auf 0, Kopfzeile wieder zeigen');
   check(!/_nachOben\(\)/.test(render) && !/scrollTop = 0/.test(render), 'renderSchueler selbst scrollt nicht (Neuzeichnen während der Arbeit bleibt, wo es ist)');
+  // Übersicht merkt sich ihre Stelle (je Termin) und kehrt aus der Einzelansicht dorthin zurück
+  const ueb = K.slice(K.indexOf('  renderUebersicht() {'), K.indexOf('  _uebScroll: null,'));
+  check(/this\._uebScrollMerken\(\);\s*this\.renderSchueler\(\);/.test(enter) && /_uebScrollMerken\(\) \{\s*if \(!document\.querySelector\('#kontrolleContent \.ueb-leiste'\)\) return;/.test(K),
+    'Beim Öffnen eines Azubis merkt sich die Übersicht ihre Scrollstelle – nur, wenn sie gerade zu sehen ist');
+  check(/const ausEinzel = !!document\.querySelector\('#kontrolleContent \.ke-leiste'\);/.test(ueb) && /if \(ausEinzel\) this\._uebScrollWiederherstellen\(terminId\);/.test(ueb),
+    'renderUebersicht stellt die Stelle nur wieder her, wenn es aus der Einzelansicht kommt');
+  check(/m && m\.terminId === terminId \? m\.top : 0/.test(K) && /this\._uebScroll = null;/.test(K.slice(K.indexOf('  loadTermin(terminId) {'), K.indexOf('  renderUebersicht() {'))),
+    'Die gemerkte Stelle gilt je Termin; ein anderer Termin beginnt oben');
 }
 
 console.log(`\n═══ Ergebnis: ${passed} OK, ${failed} Fehler ═══`);

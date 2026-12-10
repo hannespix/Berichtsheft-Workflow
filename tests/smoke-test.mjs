@@ -993,6 +993,57 @@ console.log('\n══ Einzelansicht öffnet oben ══');
   check(errors.length === before, 'Einzelansicht oben ohne Konsolenfehler');
 }
 
+// ── Übersicht merkt sich ihre Scrollstelle (Azubi öffnen → zurück) ──
+console.log('\n══ Übersicht kehrt an ihre Stelle zurück ══');
+{
+  const before = errors.length;
+  const r = await page.evaluate(async () => {
+    const warte = (ms) => new Promise(r => setTimeout(r, ms));
+    const mc = document.getElementById('mainContent');
+    // Termin mit der längsten Liste laden, damit es etwas zu scrollen gibt
+    const t = App.query(`SELECT kt.id, (SELECT COUNT(*) FROM kontrolltermin_klassen kk JOIN schueler s ON s.klasse_id=kk.klasse_id WHERE kk.kontrolltermin_id=kt.id AND s.aktiv=1) n
+      FROM kontrolltermine kt WHERE kt.status='geplant' ORDER BY n DESC LIMIT 1`)[0];
+    if (!t) return null;
+    KontrolleHandler.activePruefer = App.currentUser;
+    KontrolleHandler._viewMode = 'uebersicht';
+    App.navigate('kontrolle'); KontrolleHandler.loadTermin(t.id); await warte(800);
+    if (KontrolleHandler.currentSchuelerList.length < 4) return { kurz: true, n: KontrolleHandler.currentSchuelerList.length };
+    KontrolleHandler._viewMode = 'uebersicht'; KontrolleHandler.renderUebersicht(); await warte(400);
+    const max = mc.scrollHeight - mc.clientHeight;
+    if (max < 300) return { kurz: true, max };
+    // nicht ganz ans Ende: dort verschiebt die gleitende Kopfzeile das Maximum um ihre Höhe
+    const ziel = Math.min(max - 150, 600);
+    mc.scrollTop = ziel; await warte(400);
+    const start = Math.round(mc.scrollTop);
+    // Azubi öffnen (oben), weiterblättern, im Azubi scrollen, über den Knopf zurück
+    KontrolleHandler._viewMode = 'einzeln'; KontrolleHandler.currentIndex = 2; KontrolleHandler.enterSchüler(); await warte(500);
+    const einzel = Math.round(mc.scrollTop);
+    KontrolleHandler.next(); await warte(500);
+    mc.scrollTop = 400; await warte(300);
+    const knopf = document.querySelector('button[aria-label="Zurück zur Übersicht"], button[title="Zurück zur Übersicht"]');
+    knopf.click(); await warte(600);
+    const zurueck = Math.round(mc.scrollTop);
+    // dasselbe über „Fertig“ (Vorgabe: zurück zur Übersicht)
+    KontrolleHandler._viewMode = 'einzeln'; KontrolleHandler.currentIndex = 1; KontrolleHandler.enterSchüler(); await warte(500);
+    const modusVorher = KontrolleHandler.weiterModus ? KontrolleHandler.weiterModus() : '';
+    if (KontrolleHandler.weiterModusSetzen) KontrolleHandler.weiterModusSetzen('uebersicht');
+    KontrolleHandler.fertig(); await warte(900);
+    const fertig = Math.round(mc.scrollTop), inUebersicht = KontrolleHandler._viewMode === 'uebersicht';
+    if (KontrolleHandler.weiterModusSetzen && modusVorher) KontrolleHandler.weiterModusSetzen(modusVorher);
+    // Neuzeichnen in der Übersicht selbst lässt die Stelle stehen
+    mc.scrollTop = Math.min(max, 250); await warte(300);
+    const gesetzt = Math.round(mc.scrollTop);
+    KontrolleHandler.renderUebersicht(); await warte(300);
+    return { start, einzel, zurueck, fertig, inUebersicht, gesetzt, nachZeichnen: Math.round(mc.scrollTop) };
+  });
+  if (r && !r.kurz) {
+    check(r.einzel === 0 && Math.abs(r.zurueck - r.start) <= 2, `Übersicht bei ${r.start} px verlassen, Azubi oben geöffnet, zurück: ${r.zurueck} px`);
+    check(r.inUebersicht && Math.abs(r.fertig - r.start) <= 2, `Auch über „Fertig“ zurück an dieselbe Stelle (${r.fertig} px)`);
+    check(Math.abs(r.nachZeichnen - r.gesetzt) <= 2, `Neuzeichnen der Übersicht versetzt die Liste nicht (${r.gesetzt} → ${r.nachZeichnen})`);
+  } else check(false, `Scrollstelle der Übersicht: kein Termin mit langer Liste in der Demo (${JSON.stringify(r)})`);
+  check(errors.length === before, 'Scrollstelle der Übersicht ohne Konsolenfehler');
+}
+
 if (errors.length) {
   console.log('\n──── Konsolenfehler ────');
   [...new Set(errors)].forEach(e => console.log('  ' + e));

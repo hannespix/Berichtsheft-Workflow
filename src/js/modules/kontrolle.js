@@ -67,6 +67,7 @@ const KontrolleHandler = {
       const auft = App.terminAufteilung(this.currentTerminId)[this.activePruefer];
       this._bereich = Array.isArray(auft) ? { von: auft[0], bis: auft[1] } : null;
       this._ajZustand = new Map();
+      this._uebScroll = null;
       this._uebAuswahl = new Set();
       this._uebLetzte = null;
       this._geladenerTermin = this.currentTerminId;
@@ -914,6 +915,9 @@ const KontrolleHandler = {
 
   renderUebersicht() {
     App._filterbalkenAnpassen('kontrolle', false);
+    // Kommt der Aufruf aus der Einzelansicht (Fertig, Übersicht-Knopf)? Dann
+    // kehrt die Liste an die Stelle zurück, an der sie verlassen wurde.
+    const ausEinzel = !!document.querySelector('#kontrolleContent .ke-leiste');
     // Clean up our position when leaving Einzelansicht
     this.stopLiveSync();
     const terminId = this.currentTerminId;
@@ -1190,6 +1194,24 @@ const KontrolleHandler = {
     // Terminzeile (Menü „Termin ▾“ mit den aktuellen Zahlen) nachziehen
     this._terminZeile();
     this._uebSammelZeigen();
+    if (ausEinzel) this._uebScrollWiederherstellen(terminId);
+  },
+  // ── Scrollstand der Übersicht ──
+  // Die Einzelansicht öffnet oben; Übersicht und Einzelansicht teilen sich aber
+  // denselben Scrollbereich. Beim Öffnen eines Azubis merkt sich die Übersicht
+  // deshalb ihre Stelle (je Termin) und kehrt beim Zurückkommen dorthin zurück.
+  _uebScroll: null,
+  _uebScrollMerken() {
+    if (!document.querySelector('#kontrolleContent .ueb-leiste')) return;   // nur aus der Übersicht heraus
+    const mc = document.getElementById('mainContent');
+    if (mc) this._uebScroll = { terminId: this.currentTerminId, top: mc.scrollTop || 0 };
+  },
+  _uebScrollWiederherstellen(terminId) {
+    const mc = document.getElementById('mainContent');
+    if (!mc) return;
+    const m = this._uebScroll;
+    const ziel = m && m.terminId === terminId ? m.top : 0;
+    try { mc.scrollTop = Math.max(0, Math.min(ziel, mc.scrollHeight - mc.clientHeight)); } catch(e) {}
   },
 
   // Einen Azubi direkt aus der Übersicht als "In Ordnung" markieren
@@ -3253,6 +3275,7 @@ const KontrolleHandler = {
     const lock = others.find(p => p.terminId === this.currentTerminId && p.schuelerId === s.id);
     this.currentLock = this._lockGiltFuerMich(lock);
 
+    this._uebScrollMerken();
     this.renderSchueler();
     // Ein Azubi öffnet oben: vorher blieb die Seite dort stehen, wo die
     // Übersicht (oder der vorige Azubi) gescrollt war – man landete mitten im
