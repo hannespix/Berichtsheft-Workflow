@@ -463,15 +463,15 @@ console.log('\n══ Vorschau und Übernahme ══');
   KH.currentIndex = 1;
 }
 {
-  // KW 53 liegt im Raster in der Zelle der KW 52 – zwei Wochen, eine Zelle
+  // KW 53/2026 hat im Raster ein eigenes Feld (seit Dez. 2026; vorher zählte sie zur KW 52)
   const heft = heftAus([woche(1, '2026-12-21', ['B', 'B', '-', 'Krank', 'F']), woche(2, '2026-12-28', ['Krank', 'Krank', 'B', 'B', '-'])], { nachname: 'Muster', vorname: 'Mia' });
   heft.datum = '2027-01-08';
   const altHeute = sandbox.todayStr; sandbox.todayStr = () => '2027-01-08';
   HP.vorschau(heft, 10, 1);
-  check(HP._v.zeilen.length === 2 && HP._v.zeilen[0].zelle.kw === 52 && HP._v.zeilen[1].zelle.kw === 52, 'KW 52 und KW 53/2026 treffen dieselbe Zelle');
+  check(HP._v.zeilen.length === 2 && HP._v.zeilen[0].zelle.kw === 52 && HP._v.zeilen[1].zelle.kw === 53 && HP._v.zeilen[1].zelle.aj === HP._v.zeilen[0].zelle.aj, 'KW 52 und KW 53/2026 treffen zwei Zellen desselben Schuljahres');
   HP.uebernehmen();
-  const z52 = kw(1, 2, 52);
-  check(z52.maengel_codes === 'E,H' && z52.fehltage === 3, 'Beide Wochen zusammengelegt: Codes vereint, Fehltage addiert');
+  const z52 = kw(1, 2, 52), z53 = kw(1, 2, 53);
+  check(z52 && z53 && z52.fehltage === 1 && z53.fehltage === 2 && z52.fehltage + z53.fehltage === 3, `Jede Woche in ihrem Feld: Fehltage 1 in KW 52, 2 in KW 53 (${z52 && z52.maengel_codes}/${z53 && z53.maengel_codes})`);
   sandbox.todayStr = altHeute;
 }
 

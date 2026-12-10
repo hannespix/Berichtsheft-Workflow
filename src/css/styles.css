@@ -783,11 +783,24 @@ textarea.form-control { resize: vertical; min-height: 80px; }
 
 /* ── KW Grid ── */
 .kw-grid {
+  /* 13 Felder je Zeile, gerechnet in 26 halben Spalten: ein Feld spannt zwei,
+     die KW 52 und die KW 53 (nur in Jahren mit 53 Wochen) je eine – so teilen
+     sie sich ein Feld und alle anderen Wochen bleiben in ihrer Spalte */
   display: grid;
-  grid-template-columns: repeat(13, 1fr);
+  /* Mindestens 25 px je halber Spalte = 52 px je Feld wie bisher (Mindesthöhe
+     26 px bei 2:1); darunter läuft das Raster wie gewohnt seitlich weiter */
+  grid-template-columns: repeat(26, minmax(25px, 1fr));
   gap: 2px;
   margin-bottom: 4px;
 }
+.kw-grid > .kw-cell { grid-column-end: span 2; }
+.kw-grid > .kw-cell.kw-halb { grid-column-end: span 1; aspect-ratio: auto; padding: 1px; }
+.kw-cell.kw-halb .kw-codes { letter-spacing: -0.3px; white-space: nowrap; max-width: 100%; overflow: hidden; }
+/* halbes Feld: Wochennummer links, damit die Fehltage-Marke rechts oben Platz hat;
+   Feiertag als blauer Strich am unteren Rand statt als Punkt unter den Kürzeln */
+.kw-cell.kw-halb .kw-num { align-self: flex-start; padding-left: 2px; }
+.kw-cell.kw-halb .kw-fehltage { top: 0; right: 0; width: 14px; height: 14px; }
+.kw-cell.kw-halb .kw-ft { left: 0; right: 0; bottom: 0; min-width: 0; height: 3px; padding: 0; border-radius: 0 0 2px 2px; }
 .kw-cell {
   aspect-ratio: 2 / 1;   /* halb so hoch wie breit: ein Ausbildungsjahr passt auf einen Bildschirm */
   min-height: 26px;
@@ -1545,6 +1558,8 @@ body.dark-mode .aktionen-menue .menue-liste { background: var(--clr-white); bord
   .kw-cell .kw-codes { font-size: 11px; }
   .kw-cell .kw-fehltage { width: 14px; height: 14px; font-size: 12px; top: 0; right: 1px; }
   .kw-cell { aspect-ratio: auto; min-height: 28px; }
+  .kw-grid { grid-template-columns: repeat(26, minmax(0, 1fr)); }
+  .kw-cell.kw-halb .kw-num { padding-left: 0; letter-spacing: -0.5px; }
 
   /* Modal footer buttons stack */
   .modal-footer { flex-direction: column; }

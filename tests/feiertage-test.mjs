@@ -93,10 +93,10 @@ console.log('\n══ Arbeitstage und Fehlzeiten ══');
   check(App.feiertageText(App.kwFeiertage(52, 2025)) === 'Do 25.12. 1. Weihnachtstag, Fr 26.12. 2. Weihnachtstag', 'Kurztext für Tooltips');
   const w = App.wocheArbeitstage(1, 1, 14);
   check(w.tage === 4 && w.feiertage[0].name === 'Karfreitag' && App.wocheArbeitstage(1, 1, 47).tage === 5 && App.wocheArbeitstage(1, 1, 52).tage === 3, 'Arbeitstage einer Woche des Azubis: 4 in der Karwoche, 3 an Weihnachten 2025');
-  // Drei Jahre ab 1.9.2025: 156 Wochen, darin 26 Feiertage auf Montag bis Freitag
+  // Drei Jahre ab 1.9.2025: 157 Wochen (2026 hat eine KW 53), darin 27 Feiertage auf Montag bis Freitag
   const info = App.arbeitstageInfo(1, new Date(2026, 11, 7));
-  check(info.gesamt.wochen === 156 && info.gesamt.feiertage === 26 && info.gesamt.tage === 754, `Ganze Ausbildung: 156 Wochen, 26 Feiertage, 754 Arbeitstage (${JSON.stringify(info.gesamt)})`);
-  check(App.calcArbeitstage('2025-09-01', '2028-08-31', 1) === 754, 'calcArbeitstage rechnet genau (vorher Schätzung 11 Feiertage je Jahr = 747)');
+  check(info.gesamt.wochen === 157 && info.gesamt.feiertage === 27 && info.gesamt.tage === 758, `Ganze Ausbildung: 157 Wochen, 27 Feiertage, 758 Arbeitstage (${JSON.stringify(info.gesamt)})`);
+  check(App.calcArbeitstage('2025-09-01', '2028-08-31', 1) === 758, 'calcArbeitstage rechnet genau (vorher Schätzung 11 Feiertage je Jahr = 747)');
   // Bis 7.12.2026 (KW 50): 66 Wochen; Feiertage Mo–Fr: 3.10., 25./26.12.2025, 1.1., 6.1., 3.4., 6.4., 1.5., 14.5., 25.5., 4.6.2026 = 11
   const bisher = App.calcArbeitstageBisher(1, new Date(2026, 11, 7));
   check(info.bisher.wochen === 66 && info.bisher.feiertage === 11 && bisher === 66 * 5 - 11, `Bisherige Ausbildungszeit am 7.12.2026: 66 Wochen, 11 Feiertage, 319 Arbeitstage (${bisher})`);
@@ -109,9 +109,9 @@ console.log('\n══ Arbeitstage und Fehlzeiten ══');
   const r = App.feiertageZusatzSetzen('24.12. Heiligabend\nQuatsch');
   check(r.anzahl === 1 && r.fehler.join() === 'Quatsch' && App.feiertageZusatzRoh() === '24.12. Heiligabend', 'Einstellung speichert die lesbaren Zeilen und meldet die anderen');
   // 24.12.: 2025 Mi, 2026 Do, 2027 Fr → drei Arbeitstage weniger
-  check(App.calcArbeitstage('2025-09-01', '2028-08-31', 1) === 751 && App.feiertagAm('2026-12-24') === 'Heiligabend' && App.feiertageImJahr(2026).length === 13, 'Zusatztag wirkt sofort: drei Arbeitstage weniger, Liste des Jahres mit 13 Tagen');
+  check(App.calcArbeitstage('2025-09-01', '2028-08-31', 1) === 755 && App.feiertagAm('2026-12-24') === 'Heiligabend' && App.feiertageImJahr(2026).length === 13, 'Zusatztag wirkt sofort: drei Arbeitstage weniger, Liste des Jahres mit 13 Tagen');
   App.feiertageZusatzSetzen('');
-  check(App.calcArbeitstage('2025-09-01', '2028-08-31', 1) === 754 && App.scalar("SELECT COUNT(*) FROM einstellungen WHERE schluessel='feiertage_zusatz'") === 0, 'Leer gespeichert: Einstellung entfernt, wieder 754');
+  check(App.calcArbeitstage('2025-09-01', '2028-08-31', 1) === 758 && App.scalar("SELECT COUNT(*) FROM einstellungen WHERE schluessel='feiertage_zusatz'") === 0, 'Leer gespeichert: Einstellung entfernt, wieder 758');
   // Andere Datenbank geöffnet → Einstellung wird neu gelesen
   db.run("INSERT INTO einstellungen (schluessel,wert) VALUES ('feiertage_zusatz','31.12. Silvester')");
   App._ftDb = null;

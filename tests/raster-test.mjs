@@ -57,10 +57,10 @@ console.log('\n══ Beginn 1.9. (KW 36): Zeilen = Schuljahres-Raster, alles wi
   const a = azubi('Sep25', '2025-09-01', '2028-08-31');
   const info = App.rasterInfo(a);
   check(info.einfach && info.jahre.length === 3, `drei Jahre, einfach (${kurz(a)})`);
-  check(info.jahre.every((j, i) => j.nr === i + 1 && j.zellen.length === 52 && j.zellen[0].kw === 36 && j.zellen[51].kw === 35 && j.zellen.every(z => z.aj === j.nr && z.aktiv)), 'jede Zeile KW 36…35, Kennung = Zeile, alle Wochen aktiv');
+  check(info.jahre.every((j, i) => j.nr === i + 1 && j.zellen.length === (i === 1 ? 53 : 52) && j.zellen[0].kw === 36 && j.zellen[j.zellen.length - 1].kw === 35 && j.zellen.every(z => z.aj === j.nr && z.aktiv)), 'jede Zeile KW 36…35 (2026/27 mit KW 53), Kennung = Zeile, alle Wochen aktiv');
   check(App.rasterJahrLabel(a, info.jahre[1]).titel === 'Schuljahr 2026/27' && App.rasterJahrLabel(a, info.jahre[1]).zusatz === '2. Lehrjahr', 'Kopf wie bisher: Schuljahr 2026/27 · 2. Lehrjahr');
-  // 156 Wochen × 5 Tage ohne die 26 Feiertage (BW), die in diesen Wochen auf Montag bis Freitag fallen
-  check(App.calcArbeitstage('2025-09-01', '2028-08-31', a) === 156 * 5 - 26, `Arbeitstage: 780 ohne 26 Feiertage (${App.calcArbeitstage('2025-09-01', '2028-08-31', a)})`);
+  // 157 Wochen (mit der KW 53/2026) × 5 Tage ohne die 27 Feiertage (BW), die in diesen Wochen auf Montag bis Freitag fallen
+  check(App.calcArbeitstage('2025-09-01', '2028-08-31', a) === 157 * 5 - 27, `Arbeitstage: 785 ohne 27 Feiertage (${App.calcArbeitstage('2025-09-01', '2028-08-31', a)})`);
   const b = azubi('Sep24-Sonntag', '2024-09-01', '2027-08-31');
   check(App.rasterInfo(b).einfach && App.rasterInfo(b).start.kw === 36, 'Beginn Sonntag 1.9.2024 → folgende Woche KW 36');
 }
@@ -77,11 +77,11 @@ let aug;
   check(j1.slice(0, 6).map(z => `${z.aj}/${z.kw}`).join(' ') === '0/31 0/32 0/33 0/34 0/35 1/36', 'Jahr 1: KW 31–35 im Raster 0, ab KW 36 Raster 1');
   check(j1.length === 57 && j1[56].aj === 1 && j1[56].kw === 35, `1. Lehrjahr: fünf Augustwochen davor + ganzes Schuljahr bis KW 35 (${j1.length} Wochen)`);
   const j2 = info.jahre[1];
-  check(j2.zellen.length === 52 && j2.zellen[0].aj === 2 && j2.zellen[0].kw === 36 && j2.zellen[51].kw === 35 && j2.einfach, '2. Lehrjahr beginnt mit dem Schuljahr in KW 36 und ist ein volles Schuljahr');
+  check(j2.zellen.length === 53 && j2.zellen[0].aj === 2 && j2.zellen[0].kw === 36 && j2.zellen[17].kw === 53 && j2.zellen[52].kw === 35 && j2.einfach, '2. Lehrjahr beginnt mit dem Schuljahr in KW 36 und ist ein volles Schuljahr (2026/27: 53 Wochen)');
   check(App.rasterJahrLabel(aug, j2).titel === 'Schuljahr 2026/27' && App.rasterJahrLabel(aug, j2).zusatz === '2. Lehrjahr', 'Kopf des 2. Lehrjahres: Schuljahr 2026/27 · 2. Lehrjahr');
   const j3 = info.jahre[2].zellen;
   check(j3.length === 48 && j3[0].aj === 3 && j3[0].kw === 36 && j3[47].aj === 3 && j3[47].kw === 31 && j3[47].aktiv && !info.jahre[2].einfach, `3. Lehrjahr beginnt in KW 36 und endet früher, mit der Woche des Vertragsendes KW 31 (${j3.length} Wochen)`);
-  check(j1.length + 52 + j3.length === 157, 'Summe der Wochen = Vertragsdauer (157 Wochen vom 1.8.2025 bis 31.7.2028)');
+  check(j1.length + 53 + j3.length === 158, 'Summe der Wochen = Vertragsdauer (158 Wochen vom 1.8.2025 bis 31.7.2028, mit der KW 53/2026)');
   check(j1.filter(c => c.doppelt).map(c => `${c.aj}/${c.kw}`).join(' ') === '0/31 0/32 0/33 0/34 0/35 1/31 1/32 1/33 1/34 1/35' && !j3.some(c => c.doppelt), 'KW 31–35 stehen im 1. Lehrjahr zweimal (2025 und 2026) und sind als doppelt markiert');
   check(App.kwText(aug, 0, 33) === '33/2025' && App.kwText(aug, 1, 33) === '33/2026' && App.kwText(aug, 1, 40) === '40' && App.kwText(aug, 3, 31) === '31', 'kwText nennt bei doppelten Wochen das Jahr');
   // Anzeige-Zeilen: spaltengleich, kurze erste Zeile rechtsbündig über KW 36
@@ -91,7 +91,7 @@ let aug;
   check(zl3.length === 4 && zl3[3].zellen.length === 9 && zl3[3].zellen[0].kw === 23 && zl3.every(r => r.versatz === 0), '3. Lehrjahr: letzte Zeile endet nach KW 31');
   check(App.rasterZeilen(info.jahre[1].zellen).map(r => r.zellen[0].kw).join() === '36,49,10,23', 'volles Schuljahr: Zeilen beginnen in KW 36, 49, 10, 23');
   check(App.rasterZeilen(j1.slice(0, 20), true).map(r => r.zellen.length + ':' + r.versatz).join() === '13:0,7:0', 'lose Wochen (außerhalb der Ausbildungszeit) einfach je 13');
-  check(info.wochen.every(z => z.aktiv) && info.wochen.length === 157, 'alle Wochen vom Beginn bis zum Ende aktiv');
+  check(info.wochen.every(z => z.aktiv) && info.wochen.length === 158, 'alle Wochen vom Beginn bis zum Ende aktiv');
   const l = App.rasterJahrLabel(aug, info.jahre[0]);
   check(l.titel === 'Ausbildungsjahr 1' && /^01\.08\.2025 – 30\.08\.2026 · 1\. Lehrjahr$/.test(l.zusatz), `Kopf: Ausbildungsjahr 1 · Zeitraum · Lehrjahr (${l.zusatz})`);
   check(App.kwDateRange(31, info.jahre[0].zellen[0].sy).mon === '28.07.2025', 'Datum der ersten Zelle: Woche ab 28.07.2025');
@@ -102,7 +102,7 @@ let aug;
 console.log('\n══ Weitere Beginne ══');
 {
   const sa = azubi('Aug26-Samstag', '2026-08-01', '2029-07-31');
-  check(App.rasterInfo(sa).start.kw === 32 && App.rasterInfo(sa).jahre.map(j => j.zellen.length).join() === '56,52,48', `Beginn Samstag 1.8.2026 → Woche ab Montag, KW 32; Lehrjahre mit 56, 52 und 48 Wochen (${kurz(sa)})`);
+  check(App.rasterInfo(sa).start.kw === 32 && App.rasterInfo(sa).jahre.map(j => j.zellen.length).join() === '57,52,48', `Beginn Samstag 1.8.2026 → Woche ab Montag, KW 32; Lehrjahre mit 57 (mit KW 53/2026), 52 und 48 Wochen (${kurz(sa)})`);
   const fr = azubi('Sep23-Freitag', '2023-09-01', '2026-08-31');
   check(App.rasterInfo(fr).start.kw === 35 && App.rasterInfo(fr).start.aj === 0 && App.rasterInfo(fr).jahre.length === 3 && App.rasterInfo(fr).jahre[0].zellen.length === 53 && App.rasterInfo(fr).jahre[1].zellen[0].kw === 36, `Beginn Freitag 1.9.2023 liegt in KW 35 → diese eine Woche steht vor dem 1. Lehrjahr (${kurz(fr)})`);
   const okt = azubi('Okt25', '2025-10-01', '2028-09-30');
@@ -191,6 +191,70 @@ console.log('\n══ Stichtag, „geprüft bis hier“, Fehltage, Beschriftung 
   check(bisher === 7 * 5, `Arbeitstage bisher am 15.9.2025: sieben Wochen seit 1.8., kein Feiertag darin (${bisher})`);
 }
 
+console.log('\n══ KW 53: eigenes Feld in Jahren mit 53 Wochen, geteilt mit der KW 52 ══');
+{
+  check([2020, 2026, 2032, 2037].every(j => App.hatKW53(j)) && ![2021, 2024, 2025, 2027, 2028, 2031].some(j => App.hatKW53(j)), 'Jahre mit 53 Wochen: 2020, 2026, 2032, 2037 – sonst keine');
+  check(App.kwFolge(2026).length === 53 && App.kwFolge(2026)[16] === 52 && App.kwFolge(2026)[17] === 53 && App.kwFolge(2026)[18] === 1 && App.kwFolge(2025) === App.KW_FOLGE && App.kwFolge(null) === App.KW_FOLGE,
+    'Reihenfolge der Wochen: … 52, 53, 1 … nur im Schuljahr 2026/27');
+  const a = azubi('KW53-Sep25', '2025-09-01', '2028-08-31');
+  const info = App.rasterInfo(a);
+  check(info.map.has('2_53') && !info.map.has('1_53') && !info.map.has('3_53'), 'Feld KW 53 nur im Schuljahr 2026/27 – in den Jahren davor und danach gibt es keins');
+  const z52 = info.map.get('2_52'), z53 = info.map.get('2_53'), z1 = info.map.get('2_1');
+  check(z53.sy === 2026 && z53.aktiv && z53.jahr === 2 && z53.pos === z52.pos + 1 && z1.pos === z53.pos + 1, 'KW 53 steht zwischen KW 52 und KW 1 desselben Lehrjahres');
+  check(new Set(info.wochen.map(w => w.pos)).size === info.wochen.length && info.wochen.every((w, i) => w.pos === i), 'Positionen laufen lückenlos durch (keine doppelte, keine fehlende)');
+  const am = (d) => { const z = App.rasterZelleAm(a, d); return z ? `${z.aj}/${z.kw}` : '–'; };
+  check(am('2026-12-27') === '2/52' && am('2026-12-28') === '2/53' && am('2027-01-01') === '2/53' && am('2027-01-03') === '2/53' && am('2027-01-04') === '2/1',
+    `Datum → Feld: 27.12. KW 52 · 28.12.–03.01. KW 53 · 04.01. KW 1 (${am('2026-12-28')}, ${am('2027-01-04')})`);
+  check(am('2025-12-29') === '1/1' && am('2027-12-31') === '3/52' && am('2028-01-02') === '3/52', 'Jahreswechsel ohne KW 53 wie bisher (29.12.2025 = KW 1, 31.12.2027 = KW 52)');
+  const dr = App.kwDateRange(53, 2026);
+  check(dr.mon === '28.12.2026' && dr.sun === '03.01.2027', `Zeitraum der KW 53/2026: ${dr.mon} – ${dr.sun}`);
+  const at = App.wocheArbeitstage(a, 2, 53);
+  check(at.tage === 4 && at.feiertage.length === 1 && at.feiertage[0].name === 'Neujahr', 'KW 53/2026 hat vier Arbeitstage (Neujahr am Freitag)');
+  // Anzeige: 13 Spalten bleiben, KW 52 und 53 teilen sich ein Feld
+  const zl = App.rasterZeilen(info.jahre[1].zellen);
+  const r2 = zl[1], i52 = r2.zellen.findIndex(c => c.kw === 52);
+  check(zl.length === 4 && zl.map(r => r.zellen[0].kw).join() === '36,49,10,23' && zl.map(r => r.zellen.length).join() === '13,14,13,13', 'Zeilen beginnen weiter in KW 36, 49, 10, 23; die zweite hat 14 Wochen in 13 Feldern');
+  check(r2.halb[i52] === 1 && r2.halb[i52 + 1] === 2 && r2.zellen[i52 + 1].kw === 53 && r2.spalten[i52] === 3 && r2.spalten[i52 + 1] === 3 && r2.spalten[i52 + 2] === 4 && r2.zellen[i52 + 2].kw === 1,
+    'KW 52 = linke, KW 53 = rechte Hälfte desselben Feldes (Spalte 4); KW 1 steht in ihrer gewohnten Spalte');
+  check(r2.spalten[r2.spalten.length - 1] === 12 && r2.zellen[r2.zellen.length - 1].kw === 9 && r2.halb.filter(h => h).length === 2, 'Die Zeile endet wie immer mit KW 9 in Spalte 13; nur zwei halbe Felder');
+  const alleAnderen = [...App.rasterZeilen(info.jahre[0].zellen), ...App.rasterZeilen(info.jahre[2].zellen)];
+  check(alleAnderen.every(r => r.zellen.length === 13 && r.halb.every(h => h === 0) && r.spalten.join() === '0,1,2,3,4,5,6,7,8,9,10,11,12'), 'Jahre ohne KW 53: 13 ganze Felder je Zeile, nichts geteilt');
+  // Ende in der KW 52 eines 53-Wochen-Jahres: kein halbes Feld
+  const e = azubi('KW53-Ende52', '2024-01-01', '2026-12-24');
+  const le = App.rasterInfo(e).jahre.slice(-1)[0];
+  const re = App.rasterZeilen(le.zellen).slice(-1)[0];
+  check(le.zellen[le.zellen.length - 1].kw === 52 && !App.rasterInfo(e).wochen.some(w => w.kw === 53) && re.halb.every(h => h === 0), 'Vertragsende in KW 52/2026: kein Feld KW 53, KW 52 bleibt ein ganzes Feld');
+  // Beginn in der KW 53: das Feld steht allein an der Stelle der KW 52
+  const b = azubi('KW53-Beginn', '2027-01-01', '2029-12-31');
+  const ib = App.rasterInfo(b), rb = App.rasterZeilen(ib.jahre[0].zellen)[0];
+  check(ib.start.kw === 53 && ib.wochen[0].kw === 53 && ib.wochen[1].kw === 1 && rb.versatz === 3 && rb.halb[0] === 0 && rb.spalten[1] === 4, `Beginn Freitag 1.1.2027 → erste Woche KW 53, ganzes Feld in Spalte 4 (${kurz(b)})`);
+  // Altbestand / Jahre ohne KW 53: eine gespeicherte 53 zählt zur KW 52
+  check(App.rasterZelle(info, 1, 53) === info.map.get('1_52') && App.rasterZelle(info, 2, 53) === z53 && App.rasterZelle(info, 9, 53) === null, 'rasterZelle: KW 53 in einem Jahr ohne 53. Woche → Feld der KW 52');
+  check(App.jahrNr(a, 2, 53) === 2 && App.jahrNr(a, 1, 53) === 1 && App.kwText(a, 2, 53) === '53' && App.kwText(a, 1, 53) === '52', 'jahrNr und kwText kennen die KW 53');
+  const st = (d, kw) => { const r = App.ajKwFuerStichtag(a, d, kw); return r ? `${r.aj}/${r.kw}` : '–'; };
+  check(st('2027-01-08', 53) === '2/53' && st('2027-01-08', 52) === '2/52' && st('2026-12-30', 53) === '2/53' && st('2026-01-08', 53) === '1/52' && st('2027-11-02', 53) === '2/53',
+    `Stichtag „geprüft bis KW 53“: im Schuljahr 2026/27 die 53, sonst die 52 (${st('2027-01-08', 53)}, ${st('2026-01-08', 53)})`);
+  // Kaskade, Wochenliste, Mängeltext
+  db.run('INSERT INTO kontrolltermine (id,geplant_datum) VALUES (7053,?)', ['2027-01-12']);
+  db.run('INSERT INTO kontrollergebnisse (id,kontrolltermin_id,schueler_id) VALUES (7053,7053,?)', [a]);
+  KWNav.trackSessionKW(7053, 2, 1, a);
+  const gp = JSON.parse(App.scalar('SELECT geprueft_kws FROM kontrollergebnisse WHERE id=7053'));
+  check(gp['2'].includes(53) && gp['2'].indexOf(53) === gp['2'].indexOf(52) + 1 && gp['2'].indexOf(1) === gp['2'].indexOf(53) + 1 && App.scalar('SELECT geprueft FROM kw_status WHERE schueler_id=? AND ausbildungsjahr=2 AND kalenderwoche=53', [a]) === 1,
+    '„Geprüft bis KW 1“ nimmt die KW 53 mit (Reihenfolge 52, 53, 1)');
+  check(KWNav._kwListe([{ aj: 2, kw: 51, sid: a }, { aj: 2, kw: 52, sid: a }, { aj: 2, kw: 53, sid: a }, { aj: 2, kw: 1, sid: a }]) === 'AJ2/KW51–1'
+    && KWNav._kwListe([{ aj: 2, kw: 52, sid: a }, { aj: 2, kw: 1, sid: a }]) === 'AJ2/KW52, 1' && KWNav._kwListe([{ aj: 1, kw: 52, sid: a }, { aj: 1, kw: 1, sid: a }]) === 'AJ1/KW52–1',
+    'Wochenliste: 51–1 schließt die KW 53 ein; fehlt sie, ist 52 → 1 im Jahr 2026/27 kein Bereich');
+  db.run("UPDATE kw_status SET maengel_codes='A' WHERE schueler_id=? AND ausbildungsjahr=2 AND kalenderwoche IN (52,53,1)", [a]);
+  const zeile = App.autoHinweisCode(a, 'A') || '';
+  check(/KW 52, 53, 1\b/.test(zeile), `Automatische Bemerkung nennt die Wochen in Rasterreihenfolge (${zeile})`);
+  check(App.rasterWaisen(a).length === 0, 'Einträge in der KW 53 gelten nicht als „außerhalb der Ausbildungszeit“');
+  // Azubi ohne Ausbildungsbeginn und frühere Jahrgänge
+  db.run('INSERT INTO schueler (id,nachname,vorname,aktiv) VALUES (5353,?,?,1)', ['Ohne', 'Beginn']);
+  check(App.rasterInfo(5353).wochen.length === 156 && !App.rasterInfo(5353).wochen.some(w => w.kw === 53), 'Ohne Ausbildungsbeginn: drei Jahre zu 52 Wochen wie bisher');
+  const alt = azubi('KW53-2020', '2020-09-01', '2023-08-31');
+  check(App.rasterInfo(alt).map.has('1_53') && App.rasterInfo(alt).wochen.length === 157 && App.rasterInfo(alt).einfach, 'Jahrgang ab 2020: KW 53/2020 im ersten Lehrjahr, alle Zeilen volle Schuljahre');
+}
+
 console.log('\n══ Verdrahtung ══');
 {
   const K = read('src/js/modules/kontrolle.js'), N = read('src/js/modules/kw-nav.js'), P = read('src/js/modules/pdf-export.js'), V = read('src/js/modules/views.js');
@@ -203,7 +267,9 @@ console.log('\n══ Verdrahtung ══');
   check(/const rInfo = App\.rasterInfo\(s\.id\);/.test(P) && /for \(const jahr of rJahre\)/.test(P) && !/getAJKWBounds/.test(P), 'Durchsichtsbogen (PDF) zeichnet dieselben Zeilen');
   check(/beginnt mit der Kalenderwoche des Ausbildungsbeginns aus den Stammdaten/.test(V), 'Hilfe erklärt den Beginn des Rasters');
   check(/Jedes weitere Lehrjahr beginnt mit dem Schuljahr in KW 36/.test(V) && /KW 33\/2025/.test(V), 'Hilfe erklärt: früher Beginn vor dem 1. Lehrjahr, weitere Lehrjahre ab KW 36, doppelte Wochen mit Jahr');
-  check(/App\.rasterZeilen\(jahr\.zellen\)\.map\(\(row, ri\)/.test(K) && /grid-column-start:\$\{spalte\}/.test(K) && /row\.versatz \+ ci/.test(K) && /App\.rasterZeilen\(jahr\.zellen, !!jahr\.waisen\)/.test(P), 'Durchsicht und Bogen zeichnen spaltengleiche Zeilen (rasterZeilen, versatz)');
+  check(/App\.rasterZeilen\(jahr\.zellen\)\.map\(\(row, ri\)/.test(K) && /grid-column-start:\$\{spalte\}/.test(K) && /row\.spalten\[ci\]/.test(K) && /row\.versatz \* 2 \+ 1/.test(K) && /App\.rasterZeilen\(jahr\.zellen, !!jahr\.waisen\)/.test(P), 'Durchsicht und Bogen zeichnen spaltengleiche Zeilen (rasterZeilen, versatz)');
+  check(/grid-template-columns: repeat\(26, minmax\(25px, 1fr\)\)/.test(read('src/css/styles.css')) && /\.kw-grid > \.kw-cell \{ grid-column-end: span 2; \}/.test(read('src/css/styles.css')) && /\.kw-grid > \.kw-cell\.kw-halb \{ grid-column-end: span 1;/.test(read('src/css/styles.css'))
+    && /row\.halb\[ci\]/.test(K) && /kw-halb/.test(K) && /const halb = row\.halb\[ci\];/.test(P) && /halb === 2 \? CWz : 0/.test(P), 'Geteiltes Feld 52/53: 26 halbe Spalten am Bildschirm, halbe Zellbreite im Bogen und im Archiv-PDF');
   check(/App\.kwText\(s\.id, z\.aj, z\.kw\)/.test(K) && /App\.kwText\(z\.sid, z\.aj, z\.kw\)/.test(N) && /this\.kwText\(sid, r\.ausbildungsjahr, r\.kalenderwoche\)/.test(APP_SRC) && !/RASTER_REST_MAX/.test(APP_SRC), 'Beschriftungen nennen doppelte Wochen mit Jahr (kwText); keine 52-Wochen-Zeilen mehr');
 }
 
