@@ -852,7 +852,8 @@ const HeftPdf = {
     v.zeilen.filter(z => z.zelle).sort((a, b) => a.zelle.pos - b.zelle.pos).forEach(z => {
       const key = z.zelle.aj + '_' + z.zelle.kw, da = je.get(key);
       const codes = this._neuCodes(z), vermerk = this._vermerk(z);
-      // Zwei Kalenderwochen in einer Zelle (KW 53 zählt im Raster zur KW 52): zusammenlegen
+      // Zwei Seiten treffen dasselbe Feld (doppelte Woche im Heft): zusammenlegen.
+      // Die KW 53 hat seit Dez. 2026 ein eigenes Feld und fällt nicht mehr auf die KW 52.
       if (da) { da.codes = [...new Set([...da.codes, ...codes])].sort(); da.fehltage = Math.min(7, da.fehltage + (z.fehltage || 0)); da.vermerk = [da.vermerk, vermerk].filter(Boolean).join(' | ').slice(0, 200); }
       else je.set(key, { aj: z.zelle.aj, kw: z.zelle.kw, codes, fehltage: z.fehltage || 0, vermerk });
     });

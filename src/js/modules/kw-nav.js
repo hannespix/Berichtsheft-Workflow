@@ -459,7 +459,7 @@ const KWNav = {
 
     // School-year KW order: 36-52, then 1-35 (Sortierung je gespeichertem Raster)
     const kwOrder = [];
-    for (let i = 36; i <= 52; i++) kwOrder.push(i);
+    for (let i = 36; i <= 53; i++) kwOrder.push(i);   // KW 53 (nur in Jahren mit 53 Wochen) liegt zwischen 52 und 1
     for (let i = 1; i <= 35; i++) kwOrder.push(i);
     if (kwOrder.indexOf(kw) < 0) return;
 
@@ -522,7 +522,8 @@ const KWNav = {
   _kwListe(ziele) {
     const proJahr = new Map();
     ziele.forEach(z => {
-      let nr = z.aj, pos = z.aj * 52 + (z.kw >= 36 ? z.kw - 36 : z.kw + 16);
+      // ohne Raster des Azubis: Schuljahres-Reihenfolge (KW 53 zwischen 52 und 1)
+      let nr = z.aj, pos = z.aj * 52 + App._kwSI(z.kw);
       if (z.sid) {
         try {
           const zelle = App.rasterInfo(z.sid).map.get(z.aj + '_' + z.kw);
@@ -538,7 +539,7 @@ const KWNav = {
       let start = null, ende = null, prev = null;
       wochen.forEach(([pos, kw]) => {
         if (start === null) { start = ende = kw; prev = pos; return; }
-        if (pos === prev + 1) { ende = kw; prev = pos; return; }
+        if (pos - prev <= 1) { ende = kw; prev = pos; return; }
         teile.push(start === ende ? `${start}` : `${start}–${ende}`);
         start = ende = kw; prev = pos;
       });
@@ -682,9 +683,20 @@ const KWNav = {
     if (fehl > 0 && !hasCodes) cls += ' kw-fehltage-only';
     cls += ' kw-session'; // currently being edited = in session
     if (this._selectedCells.has(cell)) cls += ' kw-selected'; // Selektion nicht verlieren
+    // Halbes Feld (KW 52 und 53 teilen sich eins) bleibt halb – sonst bräche die Zeile um
+    const halb = !!(cell.classList && cell.classList.contains && cell.classList.contains('kw-halb'));
+    if (halb) cls += ' kw-halb';
+    // Feiertags-Marke der Woche behalten (ging beim Neuzeichnen der Zelle verloren)
+    const ft = typeof cell.querySelector === 'function' ? cell.querySelector('.kw-ft') : null;
+    const ftHtml = ft ? ft.outerHTML : '';
     cell.className = cls;
     const fehlHtml = fehl > 0 ? `<span class="kw-fehltage">${fehl}</span>` : '';
-    cell.innerHTML = `<span class="kw-num">${kw}</span>${hasCodes ? `<span class="kw-codes">${codesStr.replace(/,/g,' ')}</span>` : ''}${fehlHtml}`;
+    // im halben Feld ohne Leerzeichen („ACE“, „FH2“), wie beim Zeichnen des Rasters
+    // … und Fehltage stehen dort beim H („H2“) statt als eigene Marke
+    const hMitTagen = halb && fehl > 0 && /\bH\b/.test(codesStr);
+    const codesRoh = hMitTagen ? codesStr.replace(/\bH\b/, `H${fehl}`) : codesStr;
+    const codesText = halb ? codesRoh.replace(/,/g, '') : codesRoh.replace(/,/g, ' ');
+    cell.innerHTML = `${ftHtml}<span class="kw-num">${kw}</span>${hasCodes ? `<span class="kw-codes">${codesText}</span>` : ''}${hMitTagen ? '' : fehlHtml}`;
     // Auto-update Fehltage sums
     const sid = parseInt(cell.dataset.sid);
     const keId = parseInt(cell.dataset.ke);

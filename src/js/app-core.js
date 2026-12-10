@@ -8956,7 +8956,15 @@ const App = {
   ajKwFuerStichtag(schuelerId, datum, kw) {
     kw = parseInt(kw);
     if (!kw || kw < 1 || kw > 53) return null;
-    if (kw === 53) kw = 52;
+    // KW 53 rechnet in der Reihenfolge wie die KW 52; hat das Raster des Azubis
+    // in diesem Jahr ein Feld für die KW 53, bleibt sie am Ende die 53
+    if (kw === 53) {
+      const r = this.ajKwFuerStichtag(schuelerId, datum, 52);
+      if (!r) return null;
+      let hat = false;
+      try { hat = this.rasterInfo(schuelerId).map.has(r.aj + '_53'); } catch(e) {}
+      return hat ? { aj: r.aj, kw: 53 } : r;
+    }
     const s = this.query('SELECT ausbildungsbeginn FROM schueler WHERE id=?', [schuelerId])[0];
     const ref = datum instanceof Date ? datum : this._parseDate(datum);
     if (!s || !ref) return null;
@@ -8984,7 +8992,7 @@ const App = {
   },
 
   // ── Arbeitstage berechnen (individuell aus aktiven KWs pro Azubi) ──
-  // Nutzt getAJKWBounds: aktive KWs × 5 Werktage − Feiertage (BW)
+  // Aktive Wochen aus rasterInfo (mit der KW 53 in Jahren, die sie haben) × 5 Werktage − Feiertage (BW)
   // ── Feiertage (Baden-Württemberg) ──
   // BwFeiertage rechnet die gesetzlichen Feiertage; zusätzliche arbeitsfreie
   // Tage stehen in der Einstellung `feiertage_zusatz` (Einstellungen → Regeln).
@@ -10355,12 +10363,30 @@ const App = {
   // ═══════════════════════════════════════════
   KW_FOLGE: [36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35],
   RASTER_JAHRE_MAX: 6,
-  _kwSI(kw) { return kw >= 36 ? kw - 36 : kw + 16; },   // Stelle in KW_FOLGE: 36 → 0 … 52 → 16, 1 → 17 … 35 → 51
-  // ISO-Woche eines Datums: { kw (53 → 52, wie überall im Raster), jahr (ISO-Jahr) }
+  // Stelle in KW_FOLGE: 36 → 0 … 52 → 16, 1 → 17 … 35 → 51. Die KW 53 (nur in
+  // Schuljahren, deren Kalenderjahr 53 ISO-Wochen hat) liegt zwischen 52 und 1
+  // und teilt sich in der Anzeige das Feld mit der KW 52 → 16,5.
+  _kwSI(kw) { return kw === 53 ? 16.5 : kw >= 36 ? kw - 36 : kw + 16; },
+  // Reihenfolge der Wochen eines Schuljahres (Beginn im Kalenderjahr sy):
+  // mit KW 53 nur, wenn es sie in diesem Jahr gibt (2020, 2026, 2032 …)
+  kwFolge(sy) {
+    if (!sy || !this.hatKW53(sy)) return this.KW_FOLGE;
+    if (!this._kwFolge53) this._kwFolge53 = [...this.KW_FOLGE.slice(0, 17), 53, ...this.KW_FOLGE.slice(17)];
+    return this._kwFolge53;
+  },
+  // ISO-Woche eines Datums: { kw (1…53), jahr (ISO-Jahr) }. Die KW 53 hat seit
+  // Dez. 2026 ein eigenes Feld; vorher zählte sie überall zur KW 52.
   _isoWoche(d) {
     const t = new Date(d.getFullYear(), d.getMonth(), d.getDate());
     t.setDate(t.getDate() - ((t.getDay() + 6) % 7) + 3);   // Donnerstag der Woche
-    return { kw: Math.min(52, this._isoKW(d)), jahr: t.getFullYear() };
+    return { kw: this._isoKW(d), jahr: t.getFullYear() };
+  },
+  // Zelle einer gespeicherten Woche. Eine KW 53 in einem Schuljahr ohne 53.
+  // Woche (Altbestand, Azubi ohne Ausbildungsbeginn) zählt zur KW 52.
+  rasterZelle(info, aj, kw) {
+    aj = parseInt(aj); kw = parseInt(kw);
+    if (!info || !info.map) return null;
+    return info.map.get(aj + '_' + kw) || (kw === 53 ? info.map.get(aj + '_52') : null) || null;
   },
   // Montag der KW im Schuljahr sy (KW 36–52 → Jahr sy, KW 1–35 → sy + 1)
   _kwMontag(kw, sy) {
@@ -10429,8 +10455,16 @@ const App = {
     const firstSY = this._schuljahrBeginn(z.d1);
     const ident = (d) => { const w = this._isoWoche(d); const sy = w.kw >= 36 ? w.jahr : w.jahr - 1; return { aj: ajs[0] + (sy - firstSY), kw: w.kw, sy }; };
     const st = ident(eff);
-    const siS = this._kwSI(st.kw);
-    const posVon = (aj, kw) => (aj - st.aj) * 52 + this._kwSI(kw) - siS;
+    // Länge eines Schuljahres-Rasters: 53 Wochen, wenn das Kalenderjahr, in dem
+    // es beginnt, eine KW 53 hat – sonst 52. Stelle einer Woche in ihrem Raster:
+    // 36 → 0 … 52 → 16, (53 → 17,) 1 → 17 bzw. 18 … 35 → 51 bzw. 52
+    const hat53 = (aj) => this.hatKW53(firstSY + (aj - ajs[0]));
+    const laenge = (aj) => hat53(aj) ? 53 : 52;
+    const stelle = (aj, kw) => kw >= 36 ? Math.min(kw, hat53(aj) ? 53 : 52) - 36 : kw + 16 + (hat53(aj) ? 1 : 0);
+    const kwAn = (aj, i) => i <= 16 ? 36 + i : (hat53(aj) ? (i === 17 ? 53 : i - 17) : i - 16);
+    const jahrAb = (aj) => { let n = 0; for (let a = st.aj; a < aj; a++) n += laenge(a); for (let a = aj; a < st.aj; a++) n -= laenge(a); return n; };
+    const siS = stelle(st.aj, st.kw);
+    const posVon = (aj, kw) => jahrAb(aj) + stelle(aj, kw) - siS;
     const en = ident(z.d2);
     let endPos = posVon(en.aj, en.kw);
     if (endPos < 0) endPos = 51;                             // Ende vor Beginn (Datenfehler): ein Jahr zeigen
@@ -10454,11 +10488,10 @@ const App = {
       const cur = new Date(a);
       while (cur <= b) { const i = ident(cur); pause.add(i.aj + '_' + i.kw); cur.setDate(cur.getDate() + 7); }
     });
-    for (let pos = 0; pos <= letztePos; pos++) {
-      const g = pos + siS;
-      const aj = st.aj + Math.floor(g / 52);
+    for (let pos = 0, aj = st.aj, i = siS; pos <= letztePos; pos++, i++) {
+      if (i >= laenge(aj)) { aj++; i = 0; }
       if (aj > this.RASTER_JAHRE_MAX) break;                // Prüfregel der Tabelle: 0…6
-      const kw = F[g % 52];
+      const kw = kwAn(aj, i);
       const jahrIdx = zeileVon(aj);
       if (!info.jahre[jahrIdx]) info.jahre[jahrIdx] = { nr: ljStart + jahrIdx, index: jahrIdx, zellen: [], einfach: false, sy: null, von: null, bis: null };
       const sy = firstSY + (aj - ajs[0]);
@@ -10467,7 +10500,9 @@ const App = {
     info.jahre = info.jahre.filter(Boolean);
     info.jahre.forEach((j, i) => {
       // „einfach“ = die Zeile ist genau ein Schuljahr (KW 36 … 35)
-      j.einfach = j.zellen.length === 52 && j.zellen[0].kw === 36 && j.zellen[51].aj === j.zellen[0].aj;
+      // (52 Wochen, in einem Jahr mit KW 53 sind es 53)
+      const zLetzte = j.zellen[j.zellen.length - 1];
+      j.einfach = j.zellen[0].kw === 36 && zLetzte.kw === 35 && zLetzte.aj === j.zellen[0].aj && j.zellen.length === laenge(zLetzte.aj);
       j.sy = j.einfach ? j.zellen[0].sy : null;
       // Wochen, deren KW-Nummer in der Zeile zweimal vorkommt (KW 31–35 bei
       // Beginn 1.8.: im Startjahr und am Ende des ersten Schuljahres) –
@@ -10498,10 +10533,10 @@ const App = {
   // Nummer des Lehrjahres (Zeile), in dem eine gespeicherte Woche steht –
   // für alle Beschriftungen „AJ n“ (Bemerkung, Anschreiben, Fehltage je Jahr)
   jahrNr(schuelerId, aj, kw) {
-    aj = parseInt(aj); kw = Math.min(52, parseInt(kw));
+    aj = parseInt(aj); kw = parseInt(kw);
     try {
       const info = this.rasterInfo(schuelerId);
-      const zelle = info.map.get(aj + '_' + kw);
+      const zelle = this.rasterZelle(info, aj, kw);
       if (zelle) return zelle.jahr;
       if (!info._nrVon) return aj;
       const nrs = info.jahre.map(j => j.nr);
@@ -10512,9 +10547,10 @@ const App = {
   // Zeile zweimal vorkommt (früher Beginn: Augustwochen des Startjahres und
   // des Folgejahres stehen beide im ersten Lehrjahr)
   kwText(schuelerId, aj, kw) {
-    kw = Math.min(52, parseInt(kw));
+    kw = parseInt(kw);
     try {
-      const zelle = schuelerId ? this.rasterInfo(schuelerId).map.get(parseInt(aj) + '_' + kw) : null;
+      const zelle = schuelerId ? this.rasterZelle(this.rasterInfo(schuelerId), aj, kw) : null;
+      if (zelle) kw = zelle.kw;
       if (zelle && zelle.doppelt && zelle.sy != null) return `${kw}/${kw >= 36 ? zelle.sy : zelle.sy + 1}`;
     } catch(e) {}
     return String(kw);
@@ -10524,15 +10560,30 @@ const App = {
   // Beginn steht als kurze erste Zeile rechtsbündig über KW 36 (versatz =
   // Spalte der ersten Woche). Rückgabe [{ zellen, versatz }].
   rasterZeilen(zellen, frei) {
+    // Je Zeile: zellen, versatz (Spalte der ersten Woche), spalten[i] (Spalte
+    // 0…12 der Zelle) und halb[i] (0 = ganzes Feld, 1 = linke, 2 = rechte
+    // Hälfte). Die KW 53 – es gibt sie nur in Jahren mit 53 ISO-Wochen – teilt
+    // sich das Feld mit der KW 52 davor: die Spalten bleiben über alle Jahre
+    // gleich, keine Zeile hat 14 Felder.
     const out = [];
     if (frei) {   // lose Wochen (Einträge außerhalb der Ausbildungszeit): einfach je 13
-      for (let i = 0; i < zellen.length; i += 13) out.push({ zellen: zellen.slice(i, i + 13), versatz: 0 });
+      for (let i = 0; i < zellen.length; i += 13) {
+        const teil = zellen.slice(i, i + 13);
+        out.push({ zellen: teil, versatz: 0, spalten: teil.map((c, k) => k), halb: teil.map(() => 0) });
+      }
       return out;
     }
     let akt = null;
     zellen.forEach(c => {
-      const sp = this._kwSI(c.kw) % 13;
-      if (!akt || sp === 0 || akt.zellen.length + akt.versatz >= 13) { akt = { zellen: [], versatz: sp }; out.push(akt); }
+      const sp = Math.floor(this._kwSI(c.kw)) % 13;
+      const vor = akt && akt.zellen.length ? akt.zellen[akt.zellen.length - 1] : null;
+      if (c.kw === 53 && vor && vor.kw === 52 && vor.aj === c.aj) {
+        akt.halb[akt.zellen.length - 1] = 1;
+        akt.halb.push(2); akt.spalten.push(akt.spalten[akt.spalten.length - 1]); akt.zellen.push(c);
+        return;
+      }
+      if (!akt || sp === 0 || akt.versatz + akt.felder >= 13) { akt = { zellen: [], versatz: sp, spalten: [], halb: [], felder: 0 }; out.push(akt); }
+      akt.spalten.push(akt.versatz + akt.felder); akt.halb.push(0); akt.felder++;
       akt.zellen.push(c);
     });
     return out;
@@ -10566,7 +10617,7 @@ const App = {
   rasterWaisen(schuelerId, kwRows) {
     const info = this.rasterInfo(schuelerId);
     const rows = kwRows || this.query('SELECT * FROM kw_status WHERE schueler_id=?', [schuelerId]);
-    return rows.filter(r => !info.map.has(r.ausbildungsjahr + '_' + Math.min(52, r.kalenderwoche))
+    return rows.filter(r => !this.rasterZelle(info, r.ausbildungsjahr, r.kalenderwoche)
         && (r.maengel_codes || r.behobene_codes || r.fehltage || r.bemerkung))
       .sort((a, b) => (a.ausbildungsjahr - b.ausbildungsjahr) || (this._kwSI(a.kalenderwoche) - this._kwSI(b.kalenderwoche)));
   },
@@ -10576,7 +10627,7 @@ const App = {
     const je = {};
     info.jahre.forEach(j => { je[j.nr] = 0; });
     this.query('SELECT ausbildungsjahr, kalenderwoche, fehltage FROM kw_status WHERE schueler_id=? AND fehltage > 0', [schuelerId]).forEach(r => {
-      const zelle = info.map.get(r.ausbildungsjahr + '_' + Math.min(52, r.kalenderwoche));
+      const zelle = this.rasterZelle(info, r.ausbildungsjahr, r.kalenderwoche);
       const k = zelle ? zelle.jahr : 'x';
       je[k] = (je[k] || 0) + (r.fehltage || 0);
     });
@@ -11002,8 +11053,8 @@ const App = {
     const nrVon = r => sid ? this.jahrNr(sid, r.ausbildungsjahr, r.kalenderwoche) : r.ausbildungsjahr;
     if (sid) {
       let karte = null;
-      try { karte = this.rasterInfo(sid).map; } catch(e) {}
-      const pos = r => { const z = karte && karte.get(r.ausbildungsjahr + '_' + Math.min(52, r.kalenderwoche)); return z ? z.pos : r.ausbildungsjahr * 52 + this._kwSI(r.kalenderwoche); };
+      try { karte = this.rasterInfo(sid); } catch(e) {}
+      const pos = r => { const z = karte && this.rasterZelle(karte, r.ausbildungsjahr, r.kalenderwoche); return z ? z.pos : r.ausbildungsjahr * 52 + this._kwSI(r.kalenderwoche); };
       rows.sort((a, b) => pos(a) - pos(b));
     }
     const je = {};

@@ -132,7 +132,7 @@ const PDFExport = {
       const rJahre = rInfo.jahre.slice();
       try {
         const waisen = App.rasterWaisen(s.id);
-        if (waisen.length) rJahre.push({ nr: 'x', index: rJahre.length, waisen: true, zellen: waisen.map(r => ({ aj: r.ausbildungsjahr, kw: Math.min(52, r.kalenderwoche), aktiv: true })) });
+        if (waisen.length) rJahre.push({ nr: 'x', index: rJahre.length, waisen: true, zellen: waisen.map(r => ({ aj: r.ausbildungsjahr, kw: r.kalenderwoche, aktiv: true })) });
       } catch(e) {}
       const schuelerAJs = rJahre.filter(j => !j.waisen);
       // Mehr als zwölf Rasterzeilen (früher Beginn: eine kurze Zeile mehr; vier
@@ -182,7 +182,11 @@ const PDFExport = {
         zeilen.forEach(row => {
           row.zellen.forEach((z, ci) => {
             const aj = z.aj, kw = z.kw;
-            const x = LM + (row.versatz + ci) * CW;
+            // KW 52 und 53 teilen sich ein Feld (halb: 1 = links, 2 = rechts) –
+            // die Spalten bleiben über alle Jahre gleich
+            const halb = row.halb[ci];
+            const CWz = halb ? CW / 2 : CW;
+            const x = LM + row.spalten[ci] * CW + (halb === 2 ? CWz : 0);
             const d = kwData[`${aj}_${kw}`];
             const codes = (d && d.codes ? d.codes : '').split(',').map(c => c.trim()).filter(Boolean);
             const fehl = d?.fehltage || 0;
@@ -196,12 +200,12 @@ const PDFExport = {
             anzeige = anzeige.map(c => c === 'H' && fehl > 0 ? `H${fehl}` : c);
 
             // Zellhintergrund: inaktiv grau · Zulassungsmangel rot (auch Wetter D) · Hinweis (I) orange · geprüft grün
-            if (istInaktiv) { doc.setFillColor(...COL_INACTIVE); doc.rect(x, y, CW, CH, 'F'); }
-            else if (zulMangel) { doc.setFillColor(...COL_RED_LIGHT); doc.rect(x, y, CW, CH, 'F'); }
-            else if (real.length) { doc.setFillColor(...COL_AMBER_LIGHT); doc.rect(x, y, CW, CH, 'F'); }
-            else if (d && (d.geprueft || codes.length || fehl > 0)) { doc.setFillColor(...COL_GREEN_LIGHT); doc.rect(x, y, CW, CH, 'F'); }
+            if (istInaktiv) { doc.setFillColor(...COL_INACTIVE); doc.rect(x, y, CWz, CH, 'F'); }
+            else if (zulMangel) { doc.setFillColor(...COL_RED_LIGHT); doc.rect(x, y, CWz, CH, 'F'); }
+            else if (real.length) { doc.setFillColor(...COL_AMBER_LIGHT); doc.rect(x, y, CWz, CH, 'F'); }
+            else if (d && (d.geprueft || codes.length || fehl > 0)) { doc.setFillColor(...COL_GREEN_LIGHT); doc.rect(x, y, CWz, CH, 'F'); }
             doc.setDrawColor(...COL_BORDER);
-            doc.rect(x, y, CW, CH);
+            doc.rect(x, y, CWz, CH);
 
             // KW-Nummer oben links
             doc.setFont('helvetica', 'bold'); doc.setFontSize(7);
@@ -215,12 +219,12 @@ const PDFExport = {
             // damit „ABCEFG“ in der Zelle bleibt statt in die Nachbarn zu laufen
             if (anzeige.length) {
               const n = anzeige.length;
-              const text = n <= 3 ? anzeige.join(' ') : anzeige.join('');
+              const text = n <= 3 && !(halb && n >= 3) ? anzeige.join(' ') : anzeige.join('');
               let fs = n <= 3 ? 8 : n <= 5 ? 7 : 6;
               doc.setFont('helvetica', 'bold'); doc.setFontSize(fs);
-              while (fs > 4.5 && doc.getTextWidth(text) > CW - 1.5) { fs -= 0.5; doc.setFontSize(fs); }
+              while (fs > 4.5 && doc.getTextWidth(text) > CWz - 1.5) { fs -= 0.5; doc.setFontSize(fs); }
               doc.setTextColor(...(zulMangel ? COL_RED : COL_AMBER));
-              doc.text(text, x + CW / 2, y + CH - 2, { align: 'center' });
+              doc.text(text, x + CWz / 2, y + CH - 2, { align: 'center' });
             }
           });
           y += CH + 0.3;

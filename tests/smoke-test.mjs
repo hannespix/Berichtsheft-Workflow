@@ -898,6 +898,71 @@ console.log('\n══ Landesfachklasse: Baumschule an der Edith-Stein-Schule ═
   check(errors.length === before, 'Landesfachklasse ohne Konsolenfehler');
 }
 
+// ── KW 53 (Jahre mit 53 Wochen): eigenes Feld, geteilt mit der KW 52 ──
+console.log('\n══ KW 53: geteiltes Feld 52/53 ══');
+{
+  const before = errors.length;
+  const start = await page.evaluate(async () => {
+    const warte = (ms) => new Promise(r => setTimeout(r, ms));
+    if (!App.currentUser) App.switchUser(App.query('SELECT name FROM pruefer WHERE aktiv=1 LIMIT 1')[0].name);
+    KontrolleHandler.activePruefer = App.currentUser;
+    const t = App.query("SELECT id FROM kontrolltermine WHERE status='geplant' ORDER BY id LIMIT 1")[0];
+    if (!t) return null;
+    App.navigate('kontrolle'); KontrolleHandler.loadTermin(t.id); await warte(700);
+    const s = KontrolleHandler.currentSchuelerList[0];
+    if (!s) return null;
+    App.run("UPDATE schueler SET ausbildungsbeginn='2025-09-01', ausbildungsende='2028-08-31' WHERE id=?", [s.id]);
+    App._rasterCache = null;
+    KontrolleHandler._viewMode = 'einzeln'; KontrolleHandler.currentIndex = 0; KontrolleHandler.enterSchüler(); await warte(700);
+    if (!document.querySelector('.kw-cell[data-aj="2"][data-kw="50"]')?.offsetParent) { try { KontrolleHandler.toggleAJ(2); } catch (e) {} await warte(400); }
+    return { terminId: t.id, sid: s.id };
+  });
+  if (start) {
+    const m = await page.evaluate(() => {
+      const q = (aj, kw) => document.querySelector(`.kw-cell[data-aj="${aj}"][data-kw="${kw}"]`);
+      const r = (el) => { const b = el.getBoundingClientRect(); return { l: Math.round(b.left), b: Math.round(b.width), o: Math.round(b.top) }; };
+      const z52 = q(2, 52), z53 = q(2, 53), z1 = q(2, 1), z9 = q(2, 9), z51 = q(2, 51), oben = q(2, 39), neben = q(2, 40);
+      if (!z52 || !z53) return null;
+      return { k51: r(z51), k52: r(z52), k53: r(z53), k1: r(z1), k9: r(z9), oben: r(oben), neben: r(neben), halb: z52.classList.contains('kw-halb') && z53.classList.contains('kw-halb') && !z51.classList.contains('kw-halb'),
+        titel: z53.title, ohne: !q(1, 53) && !q(3, 53), zeile: z52.parentElement === z9.parentElement && z53.parentElement === z9.parentElement };
+    });
+    check(!!m && m.halb && m.ohne, 'Feld KW 53 nur im Schuljahr 2026/27, KW 52 und 53 als halbe Felder');
+    if (m) {
+      check(m.zeile && m.k52.o === m.k9.o && m.k53.o === m.k9.o, 'Die Zeile bricht nicht um: KW 49 … 9 stehen in einer Reihe');
+      check(Math.abs(m.k52.l - m.oben.l) <= 1 && Math.abs(m.k1.l - m.neben.l) <= 1 && Math.abs(m.k1.b - m.k51.b) <= 1, `Spalten bleiben gleich: KW 52 unter KW 39, KW 1 unter KW 40 (${m.k52.l}/${m.oben.l}, ${m.k1.l}/${m.neben.l})`);
+      check(Math.abs(m.k52.b - m.k53.b) <= 1 && m.k52.b * 2 <= m.k51.b + 1 && m.k52.b >= 20, `Beide Hälften gleich breit und zusammen so breit wie ein Feld (${m.k52.b} + ${m.k53.b} ≤ ${m.k51.b})`);
+      check(/28\.12\.2026/.test(m.titel) && /03\.01\.2027/.test(m.titel) && /Neujahr/.test(m.titel) && /4 Arbeitstage/.test(m.titel), `Tooltip der KW 53: ${m.titel}`);
+      // Tastatur: 51 → 52 → 53 → 1, Kürzel in beiden Hälften, die Zeile bleibt heil
+      await page.evaluate(() => { const c = document.querySelector('.kw-cell[data-aj="2"][data-kw="51"]'); c.focus(); KWNav.focusCell(c, { shiftKey: false }); });
+      const taste = async (k) => { await page.keyboard.press(k); await page.waitForTimeout(150); return page.evaluate(() => document.activeElement?.dataset?.kw || '?'); };
+      const weg = [await taste('ArrowRight')]; await taste('a'); await taste('c'); await taste('e');
+      weg.push(await taste('ArrowRight')); await taste('f'); await taste('2');
+      weg.push(await taste('ArrowUp')); weg.push(await taste('ArrowDown')); weg.push(await taste('ArrowRight')); weg.push(await taste('ArrowRight'));
+      await page.waitForTimeout(950);   // die kurze Rückmeldung an der Zelle (0,8 s) ist dann wieder weg
+      check(weg.join() === '52,53,39,52,53,1', `Pfeiltasten: 51 → 52 → 53, hoch zur KW 39, runter, weiter über 53 zur KW 1 (${weg.join(' → ')})`);
+      const n = await page.evaluate((sid) => {
+        const q = (kw) => document.querySelector(`.kw-cell[data-aj="2"][data-kw="${kw}"]`);
+        const r = (kw) => Math.round(q(kw).getBoundingClientRect().top);
+        const db = App.query('SELECT kalenderwoche kw, maengel_codes c, fehltage f FROM kw_status WHERE schueler_id=? AND ausbildungsjahr=2 AND kalenderwoche IN (52,53) ORDER BY kalenderwoche', [sid]);
+        return { reihe: r(52) === r(9) && r(53) === r(9), halb: q(52).classList.contains('kw-halb') && q(53).classList.contains('kw-halb'), t52: q(52).querySelector('.kw-codes')?.textContent, t53: q(53).querySelector('.kw-codes')?.textContent,
+          breit: q(52).scrollWidth <= q(52).clientWidth + 1 && q(53).scrollWidth <= q(53).clientWidth + 1, db, bem: document.getElementById('keBemerkung')?.value || '' };
+      }, start.sid);
+      check(n.db.length === 2 && n.db[0].c === 'A,C,E' && n.db[1].c === 'F,H' && n.db[1].f === 2, `Jede Woche speichert für sich: KW 52 „${n.db[0] && n.db[0].c}“, KW 53 „${n.db[1] && n.db[1].c}“ mit ${n.db[1] && n.db[1].f} Fehltagen`);
+      check(n.reihe && n.halb && n.breit, 'Nach den Eingaben: Felder bleiben halb, nichts bricht um, nichts ragt heraus');
+      check(n.t52 === 'ACE' && n.t53 === 'FH2', `Kürzel im halben Feld ohne Leerzeichen: „${n.t52}“ und „${n.t53}“`);
+      check(/AJ 2: KW 53\)/.test(n.bem) && /AJ 2: KW 52\)/.test(n.bem), 'Automatische Bemerkung nennt KW 52 und KW 53 getrennt');
+      // Durchsichtsbogen: lässt sich erzeugen, die KW 53 steht darin
+      const pdf = await page.evaluate(async ([tid, sid]) => {
+        const r = await PDFExport.bogenBytes(tid, sid);
+        let s = ''; for (let i = 0; i < r.bytes.length; i++) s += String.fromCharCode(r.bytes[i]);
+        return { n: r.bytes.length, kw53: /\(53\) Tj/.test(s), ace: /\(ACE\) Tj/.test(s), fh: /\(F H2\) Tj/.test(s) };
+      }, [start.terminId, start.sid]);
+      check(pdf.n > 5000 && pdf.kw53 && pdf.ace && pdf.fh, `Durchsichtsbogen zeigt KW 53 mit ihren Kürzeln (${pdf.n} Bytes, 53: ${pdf.kw53}, ACE: ${pdf.ace}, F H2: ${pdf.fh})`);
+    }
+  } else check(true, 'KW 53 (kein geplanter Termin in der Demo – übersprungen)');
+  check(errors.length === before, 'KW 53 ohne Konsolenfehler');
+}
+
 if (errors.length) {
   console.log('\n──── Konsolenfehler ────');
   [...new Set(errors)].forEach(e => console.log('  ' + e));

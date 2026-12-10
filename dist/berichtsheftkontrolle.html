@@ -6503,11 +6503,24 @@ textarea.form-control { resize: vertical; min-height: 80px; }
 
 /* ── KW Grid ── */
 .kw-grid {
+  /* 13 Felder je Zeile, gerechnet in 26 halben Spalten: ein Feld spannt zwei,
+     die KW 52 und die KW 53 (nur in Jahren mit 53 Wochen) je eine – so teilen
+     sie sich ein Feld und alle anderen Wochen bleiben in ihrer Spalte */
   display: grid;
-  grid-template-columns: repeat(13, 1fr);
+  /* Mindestens 25 px je halber Spalte = 52 px je Feld wie bisher (Mindesthöhe
+     26 px bei 2:1); darunter läuft das Raster wie gewohnt seitlich weiter */
+  grid-template-columns: repeat(26, minmax(25px, 1fr));
   gap: 2px;
   margin-bottom: 4px;
 }
+.kw-grid > .kw-cell { grid-column-end: span 2; }
+.kw-grid > .kw-cell.kw-halb { grid-column-end: span 1; aspect-ratio: auto; padding: 1px; }
+.kw-cell.kw-halb .kw-codes { letter-spacing: -0.3px; white-space: nowrap; max-width: 100%; overflow: hidden; }
+/* halbes Feld: Wochennummer links, damit die Fehltage-Marke rechts oben Platz hat;
+   Feiertag als blauer Strich am unteren Rand statt als Punkt unter den Kürzeln */
+.kw-cell.kw-halb .kw-num { align-self: flex-start; padding-left: 2px; }
+.kw-cell.kw-halb .kw-fehltage { top: 0; right: 0; width: 14px; height: 14px; }
+.kw-cell.kw-halb .kw-ft { left: 0; right: 0; bottom: 0; min-width: 0; height: 3px; padding: 0; border-radius: 0 0 2px 2px; }
 .kw-cell {
   aspect-ratio: 2 / 1;   /* halb so hoch wie breit: ein Ausbildungsjahr passt auf einen Bildschirm */
   min-height: 26px;
@@ -7265,6 +7278,8 @@ body.dark-mode .aktionen-menue .menue-liste { background: var(--clr-white); bord
   .kw-cell .kw-codes { font-size: 11px; }
   .kw-cell .kw-fehltage { width: 14px; height: 14px; font-size: 12px; top: 0; right: 1px; }
   .kw-cell { aspect-ratio: auto; min-height: 28px; }
+  .kw-grid { grid-template-columns: repeat(26, minmax(0, 1fr)); }
+  .kw-cell.kw-halb .kw-num { padding-left: 0; letter-spacing: -0.5px; }
 
   /* Modal footer buttons stack */
   .modal-footer { flex-direction: column; }
@@ -8238,7 +8253,7 @@ const App = {
   // Programmstand: build.sh setzt hier den Zeitpunkt des Builds ein. Zwei
   // Rechner mit verschiedenen Ständen der HTML-Datei sehen sich sonst nie an –
   // die Kennung steht im Zustandsbild und unter Wartung → Verbindung.
-  BUILD: '2026-12-08 12:17 UTC',
+  BUILD: '2026-12-10 10:00 UTC',
   db: null,
   dbFileHandle: null,
   dbLastModified: null,
@@ -16876,7 +16891,15 @@ const App = {
   ajKwFuerStichtag(schuelerId, datum, kw) {
     kw = parseInt(kw);
     if (!kw || kw < 1 || kw > 53) return null;
-    if (kw === 53) kw = 52;
+    // KW 53 rechnet in der Reihenfolge wie die KW 52; hat das Raster des Azubis
+    // in diesem Jahr ein Feld für die KW 53, bleibt sie am Ende die 53
+    if (kw === 53) {
+      const r = this.ajKwFuerStichtag(schuelerId, datum, 52);
+      if (!r) return null;
+      let hat = false;
+      try { hat = this.rasterInfo(schuelerId).map.has(r.aj + '_53'); } catch(e) {}
+      return hat ? { aj: r.aj, kw: 53 } : r;
+    }
     const s = this.query('SELECT ausbildungsbeginn FROM schueler WHERE id=?', [schuelerId])[0];
     const ref = datum instanceof Date ? datum : this._parseDate(datum);
     if (!s || !ref) return null;
@@ -16904,7 +16927,7 @@ const App = {
   },
 
   // ── Arbeitstage berechnen (individuell aus aktiven KWs pro Azubi) ──
-  // Nutzt getAJKWBounds: aktive KWs × 5 Werktage − Feiertage (BW)
+  // Aktive Wochen aus rasterInfo (mit der KW 53 in Jahren, die sie haben) × 5 Werktage − Feiertage (BW)
   // ── Feiertage (Baden-Württemberg) ──
   // BwFeiertage rechnet die gesetzlichen Feiertage; zusätzliche arbeitsfreie
   // Tage stehen in der Einstellung `feiertage_zusatz` (Einstellungen → Regeln).
@@ -18275,12 +18298,30 @@ const App = {
   // ═══════════════════════════════════════════
   KW_FOLGE: [36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35],
   RASTER_JAHRE_MAX: 6,
-  _kwSI(kw) { return kw >= 36 ? kw - 36 : kw + 16; },   // Stelle in KW_FOLGE: 36 → 0 … 52 → 16, 1 → 17 … 35 → 51
-  // ISO-Woche eines Datums: { kw (53 → 52, wie überall im Raster), jahr (ISO-Jahr) }
+  // Stelle in KW_FOLGE: 36 → 0 … 52 → 16, 1 → 17 … 35 → 51. Die KW 53 (nur in
+  // Schuljahren, deren Kalenderjahr 53 ISO-Wochen hat) liegt zwischen 52 und 1
+  // und teilt sich in der Anzeige das Feld mit der KW 52 → 16,5.
+  _kwSI(kw) { return kw === 53 ? 16.5 : kw >= 36 ? kw - 36 : kw + 16; },
+  // Reihenfolge der Wochen eines Schuljahres (Beginn im Kalenderjahr sy):
+  // mit KW 53 nur, wenn es sie in diesem Jahr gibt (2020, 2026, 2032 …)
+  kwFolge(sy) {
+    if (!sy || !this.hatKW53(sy)) return this.KW_FOLGE;
+    if (!this._kwFolge53) this._kwFolge53 = [...this.KW_FOLGE.slice(0, 17), 53, ...this.KW_FOLGE.slice(17)];
+    return this._kwFolge53;
+  },
+  // ISO-Woche eines Datums: { kw (1…53), jahr (ISO-Jahr) }. Die KW 53 hat seit
+  // Dez. 2026 ein eigenes Feld; vorher zählte sie überall zur KW 52.
   _isoWoche(d) {
     const t = new Date(d.getFullYear(), d.getMonth(), d.getDate());
     t.setDate(t.getDate() - ((t.getDay() + 6) % 7) + 3);   // Donnerstag der Woche
-    return { kw: Math.min(52, this._isoKW(d)), jahr: t.getFullYear() };
+    return { kw: this._isoKW(d), jahr: t.getFullYear() };
+  },
+  // Zelle einer gespeicherten Woche. Eine KW 53 in einem Schuljahr ohne 53.
+  // Woche (Altbestand, Azubi ohne Ausbildungsbeginn) zählt zur KW 52.
+  rasterZelle(info, aj, kw) {
+    aj = parseInt(aj); kw = parseInt(kw);
+    if (!info || !info.map) return null;
+    return info.map.get(aj + '_' + kw) || (kw === 53 ? info.map.get(aj + '_52') : null) || null;
   },
   // Montag der KW im Schuljahr sy (KW 36–52 → Jahr sy, KW 1–35 → sy + 1)
   _kwMontag(kw, sy) {
@@ -18349,8 +18390,16 @@ const App = {
     const firstSY = this._schuljahrBeginn(z.d1);
     const ident = (d) => { const w = this._isoWoche(d); const sy = w.kw >= 36 ? w.jahr : w.jahr - 1; return { aj: ajs[0] + (sy - firstSY), kw: w.kw, sy }; };
     const st = ident(eff);
-    const siS = this._kwSI(st.kw);
-    const posVon = (aj, kw) => (aj - st.aj) * 52 + this._kwSI(kw) - siS;
+    // Länge eines Schuljahres-Rasters: 53 Wochen, wenn das Kalenderjahr, in dem
+    // es beginnt, eine KW 53 hat – sonst 52. Stelle einer Woche in ihrem Raster:
+    // 36 → 0 … 52 → 16, (53 → 17,) 1 → 17 bzw. 18 … 35 → 51 bzw. 52
+    const hat53 = (aj) => this.hatKW53(firstSY + (aj - ajs[0]));
+    const laenge = (aj) => hat53(aj) ? 53 : 52;
+    const stelle = (aj, kw) => kw >= 36 ? Math.min(kw, hat53(aj) ? 53 : 52) - 36 : kw + 16 + (hat53(aj) ? 1 : 0);
+    const kwAn = (aj, i) => i <= 16 ? 36 + i : (hat53(aj) ? (i === 17 ? 53 : i - 17) : i - 16);
+    const jahrAb = (aj) => { let n = 0; for (let a = st.aj; a < aj; a++) n += laenge(a); for (let a = aj; a < st.aj; a++) n -= laenge(a); return n; };
+    const siS = stelle(st.aj, st.kw);
+    const posVon = (aj, kw) => jahrAb(aj) + stelle(aj, kw) - siS;
     const en = ident(z.d2);
     let endPos = posVon(en.aj, en.kw);
     if (endPos < 0) endPos = 51;                             // Ende vor Beginn (Datenfehler): ein Jahr zeigen
@@ -18374,11 +18423,10 @@ const App = {
       const cur = new Date(a);
       while (cur <= b) { const i = ident(cur); pause.add(i.aj + '_' + i.kw); cur.setDate(cur.getDate() + 7); }
     });
-    for (let pos = 0; pos <= letztePos; pos++) {
-      const g = pos + siS;
-      const aj = st.aj + Math.floor(g / 52);
+    for (let pos = 0, aj = st.aj, i = siS; pos <= letztePos; pos++, i++) {
+      if (i >= laenge(aj)) { aj++; i = 0; }
       if (aj > this.RASTER_JAHRE_MAX) break;                // Prüfregel der Tabelle: 0…6
-      const kw = F[g % 52];
+      const kw = kwAn(aj, i);
       const jahrIdx = zeileVon(aj);
       if (!info.jahre[jahrIdx]) info.jahre[jahrIdx] = { nr: ljStart + jahrIdx, index: jahrIdx, zellen: [], einfach: false, sy: null, von: null, bis: null };
       const sy = firstSY + (aj - ajs[0]);
@@ -18387,7 +18435,9 @@ const App = {
     info.jahre = info.jahre.filter(Boolean);
     info.jahre.forEach((j, i) => {
       // „einfach“ = die Zeile ist genau ein Schuljahr (KW 36 … 35)
-      j.einfach = j.zellen.length === 52 && j.zellen[0].kw === 36 && j.zellen[51].aj === j.zellen[0].aj;
+      // (52 Wochen, in einem Jahr mit KW 53 sind es 53)
+      const zLetzte = j.zellen[j.zellen.length - 1];
+      j.einfach = j.zellen[0].kw === 36 && zLetzte.kw === 35 && zLetzte.aj === j.zellen[0].aj && j.zellen.length === laenge(zLetzte.aj);
       j.sy = j.einfach ? j.zellen[0].sy : null;
       // Wochen, deren KW-Nummer in der Zeile zweimal vorkommt (KW 31–35 bei
       // Beginn 1.8.: im Startjahr und am Ende des ersten Schuljahres) –
@@ -18418,10 +18468,10 @@ const App = {
   // Nummer des Lehrjahres (Zeile), in dem eine gespeicherte Woche steht –
   // für alle Beschriftungen „AJ n“ (Bemerkung, Anschreiben, Fehltage je Jahr)
   jahrNr(schuelerId, aj, kw) {
-    aj = parseInt(aj); kw = Math.min(52, parseInt(kw));
+    aj = parseInt(aj); kw = parseInt(kw);
     try {
       const info = this.rasterInfo(schuelerId);
-      const zelle = info.map.get(aj + '_' + kw);
+      const zelle = this.rasterZelle(info, aj, kw);
       if (zelle) return zelle.jahr;
       if (!info._nrVon) return aj;
       const nrs = info.jahre.map(j => j.nr);
@@ -18432,9 +18482,10 @@ const App = {
   // Zeile zweimal vorkommt (früher Beginn: Augustwochen des Startjahres und
   // des Folgejahres stehen beide im ersten Lehrjahr)
   kwText(schuelerId, aj, kw) {
-    kw = Math.min(52, parseInt(kw));
+    kw = parseInt(kw);
     try {
-      const zelle = schuelerId ? this.rasterInfo(schuelerId).map.get(parseInt(aj) + '_' + kw) : null;
+      const zelle = schuelerId ? this.rasterZelle(this.rasterInfo(schuelerId), aj, kw) : null;
+      if (zelle) kw = zelle.kw;
       if (zelle && zelle.doppelt && zelle.sy != null) return `${kw}/${kw >= 36 ? zelle.sy : zelle.sy + 1}`;
     } catch(e) {}
     return String(kw);
@@ -18444,15 +18495,30 @@ const App = {
   // Beginn steht als kurze erste Zeile rechtsbündig über KW 36 (versatz =
   // Spalte der ersten Woche). Rückgabe [{ zellen, versatz }].
   rasterZeilen(zellen, frei) {
+    // Je Zeile: zellen, versatz (Spalte der ersten Woche), spalten[i] (Spalte
+    // 0…12 der Zelle) und halb[i] (0 = ganzes Feld, 1 = linke, 2 = rechte
+    // Hälfte). Die KW 53 – es gibt sie nur in Jahren mit 53 ISO-Wochen – teilt
+    // sich das Feld mit der KW 52 davor: die Spalten bleiben über alle Jahre
+    // gleich, keine Zeile hat 14 Felder.
     const out = [];
     if (frei) {   // lose Wochen (Einträge außerhalb der Ausbildungszeit): einfach je 13
-      for (let i = 0; i < zellen.length; i += 13) out.push({ zellen: zellen.slice(i, i + 13), versatz: 0 });
+      for (let i = 0; i < zellen.length; i += 13) {
+        const teil = zellen.slice(i, i + 13);
+        out.push({ zellen: teil, versatz: 0, spalten: teil.map((c, k) => k), halb: teil.map(() => 0) });
+      }
       return out;
     }
     let akt = null;
     zellen.forEach(c => {
-      const sp = this._kwSI(c.kw) % 13;
-      if (!akt || sp === 0 || akt.zellen.length + akt.versatz >= 13) { akt = { zellen: [], versatz: sp }; out.push(akt); }
+      const sp = Math.floor(this._kwSI(c.kw)) % 13;
+      const vor = akt && akt.zellen.length ? akt.zellen[akt.zellen.length - 1] : null;
+      if (c.kw === 53 && vor && vor.kw === 52 && vor.aj === c.aj) {
+        akt.halb[akt.zellen.length - 1] = 1;
+        akt.halb.push(2); akt.spalten.push(akt.spalten[akt.spalten.length - 1]); akt.zellen.push(c);
+        return;
+      }
+      if (!akt || sp === 0 || akt.versatz + akt.felder >= 13) { akt = { zellen: [], versatz: sp, spalten: [], halb: [], felder: 0 }; out.push(akt); }
+      akt.spalten.push(akt.versatz + akt.felder); akt.halb.push(0); akt.felder++;
       akt.zellen.push(c);
     });
     return out;
@@ -18486,7 +18552,7 @@ const App = {
   rasterWaisen(schuelerId, kwRows) {
     const info = this.rasterInfo(schuelerId);
     const rows = kwRows || this.query('SELECT * FROM kw_status WHERE schueler_id=?', [schuelerId]);
-    return rows.filter(r => !info.map.has(r.ausbildungsjahr + '_' + Math.min(52, r.kalenderwoche))
+    return rows.filter(r => !this.rasterZelle(info, r.ausbildungsjahr, r.kalenderwoche)
         && (r.maengel_codes || r.behobene_codes || r.fehltage || r.bemerkung))
       .sort((a, b) => (a.ausbildungsjahr - b.ausbildungsjahr) || (this._kwSI(a.kalenderwoche) - this._kwSI(b.kalenderwoche)));
   },
@@ -18496,7 +18562,7 @@ const App = {
     const je = {};
     info.jahre.forEach(j => { je[j.nr] = 0; });
     this.query('SELECT ausbildungsjahr, kalenderwoche, fehltage FROM kw_status WHERE schueler_id=? AND fehltage > 0', [schuelerId]).forEach(r => {
-      const zelle = info.map.get(r.ausbildungsjahr + '_' + Math.min(52, r.kalenderwoche));
+      const zelle = this.rasterZelle(info, r.ausbildungsjahr, r.kalenderwoche);
       const k = zelle ? zelle.jahr : 'x';
       je[k] = (je[k] || 0) + (r.fehltage || 0);
     });
@@ -18922,8 +18988,8 @@ const App = {
     const nrVon = r => sid ? this.jahrNr(sid, r.ausbildungsjahr, r.kalenderwoche) : r.ausbildungsjahr;
     if (sid) {
       let karte = null;
-      try { karte = this.rasterInfo(sid).map; } catch(e) {}
-      const pos = r => { const z = karte && karte.get(r.ausbildungsjahr + '_' + Math.min(52, r.kalenderwoche)); return z ? z.pos : r.ausbildungsjahr * 52 + this._kwSI(r.kalenderwoche); };
+      try { karte = this.rasterInfo(sid); } catch(e) {}
+      const pos = r => { const z = karte && this.rasterZelle(karte, r.ausbildungsjahr, r.kalenderwoche); return z ? z.pos : r.ausbildungsjahr * 52 + this._kwSI(r.kalenderwoche); };
       rows.sort((a, b) => pos(a) - pos(b));
     }
     const je = {};
@@ -23627,6 +23693,7 @@ const Views = {
           <div class="help-abschnitt">
             <h4 class="help-untertitel">KW-Raster & Bulk-Editing</h4>
             <p>Das KW-Raster bildet alle Kalenderwochen der Ausbildung ab. <strong>Jeder Block ist ein Lehrjahr. Das erste beginnt mit der Kalenderwoche des Ausbildungsbeginns aus den Stammdaten</strong> (Beginn 1.9. = KW 36; fällt der Beginn auf ein Wochenende, zählt die folgende Woche). Beginnt der Vertrag früher, etwa am 1.8., stehen diese Wochen (KW 31–35) als kurze Zeile <em>vor</em> dem ersten Schuljahr und zählen zum 1. Lehrjahr; beginnt er später, ist das 1. Lehrjahr entsprechend kürzer. <strong>Jedes weitere Lehrjahr beginnt mit dem Schuljahr in KW 36</strong>, das letzte endet mit der Woche des Ausbildungsendes laut Stammdaten bzw. Ausbildungsverlauf – so stimmt die Zahl der Wochen insgesamt. Kommt eine Kalenderwoche in einem Lehrjahr zweimal vor (KW 31–35 bei Beginn 1.8.), nennen Bemerkung und Anschreiben das Jahr dazu („KW 33/2025“). Unterbrechungen sind grau. Stimmt der Anfang des Rasters nicht, bitte den Ausbildungsbeginn in den Stammdaten prüfen.</p>
+            <p><strong>Jahre mit 53 Kalenderwochen</strong> (2026, danach erst 2032): Die KW 53 – 28.12.2026 bis 03.01.2027 – hat ein eigenes Feld. Sie teilt sich den Platz mit der KW 52, beide Felder sind dort halb so breit; alle anderen Wochen bleiben in ihrer Spalte. In Jahren ohne KW 53 sieht das Raster aus wie immer. Kürzel, Fehltage, „geprüft bis“ und der Durchsichtsbogen behandeln die KW 53 wie jede andere Woche.</p>
             <p><strong>Grün = geprüft.</strong> Jede geprüfte Woche bleibt grün – auch nach dem Verlassen und Wiederöffnen der Durchsicht. Ein goldener Rahmen zeigt zusätzlich die Wochen, die in <em>dieser</em> Durchsicht geprüft wurden. Im Azubi-Kopf steht, wie weit das Heft lückenlos kontrolliert ist: „geprüft bis KW 12 (2. Lj.) · 3 Wochen bis zum Termin ungeprüft“ (orange) bzw. „✓ lückenlos geprüft bis …“ (grün). Gezählt werden die Wochen vom Ausbildungsbeginn bis zum Termin (bei künftigen Terminen bis heute); eine Woche mit Mangel oder Fehltagen gilt als kontrolliert. Vollständig geprüfte frühere Lehrjahre sind eingeklappt – ein Klick auf den Kopf zeigt sie wieder.</p>
             <p>Je Kalenderwoche können folgende Mängelcodes vergeben werden:</p>
             <div style="display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:12px;margin:8px 0">
@@ -30097,7 +30164,7 @@ const PDFExport = {
       const rJahre = rInfo.jahre.slice();
       try {
         const waisen = App.rasterWaisen(s.id);
-        if (waisen.length) rJahre.push({ nr: 'x', index: rJahre.length, waisen: true, zellen: waisen.map(r => ({ aj: r.ausbildungsjahr, kw: Math.min(52, r.kalenderwoche), aktiv: true })) });
+        if (waisen.length) rJahre.push({ nr: 'x', index: rJahre.length, waisen: true, zellen: waisen.map(r => ({ aj: r.ausbildungsjahr, kw: r.kalenderwoche, aktiv: true })) });
       } catch(e) {}
       const schuelerAJs = rJahre.filter(j => !j.waisen);
       // Mehr als zwölf Rasterzeilen (früher Beginn: eine kurze Zeile mehr; vier
@@ -30147,7 +30214,11 @@ const PDFExport = {
         zeilen.forEach(row => {
           row.zellen.forEach((z, ci) => {
             const aj = z.aj, kw = z.kw;
-            const x = LM + (row.versatz + ci) * CW;
+            // KW 52 und 53 teilen sich ein Feld (halb: 1 = links, 2 = rechts) –
+            // die Spalten bleiben über alle Jahre gleich
+            const halb = row.halb[ci];
+            const CWz = halb ? CW / 2 : CW;
+            const x = LM + row.spalten[ci] * CW + (halb === 2 ? CWz : 0);
             const d = kwData[`${aj}_${kw}`];
             const codes = (d && d.codes ? d.codes : '').split(',').map(c => c.trim()).filter(Boolean);
             const fehl = d?.fehltage || 0;
@@ -30161,12 +30232,12 @@ const PDFExport = {
             anzeige = anzeige.map(c => c === 'H' && fehl > 0 ? `H${fehl}` : c);
 
             // Zellhintergrund: inaktiv grau · Zulassungsmangel rot (auch Wetter D) · Hinweis (I) orange · geprüft grün
-            if (istInaktiv) { doc.setFillColor(...COL_INACTIVE); doc.rect(x, y, CW, CH, 'F'); }
-            else if (zulMangel) { doc.setFillColor(...COL_RED_LIGHT); doc.rect(x, y, CW, CH, 'F'); }
-            else if (real.length) { doc.setFillColor(...COL_AMBER_LIGHT); doc.rect(x, y, CW, CH, 'F'); }
-            else if (d && (d.geprueft || codes.length || fehl > 0)) { doc.setFillColor(...COL_GREEN_LIGHT); doc.rect(x, y, CW, CH, 'F'); }
+            if (istInaktiv) { doc.setFillColor(...COL_INACTIVE); doc.rect(x, y, CWz, CH, 'F'); }
+            else if (zulMangel) { doc.setFillColor(...COL_RED_LIGHT); doc.rect(x, y, CWz, CH, 'F'); }
+            else if (real.length) { doc.setFillColor(...COL_AMBER_LIGHT); doc.rect(x, y, CWz, CH, 'F'); }
+            else if (d && (d.geprueft || codes.length || fehl > 0)) { doc.setFillColor(...COL_GREEN_LIGHT); doc.rect(x, y, CWz, CH, 'F'); }
             doc.setDrawColor(...COL_BORDER);
-            doc.rect(x, y, CW, CH);
+            doc.rect(x, y, CWz, CH);
 
             // KW-Nummer oben links
             doc.setFont('helvetica', 'bold'); doc.setFontSize(7);
@@ -30180,12 +30251,12 @@ const PDFExport = {
             // damit „ABCEFG“ in der Zelle bleibt statt in die Nachbarn zu laufen
             if (anzeige.length) {
               const n = anzeige.length;
-              const text = n <= 3 ? anzeige.join(' ') : anzeige.join('');
+              const text = n <= 3 && !(halb && n >= 3) ? anzeige.join(' ') : anzeige.join('');
               let fs = n <= 3 ? 8 : n <= 5 ? 7 : 6;
               doc.setFont('helvetica', 'bold'); doc.setFontSize(fs);
-              while (fs > 4.5 && doc.getTextWidth(text) > CW - 1.5) { fs -= 0.5; doc.setFontSize(fs); }
+              while (fs > 4.5 && doc.getTextWidth(text) > CWz - 1.5) { fs -= 0.5; doc.setFontSize(fs); }
               doc.setTextColor(...(zulMangel ? COL_RED : COL_AMBER));
-              doc.text(text, x + CW / 2, y + CH - 2, { align: 'center' });
+              doc.text(text, x + CWz / 2, y + CH - 2, { align: 'center' });
             }
           });
           y += CH + 0.3;
@@ -32611,8 +32682,10 @@ const KontrolleHandler = {
     // (App.rasterInfo); jede Zelle trägt ihre gespeicherte Kennung (aj, kw)
     const rInfo = App.rasterInfo(s.id);
     const fehlJe = App.rasterFehltage(s.id);
-    const kwZelle = (z, jahrNr, ri, ci, spalte) => {
+    // halb: 1/2 = linke/rechte Hälfte eines Feldes (KW 52 und KW 53 teilen sich eins)
+    const kwZelle = (z, jahrNr, ri, ci, spalte, halb) => {
       const aj = z.aj, kw = z.kw;
+      const halbCls = halb ? ' kw-halb' : '';
       const key = `${aj}_${kw}`;
       const d = kwData[key];
       const dr = z.sy ? App.kwDateRange(kw, z.sy) : null;
@@ -32624,7 +32697,7 @@ const KontrolleHandler = {
       const drLabel = (dr ? ` · ${dr.label}` : '') + ftText;
       // Wochen außerhalb der Ausbildungszeit grau – außer sie tragen Einträge (zeigen, nie verstecken)
       if (!z.aktiv && !(d && (d.codes || d.behoben || d.fehltage || d.bemerkung))) {
-        return `<div class="kw-cell kw-inactive" data-jahr="${jahrNr}" data-aj="${aj}" data-kw="${kw}" data-row="${ri}" data-col="${ci}" title="KW ${kw}${drLabel} – außerhalb der Ausbildungszeit"><span class="kw-num">${kw}</span></div>`;
+        return `<div class="kw-cell kw-inactive${halbCls}"${spalte ? ` style="grid-column-start:${spalte}"` : ''} data-jahr="${jahrNr}" data-aj="${aj}" data-kw="${kw}" data-row="${ri}" data-col="${ci}" title="KW ${kw}${drLabel} – außerhalb der Ausbildungszeit"><span class="kw-num">${kw}</span></div>`;
       }
       const ajSessionKWs = sessionKWs[aj] || [];
       const hasCodes = d && d.codes;
@@ -32655,12 +32728,14 @@ const KontrolleHandler = {
       const displayCodes = (fehl > 0 && codeStr.includes('H')) ? codeStr.replace(/\bH\b/, `H${fehl}`) : codeStr;
       const bemIndicator = hasBem ? `<span style="position:absolute;top:0;right:1px;line-height:1"></span>` : '';
       const title = `KW ${kw}${drLabel}${hasRealMaengel ? (hasZulMangel ? ' · Mängel: ' : ' · Hinweis (keine Zulassungsvoraussetzung): ')+codeStr : ''}${isHOnly ? ' · Fehltage: '+fehl : ''}${hasBehoben ? ' · Behoben: '+behobenStr : ''}${fehl && !isHOnly ? ' · '+fehl+' Fehltag(e)' : ''}${hasBem ? ' · Bemerkung: '+d.bemerkung : ''}${isPastPruef ? ' · früher geprüft' : ''}${isSessionKW ? ' · diese Sitzung' : ''}`;
-      return `<div class="kw-cell ${cls}" tabindex="0" style="position:relative${spalte ? `;grid-column-start:${spalte}` : ''}"
+      // Im halben Feld ohne Leerzeichen („ACE“, „FH2“), damit die Kürzel hineinpassen
+      const codesText = (t) => halb ? t.replace(/,/g, '') : t.replace(/,/g, ' ');
+      return `<div class="kw-cell ${cls}${halbCls}" tabindex="0" style="position:relative${spalte ? `;grid-column-start:${spalte}` : ''}"
         data-ke="${ke.id}" data-sid="${s.id}" data-jahr="${jahrNr}" data-aj="${aj}" data-kw="${kw}" data-row="${ri}" data-col="${ci}"
         data-codes="${esc(codeStr)}" data-behoben="${esc(behobenStr)}" data-fehltage="${fehl}" data-at="${5 - ft.length}"
         onclick="KWNav.focusCell(this,event)"
         title="${esc(title)}">
-        ${bemIndicator}${ftMarke}<span class="kw-num">${kw}</span>${hasCodes ? `<span class="kw-codes">${displayCodes.replace(/,/g,' ')}</span>` : ''}${hasBehoben && !hasCodes ? `<span class="kw-codes" style="text-decoration:line-through;opacity:0.5">${behobenStr.replace(/,/g,' ')}</span>` : ''}${fehlDisplay}
+        ${bemIndicator}${ftMarke}<span class="kw-num">${kw}</span>${hasCodes ? `<span class="kw-codes">${codesText(displayCodes)}</span>` : ''}${hasBehoben && !hasCodes ? `<span class="kw-codes" style="text-decoration:line-through;opacity:0.5">${codesText(behobenStr)}</span>` : ''}${fehlDisplay}
       </div>`;
     };
     // Zeilen zu 13 Wochen, spaltengleich über alle Lehrjahre (neue Zeile in
@@ -32668,7 +32743,7 @@ const KontrolleHandler = {
     // rechtsbündig über KW 36 (versatz = Spalte der ersten Woche)
     const renderKWGrid = (jahr) => App.rasterZeilen(jahr.zellen).map((row, ri) => `
         <div class="kw-grid" data-jahr="${jahr.nr}" data-row="${ri}">
-          ${row.zellen.map((z, ci) => kwZelle(z, jahr.nr, ri, row.versatz + ci, ci === 0 && row.versatz ? row.versatz + 1 : 0)).join('')}
+          ${row.zellen.map((z, ci) => kwZelle(z, jahr.nr, ri, row.spalten[ci], ci === 0 && row.versatz ? row.versatz * 2 + 1 : 0, row.halb[ci])).join('')}
         </div>
       `).join('') + `<div style="text-align:right;font-size:12px;color:var(--clr-text-light);padding:2px 4px;">
         Fehltage AJ${jahr.nr}: <strong id="fehlSumAj${jahr.nr}" style="color:var(--clr-text)">${fehlJe[jahr.nr] || 0}</strong>
@@ -33042,7 +33117,7 @@ const KontrolleHandler = {
         // Ende liegen (z.B. nach einer Korrektur des Ausbildungsbeginns): zeigen
         const waisen = App.rasterWaisen(s.id);
         if (!waisen.length) return '';
-        const zellen = waisen.map(r => ({ aj: r.ausbildungsjahr, kw: Math.min(52, r.kalenderwoche), sy: rInfo.firstSY != null ? rInfo.firstSY + (r.ausbildungsjahr - rInfo.erstesAJ) : null, aktiv: true }));
+        const zellen = waisen.map(r => ({ aj: r.ausbildungsjahr, kw: r.kalenderwoche, sy: rInfo.firstSY != null ? rInfo.firstSY + (r.ausbildungsjahr - rInfo.erstesAJ) : null, aktiv: true }));
         return `<div class="card" style="margin-bottom:12px;border-left:4px solid var(--clr-amber)">
           <div class="card-header" style="flex-wrap:wrap;gap:6px">Einträge außerhalb der Ausbildungszeit <span style="font-weight:400;font-size:12px;color:var(--clr-text-light)">– diese Wochen liegen vor dem Ausbildungsbeginn oder nach dem Ende laut Stammdaten. Bitte Beginn und Ende prüfen oder die Einträge leeren.</span></div>
           ${App.rasterZeilen(zellen, true).map((row, ri) => `<div class="kw-grid" data-jahr="x" data-row="${ri}">${row.zellen.map((z, ci) => kwZelle(z, 'x', ri, ci)).join('')}</div>`).join('')}
@@ -34662,10 +34737,10 @@ const KontrolleHandler = {
   // der Zeile, in Rasterreihenfolge: [[nr, [kw, …]], …]
   _geprueftJeJahr(sid, geprueftKWs) {
     const je = new Map();
-    const karte = sid ? App.rasterInfo(sid).map : null;
+    const karte = sid ? App.rasterInfo(sid) : null;
     const paare = [];
     Object.entries(geprueftKWs || {}).forEach(([aj, kws]) => (kws || []).forEach(kw => {
-      const z = karte && karte.get(parseInt(aj) + '_' + Math.min(52, kw));
+      const z = karte && App.rasterZelle(karte, aj, kw);
       paare.push({ nr: z ? z.jahr : (sid ? App.jahrNr(sid, aj, kw) : parseInt(aj)), kw, pos: z ? z.pos : parseInt(aj) * 52 + App._kwSI(kw) });
     }));
     paare.sort((a, b) => a.pos - b.pos).forEach(p => { if (!je.has(p.nr)) je.set(p.nr, []); je.get(p.nr).push(p.kw); });
@@ -34702,7 +34777,8 @@ const KontrolleHandler = {
 
     // KW Grids
     let y = 42;
-    const snapJahre = App.rasterInfo(s.id).jahre;
+    const snapInfo = App.rasterInfo(s.id);
+    const snapJahre = snapInfo.jahre;
     for (const jahr of snapJahre) {
       const zeilen = App.rasterZeilen(jahr.zellen);
       doc.setFont('helvetica','bold'); doc.setFontSize(8);
@@ -34716,10 +34792,13 @@ const KontrolleHandler = {
       }
       y += 4;
       zeilen.forEach(row => {
-        const cw = 13.8;
+        const cwVoll = 13.8;
         row.zellen.forEach((z, ci) => {
           const aj = z.aj, kw = z.kw;
-          const x = 14 + (row.versatz + ci) * cw;
+          // KW 52 und 53 teilen sich ein Feld (halb: 1 = links, 2 = rechts)
+          const halb = row.halb[ci];
+          const cw = halb ? cwVoll / 2 : cwVoll;
+          const x = 14 + row.spalten[ci] * cwVoll + (halb === 2 ? cw : 0);
           const d = kwDataMap[`${aj}_${kw}`];
           const hasCodes = d && d.maengel_codes;
           const hasBehoben = d && d.behobene_codes && !hasCodes;
@@ -34744,7 +34823,7 @@ const KontrolleHandler = {
       });
       // Fehltage sum
       const imJahr = new Set(jahr.zellen.map(z => z.aj + '_' + z.kw));
-      const sum = kwRows.filter(r => imJahr.has(r.ausbildungsjahr + '_' + Math.min(52, r.kalenderwoche))).reduce((s,r) => s + (r.fehltage||0), 0);
+      const sum = kwRows.filter(r => { const zl = App.rasterZelle(snapInfo, r.ausbildungsjahr, r.kalenderwoche); return zl && imJahr.has(zl.aj + '_' + zl.kw); }).reduce((s,r) => s + (r.fehltage||0), 0);
       doc.setTextColor(0); doc.setFontSize(7);
       doc.text(`Fehltage AJ${jahr.nr}: ${sum}`, 160, y-1); y += 3;
     }
@@ -35311,7 +35390,7 @@ const KWNav = {
 
     // School-year KW order: 36-52, then 1-35 (Sortierung je gespeichertem Raster)
     const kwOrder = [];
-    for (let i = 36; i <= 52; i++) kwOrder.push(i);
+    for (let i = 36; i <= 53; i++) kwOrder.push(i);   // KW 53 (nur in Jahren mit 53 Wochen) liegt zwischen 52 und 1
     for (let i = 1; i <= 35; i++) kwOrder.push(i);
     if (kwOrder.indexOf(kw) < 0) return;
 
@@ -35374,7 +35453,8 @@ const KWNav = {
   _kwListe(ziele) {
     const proJahr = new Map();
     ziele.forEach(z => {
-      let nr = z.aj, pos = z.aj * 52 + (z.kw >= 36 ? z.kw - 36 : z.kw + 16);
+      // ohne Raster des Azubis: Schuljahres-Reihenfolge (KW 53 zwischen 52 und 1)
+      let nr = z.aj, pos = z.aj * 52 + App._kwSI(z.kw);
       if (z.sid) {
         try {
           const zelle = App.rasterInfo(z.sid).map.get(z.aj + '_' + z.kw);
@@ -35390,7 +35470,7 @@ const KWNav = {
       let start = null, ende = null, prev = null;
       wochen.forEach(([pos, kw]) => {
         if (start === null) { start = ende = kw; prev = pos; return; }
-        if (pos === prev + 1) { ende = kw; prev = pos; return; }
+        if (pos - prev <= 1) { ende = kw; prev = pos; return; }
         teile.push(start === ende ? `${start}` : `${start}–${ende}`);
         start = ende = kw; prev = pos;
       });
@@ -35534,9 +35614,20 @@ const KWNav = {
     if (fehl > 0 && !hasCodes) cls += ' kw-fehltage-only';
     cls += ' kw-session'; // currently being edited = in session
     if (this._selectedCells.has(cell)) cls += ' kw-selected'; // Selektion nicht verlieren
+    // Halbes Feld (KW 52 und 53 teilen sich eins) bleibt halb – sonst bräche die Zeile um
+    const halb = !!(cell.classList && cell.classList.contains && cell.classList.contains('kw-halb'));
+    if (halb) cls += ' kw-halb';
+    // Feiertags-Marke der Woche behalten (ging beim Neuzeichnen der Zelle verloren)
+    const ft = typeof cell.querySelector === 'function' ? cell.querySelector('.kw-ft') : null;
+    const ftHtml = ft ? ft.outerHTML : '';
     cell.className = cls;
     const fehlHtml = fehl > 0 ? `<span class="kw-fehltage">${fehl}</span>` : '';
-    cell.innerHTML = `<span class="kw-num">${kw}</span>${hasCodes ? `<span class="kw-codes">${codesStr.replace(/,/g,' ')}</span>` : ''}${fehlHtml}`;
+    // im halben Feld ohne Leerzeichen („ACE“, „FH2“), wie beim Zeichnen des Rasters
+    // … und Fehltage stehen dort beim H („H2“) statt als eigene Marke
+    const hMitTagen = halb && fehl > 0 && /\bH\b/.test(codesStr);
+    const codesRoh = hMitTagen ? codesStr.replace(/\bH\b/, `H${fehl}`) : codesStr;
+    const codesText = halb ? codesRoh.replace(/,/g, '') : codesRoh.replace(/,/g, ' ');
+    cell.innerHTML = `${ftHtml}<span class="kw-num">${kw}</span>${hasCodes ? `<span class="kw-codes">${codesText}</span>` : ''}${hMitTagen ? '' : fehlHtml}`;
     // Auto-update Fehltage sums
     const sid = parseInt(cell.dataset.sid);
     const keId = parseInt(cell.dataset.ke);
@@ -44971,7 +45062,8 @@ const HeftPdf = {
     v.zeilen.filter(z => z.zelle).sort((a, b) => a.zelle.pos - b.zelle.pos).forEach(z => {
       const key = z.zelle.aj + '_' + z.zelle.kw, da = je.get(key);
       const codes = this._neuCodes(z), vermerk = this._vermerk(z);
-      // Zwei Kalenderwochen in einer Zelle (KW 53 zählt im Raster zur KW 52): zusammenlegen
+      // Zwei Seiten treffen dasselbe Feld (doppelte Woche im Heft): zusammenlegen.
+      // Die KW 53 hat seit Dez. 2026 ein eigenes Feld und fällt nicht mehr auf die KW 52.
       if (da) { da.codes = [...new Set([...da.codes, ...codes])].sort(); da.fehltage = Math.min(7, da.fehltage + (z.fehltage || 0)); da.vermerk = [da.vermerk, vermerk].filter(Boolean).join(' | ').slice(0, 200); }
       else je.set(key, { aj: z.zelle.aj, kw: z.zelle.kw, codes, fehltage: z.fehltage || 0, vermerk });
     });
