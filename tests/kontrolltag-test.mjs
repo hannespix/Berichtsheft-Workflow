@@ -778,5 +778,15 @@ console.log('\n══ Geprüfte Wochen bleiben grün, „geprüft bis“ im Azub
   check(/\.azubi-sticky \.as-geprueft \{[^}]*font-size: 12px/.test(read('src/css/styles.css')), 'Chip mit 12 px Schrift');
 }
 
+console.log('\n══ Einzelansicht öffnet oben ══');
+{
+  const K = fs.readFileSync(path.join(ROOT, 'src/js/modules/kontrolle.js'), 'utf8');
+  const enter = K.slice(K.indexOf('  enterSchüler() {'), K.indexOf('  _nachOben() {'));
+  const render = K.slice(K.indexOf('  renderSchueler() {'), K.indexOf('  _wvDefaultFuer(ergebnis) {'));
+  check(/this\.renderSchueler\(\);[\s\S]*this\._nachOben\(\);\s*this\.startLiveSync\(\);/.test(enter), 'enterSchüler setzt die Seite nach dem Zeichnen nach oben');
+  check(/_nachOben\(\) \{[\s\S]{0,200}mc\.scrollTop = 0;[\s\S]{0,120}App\.kopfZeigen\(\)/.test(K), '_nachOben: Scrollbereich auf 0, Kopfzeile wieder zeigen');
+  check(!/_nachOben\(\)/.test(render) && !/scrollTop = 0/.test(render), 'renderSchueler selbst scrollt nicht (Neuzeichnen während der Arbeit bleibt, wo es ist)');
+}
+
 console.log(`\n═══ Ergebnis: ${passed} OK, ${failed} Fehler ═══`);
 process.exit(failed ? 1 : 0);

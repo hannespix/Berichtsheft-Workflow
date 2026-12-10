@@ -3254,7 +3254,17 @@ const KontrolleHandler = {
     this.currentLock = this._lockGiltFuerMich(lock);
 
     this.renderSchueler();
+    // Ein Azubi öffnet oben: vorher blieb die Seite dort stehen, wo die
+    // Übersicht (oder der vorige Azubi) gescrollt war – man landete mitten im
+    // Raster und musste erst hochscrollen. Nur hier, nicht in renderSchueler:
+    // ein Neuzeichnen während der Arbeit darf die Seite nicht versetzen.
+    this._nachOben();
     this.startLiveSync();
+  },
+  _nachOben() {
+    const mc = document.getElementById('mainContent');
+    if (mc) { try { mc.scrollTop = 0; } catch(e) {} }
+    try { App.kopfZeigen(); } catch(e) {}
   },
 
   // Update the "andere Prüfer" bar in Einzelansicht header (from cache, no disk read)

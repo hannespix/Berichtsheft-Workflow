@@ -963,6 +963,36 @@ console.log('\n══ KW 53: geteiltes Feld 52/53 ══');
   check(errors.length === before, 'KW 53 ohne Konsolenfehler');
 }
 
+// ── Einzelansicht öffnet oben (vorher blieb der Scrollstand der Übersicht stehen) ──
+console.log('\n══ Einzelansicht öffnet oben ══');
+{
+  const before = errors.length;
+  const r = await page.evaluate(async () => {
+    const warte = (ms) => new Promise(r => setTimeout(r, ms));
+    const mc = document.getElementById('mainContent');
+    if (!KontrolleHandler.currentTerminId || KontrolleHandler.currentSchuelerList.length < 2) return null;
+    KontrolleHandler._viewMode = 'uebersicht'; KontrolleHandler.renderUebersicht(); await warte(400);
+    mc.scrollTop = mc.scrollHeight; await warte(400);
+    const uebersicht = mc.scrollTop;
+    KontrolleHandler._viewMode = 'einzeln'; KontrolleHandler.currentIndex = KontrolleHandler.currentSchuelerList.length - 1; KontrolleHandler.enterSchüler(); await warte(500);
+    const geoeffnet = mc.scrollTop, kopf = !document.body.classList.contains('kopf-weg');
+    mc.scrollTop = mc.scrollHeight; await warte(400);
+    const unten = mc.scrollTop;
+    KontrolleHandler.prev(); await warte(500);
+    const zurueck = mc.scrollTop;
+    mc.scrollTop = Math.min(300, mc.scrollHeight - mc.clientHeight); await warte(400);
+    const gesetzt = mc.scrollTop;
+    KontrolleHandler.renderSchueler(); await warte(400);
+    return { uebersicht, geoeffnet, kopf, unten, zurueck, gesetzt, nachZeichnen: mc.scrollTop };
+  });
+  if (r) {
+    check(r.geoeffnet === 0 && r.kopf, `Aus der gescrollten Übersicht (${r.uebersicht} px) geöffnet: Seite steht oben, Kopfzeile sichtbar`);
+    check(r.unten > 0 ? r.zurueck === 0 : true, `„Zurück“/„Weiter“ von unten (${r.unten} px): der nächste Azubi beginnt oben`);
+    check(r.nachZeichnen === r.gesetzt, `Neuzeichnen während der Arbeit versetzt die Seite nicht (${r.gesetzt} → ${r.nachZeichnen})`);
+  } else check(true, 'Einzelansicht oben (kein Termin geladen – übersprungen)');
+  check(errors.length === before, 'Einzelansicht oben ohne Konsolenfehler');
+}
+
 if (errors.length) {
   console.log('\n──── Konsolenfehler ────');
   [...new Set(errors)].forEach(e => console.log('  ' + e));
