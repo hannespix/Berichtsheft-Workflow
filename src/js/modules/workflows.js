@@ -946,8 +946,9 @@ const Workflows = {
       <span class="nachhol-formen" role="group" aria-label="Form der Nachreichung">Form
         ${App.NACHHOL_FORMEN.map(([k, l]) => `<label title="${k === 'email' ? 'Als PDF per E-Mail an das Postfach der Ausbildungsberatung' : k === 'post' ? 'Per Post an die Adresse der Ausbildungsberatung' : 'Persönlich vorlegen – allein gewählt gilt das Datum als Nachholtermin'}"><input type="checkbox" class="nachhol-form" value="${k}" ${n.formen.includes(k) ? 'checked' : ''} onchange="Workflows.nachholOption('form')"> ${esc(l)}</label>`).join('')}
       </span>
-      <label title="Wo und wann das Heft persönlich vorgelegt wird, z. B. „10 Uhr, Edith-Stein-Schule, Raum 12“. Steht in Klammern hinter dem Termin. Leer lassen, wenn nichts dazu gesagt werden soll.">Ort / Uhrzeit
-        <input type="text" class="form-control" id="nachholOrt" maxlength="${App.NACHHOL_ORT_MAX}" value="${esc(n.ort)}" placeholder="freiwillig" ${n.formen.includes('persoenlich') ? '' : 'disabled'} aria-label="Ort und Uhrzeit der persönlichen Vorlage" onchange="Workflows.nachholOption('ort', this.value)"></label>
+      <label title="Wo und wann das Heft persönlich vorgelegt wird, z. B. „10 Uhr, Edith-Stein-Schule, Raum 12“. Steht in Klammern bei „persönlich“ bzw. hinter dem Termin. Leer lassen, wenn nichts dazu gesagt werden soll. Ist „persönlich“ nicht angehakt, hakt eine Eingabe es an.">Ort / Uhrzeit
+        <input type="text" class="form-control${n.formen.includes('persoenlich') ? '' : ' nachhol-ort-ruht'}" id="nachholOrt" maxlength="${App.NACHHOL_ORT_MAX}" value="${esc(n.ort)}" placeholder="${n.formen.includes('persoenlich') ? 'freiwillig' : 'für die persönliche Vorlage'}" aria-label="Ort und Uhrzeit der persönlichen Vorlage" onchange="Workflows.nachholOption('ort', this.value)"></label>
+      ${!n.formen.includes('persoenlich') && n.ort ? '<span class="nachhol-ort-hinweis">steht nur mit „persönlich“ im Text</span>' : ''}
       <span class="nachhol-stand">${offen ? `${offen} Azubi${offen === 1 ? '' : 's'} abwesend` : 'niemand abwesend'} · ${quelle}${terminLink}</span>
       <div class="nachhol-satz" id="nachholSatz" title="So steht es in der E-Mail an den Betrieb (Vorlage „Nachhol-Aufforderung“)">„${esc(App.nachreichSatz(n, 'betrieb'))}“</div>
     </div>`;
@@ -964,7 +965,15 @@ const Workflows = {
       const formen = [...document.querySelectorAll('#nachholOption .nachhol-form')].filter(c => c.checked).map(c => c.value);
       if (!formen.length) App.toast('Mindestens eine Form der Nachreichung – es gilt wieder die Vorgabe', 'info');
       App.nachholungSetzen(terminId, { formen });
-    } else if (feld === 'ort') App.nachholungSetzen(terminId, { ort: wert || '' });
+    } else if (feld === 'ort') {
+      // Ort und Uhrzeit gehören zur persönlichen Vorlage: wer etwas einträgt,
+      // meint sie – der Haken „persönlich“ kommt dazu (vorher war das Feld ohne
+      // den Haken gesperrt, ohne dass man sah, warum)
+      const formen = App.nachholung(terminId).formen;
+      const dazu = String(wert || '').trim() && !formen.includes('persoenlich');
+      App.nachholungSetzen(terminId, dazu ? { ort: wert, formen: [...formen, 'persoenlich'] } : { ort: wert || '' });
+      if (dazu) App.toast('„Persönlich“ ist jetzt mit angehakt – Ort und Uhrzeit gehören zur persönlichen Vorlage', 'info');
+    }
     const angeglichen = App.nachholWvAngleichen(terminId);
     if (angeglichen) App.toast(`${angeglichen} Wiedervorlage${angeglichen === 1 ? '' : 'n'} der Abwesenden auf ${formatDate(App.nachholung(terminId).datum)} gestellt`, 'info');
     this._nachholAuffrischen(terminId);

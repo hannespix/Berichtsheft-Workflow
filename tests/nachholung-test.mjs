@@ -158,7 +158,7 @@ console.log('\n══ Angelegter Nachholtermin ══');
   check(r.ok && r.anzahl === 2 && nt.berufsschule_id === 1 && nt.geplant_datum === '2027-01-12', `Nachholtermin mit den beiden Abwesenden angelegt (${r.anzahl})`);
   let n = App.nachholung(100);
   check(n.quelle === 'termin' && n.datum === '2027-01-12' && n.termin.id === r.id && !n.vonHand, 'Der angelegte Termin gibt das Datum vor – das vorher von Hand eingetragene weicht ihm');
-  check(n.ort === 'Zimmer 12' && n.formen.join() === 'email', 'Von Hand gewählte Form und Ort bleiben');
+  check(n.ort === 'Zimmer 12' && n.formen.join() === 'email,persoenlich', 'Von Hand gewählte Form und Ort bleiben (der Ort hatte „persönlich“ mit angehakt)');
   check(wv(801).frist_datum === '2027-01-12' && wv(802).frist_datum === '2027-01-12', 'Wiedervorlagen der Abwesenden tragen das Datum des Nachholtermins');
   // ohne eigene Angaben: persönlich am Ort des Termins
   App.nachholungSetzen(100, { formen: [], ort: null });
@@ -254,9 +254,24 @@ console.log('\n══ Optionszeile und Verdrahtung ══');
   const neu = App.nachholterminZu(100);
   check(neu && neu.id !== rNt.id && neu.datum === '2026-12-28' && /Termin am/.test(html) && /aus dem angelegten Nachholtermin \(28\.12\.2026\)/.test(html) && new RegExp(`TerminSeite\\.oeffnen\\(${neu.id}\\)`).test(html) && !/nachholterminAusOption/.test(html),
     '„als Nachholtermin anlegen“ legt den Termin am eingetragenen Datum an; die Zeile zeigt ihn mit Verweis');
-  check(/id="nachholOrt"[^>]*value="BS Freiburg"/.test(html) && !/id="nachholOrt"[^>]*disabled/.test(html), 'Ort des Nachholtermins vorbelegt');
+  check(/id="nachholOrt"[^>]*value="BS Freiburg"/.test(html) && !/id="nachholOrt"[^>]*disabled/.test(html) && !/nachhol-ort-ruht/.test(html), 'Ort des Nachholtermins vorbelegt');
+  // Ort/Uhrzeit ohne „persönlich“: das Feld bleibt beschreibbar, eine Eingabe hakt „persönlich“ an
+  App.nachholungSetzen(100, { formen: ['email', 'post'], ort: '' });
+  html = Workflows._nachholOptionHtml(100);
+  check(!/id="nachholOrt"[^>]*disabled/.test(html) && /class="form-control nachhol-ort-ruht" id="nachholOrt"/.test(html) && /placeholder="für die persönliche Vorlage"/.test(html), 'Ohne „persönlich“ bleibt das Ortsfeld beschreibbar (nicht gesperrt), der Platzhalter sagt, wofür es ist');
+  let meldung = ''; const toastAlt = App.toast; App.toast = (m) => { meldung = m; };
+  Workflows.nachholOption('ort', '10 Uhr, Zimmer 3');
+  let n2 = App.nachholung(100);
+  check(n2.ort === '10 Uhr, Zimmer 3' && n2.formen.join() === 'email,post,persoenlich' && /Persönlich/.test(meldung) && /persönlich \(10 Uhr, Zimmer 3\)\)\.$/.test(App.nachreichSatz(n2, 'betrieb')),
+    'Eingabe von Ort/Uhrzeit hakt „persönlich“ mit an und steht im Satz');
+  meldung = ''; Workflows.nachholOption('ort', '11 Uhr, Zimmer 3');
+  check(App.nachholung(100).formen.join() === 'email,post,persoenlich' && meldung === '', 'Mit „persönlich“ ändert die Eingabe nur den Ort');
   App.nachholungSetzen(100, { formen: ['email'] });
-  check(/id="nachholOrt"[^>]*disabled/.test(Workflows._nachholOptionHtml(100)), 'Ohne „persönlich“ ist das Ortsfeld gesperrt');
+  html = Workflows._nachholOptionHtml(100);
+  check(/value="11 Uhr, Zimmer 3"/.test(html) && /steht nur mit „persönlich“ im Text/.test(html) && !/Zimmer 3/.test(App.nachreichSatz(App.nachholung(100), 'betrieb')), '„Persönlich“ abgewählt: der Ort bleibt gemerkt, steht aber nicht im Text – mit Hinweis');
+  meldung = ''; Workflows.nachholOption('ort', '');
+  check(App.nachholung(100).formen.join() === 'email' && App.nachholung(100).ort === '' && meldung === '', 'Leeren des Feldes hakt nichts an');
+  App.toast = toastAlt;
   // vor der Durchsicht keine Zeile
   db.run("INSERT INTO kontrolltermine (id,berufsschule_id,geplant_datum,pruefer,status,typ) VALUES (400,1,'2027-03-01','Muster, Max','geplant','schulkontrolle')");
   db.run("INSERT INTO kontrolltermin_schueler (kontrolltermin_id,schueler_id) VALUES (400,1)");
