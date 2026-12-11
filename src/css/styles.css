@@ -1776,6 +1776,8 @@ body.dark-mode .aktionen-menue .menue-liste { background: var(--clr-white); bord
 .nachhol-option label { display: inline-flex; align-items: center; gap: 5px; }
 .nachhol-option .form-control { width: auto; font-size: 12px; padding: 2px 6px; }
 .nachhol-option #nachholOrt { width: 230px; max-width: 60vw; }
+.nachhol-option #nachholOrt.nachhol-ort-ruht { color: var(--clr-text-light); border-style: dashed; }
+.nachhol-ort-hinweis { color: var(--clr-text-light); }
 .nachhol-formen { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .nachhol-formen label { cursor: pointer; }
 .nachhol-stand { color: var(--clr-text-light); }
