@@ -1477,7 +1477,8 @@ const App = {
       nachbereitet_am TEXT DEFAULT '',
       aufteilung TEXT DEFAULT '',
       ort TEXT DEFAULT '',
-      archiviert_am TEXT DEFAULT ''
+      archiviert_am TEXT DEFAULT '',
+      nachholung TEXT DEFAULT ''
     );
     CREATE TABLE IF NOT EXISTS kontrollergebnisse (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -7580,6 +7581,8 @@ const App = {
     run("ALTER TABLE kontrolltermine ADD COLUMN ort TEXT DEFAULT ''");
     // Termin von Hand ins Archiv gelegt (nur Anzeige – Daten bleiben unverändert)
     run("ALTER TABLE kontrolltermine ADD COLUMN archiviert_am TEXT DEFAULT ''");
+    // Nachholung für Abwesende (JSON: Datum, Form, Ort, angelegter Nachholtermin) – für die Schreiben der Nachbereitung
+    run("ALTER TABLE kontrolltermine ADD COLUMN nachholung TEXT DEFAULT ''");
     // kw_status: Tabelle kann auf sehr alten Disk-DBs komplett fehlen –
     // ohne CREATE schlagen alle kw_status-Replays still fehl (Parität zu migrateDB!)
     run(`CREATE TABLE IF NOT EXISTS kw_status (
@@ -10146,6 +10149,152 @@ const App = {
     return n;
   },
 
+  // ── Nachholung für Abwesende: Datum, Form und Ort je Termin ──
+  // Die Nachhol-Aufforderungen der Nachbereitung (E-Mail an Betrieb und Azubi,
+  // Brief) nannten immer die Standardfrist und fest „per Post oder nach
+  // Absprache persönlich“ – ein angelegter Nachholtermin kam im Text nicht vor.
+  // Jetzt hält kontrolltermine.nachholung (JSON) je Termin:
+  //   d = Datum von Hand (ISO) · f = Formen (email, post, persoenlich) ·
+  //   o = Ort/Uhrzeit (freier Text) · t = Kennung des angelegten Nachholtermins
+  // Was nicht gesetzt ist, folgt dem angelegten Nachholtermin, sonst der
+  // Standardfrist und dem bisherigen Wortlaut.
+  // Bisheriger Wortlaut der Nachhol-Vorlagen – nur zum Erkennen in angepassten Vorlagen (Migration)
+  NACHREICH_SATZ_ALT: {
+    nachholung: 'Wir bitten Sie, das vollständig geführte und unterschriebene Berichtsheft bis spätestens {frist} zur Durchsicht vorzulegen (per Post an die unten genannte Adresse oder nach Absprache persönlich).',
+    azubi_nachholung: 'Bitte legen Sie das vollständig geführte und unterschriebene Berichtsheft bis spätestens {frist} zur Durchsicht vor (per Post an die unten genannte Adresse oder nach Absprache persönlich).',
+  },
+  NACHHOL_FORMEN: [['email', 'per E-Mail (PDF)'], ['post', 'per Post'], ['persoenlich', 'persönlich']],
+  NACHHOL_FORMEN_STANDARD: ['post', 'persoenlich'],
+  NACHHOL_ORT_MAX: 120,
+  _nachholRoh(terminId) {
+    let roh = '';
+    try { roh = this.scalar('SELECT nachholung FROM kontrolltermine WHERE id=?', [terminId]) || ''; } catch(e) {}
+    if (!roh) return {};
+    try { const o = JSON.parse(roh); return o && typeof o === 'object' && !Array.isArray(o) ? o : {}; } catch(e) { return {}; }
+  },
+  _nachholFormen(liste) {
+    const erlaubt = this.NACHHOL_FORMEN.map(x => x[0]);
+    const f = erlaubt.filter(k => (Array.isArray(liste) ? liste : []).includes(k));
+    return f;
+  },
+  // Der zu diesem Termin angelegte Nachholtermin: { id, datum, ort } oder null.
+  // Zuerst über die gemerkte Kennung, sonst (Altbestand) über die Bemerkung,
+  // die „Nachholtermin anlegen“ schreibt.
+  nachholterminZu(terminId, roh) {
+    const r = roh || this._nachholRoh(terminId);
+    let n = null;
+    if (r.t) n = this.query(`SELECT id, geplant_datum FROM kontrolltermine WHERE id=? AND ${this.TERMIN_NICHT_ARCHIVIERT}`, [r.t])[0] || null;
+    if (!n) {
+      const t = this.query('SELECT id, geplant_datum FROM kontrolltermine WHERE id=?', [terminId])[0];
+      if (!t) return null;
+      let bs = null; try { bs = this.getTerminSchule(terminId); } catch(e) {}
+      const marke = `Nachholtermin zu ${formatDate(t.geplant_datum)}${bs ? ' – ' + bs.name : ''}`;
+      n = this.query(`SELECT id, geplant_datum FROM kontrolltermine WHERE id != ? AND bemerkung = ? AND geplant_datum >= ? AND ${this.TERMIN_NICHT_ARCHIVIERT} ORDER BY geplant_datum DESC, id DESC LIMIT 1`, [terminId, marke, t.geplant_datum])[0] || null;
+    }
+    if (!n) return null;
+    let ort = '';
+    try {
+      const bs = this.getTerminSchule(n.id) || this.getTerminSchule(terminId);
+      // „Edith-Stein-Schule Freiburg“ nennt den Ort schon
+      if (bs) ort = bs.ort && !String(bs.name || '').toLowerCase().includes(String(bs.ort).toLowerCase()) ? `${bs.name}, ${bs.ort}` : (bs.name || '');
+    } catch(e) {}
+    return { id: n.id, datum: n.geplant_datum, ort };
+  },
+  // Stand für die Schreiben: { datum, formen, ort, termin, quelle, vonHand }
+  // quelle: 'eingabe' (Datum von Hand) · 'termin' (angelegter Nachholtermin) · 'standard' (Frist aus den Einstellungen)
+  nachholung(terminId) {
+    const r = this._nachholRoh(terminId);
+    const termin = this.nachholterminZu(terminId, r);
+    const vonHand = /^\d{4}-\d{2}-\d{2}$/.test(r.d || '') ? r.d : '';
+    const datum = vonHand || (termin && termin.datum) || this.wvFrist('nachholung_abwesend');
+    let formen = this._nachholFormen(r.f);
+    // Ein angelegter Nachholtermin heißt: das Heft wird dort persönlich vorgelegt
+    if (!formen.length) formen = termin ? ['persoenlich'] : this.NACHHOL_FORMEN_STANDARD.slice();
+    const ort = typeof r.o === 'string' ? r.o : (termin ? termin.ort : '');
+    return { datum, formen, ort, termin, quelle: vonHand ? 'eingabe' : termin ? 'termin' : 'standard', vonHand: !!vonHand,
+      abweichend: !!(vonHand && termin && termin.datum !== vonHand) };
+  },
+  // Angaben setzen: { datum (ISO; '' = wieder automatisch), formen (Liste; leer = Vorgabe),
+  // ort (Text; null = wieder vom Nachholtermin), terminId (angelegter Nachholtermin; null = lösen) }.
+  // Nur genannte Schlüssel ändern sich; schreibt als eigene Anweisung und nur bei Änderung.
+  nachholungSetzen(terminId, werte) {
+    const alt = this._nachholRoh(terminId), neu = { ...alt }, w = werte || {};
+    if ('datum' in w) { if (/^\d{4}-\d{2}-\d{2}$/.test(w.datum || '')) neu.d = w.datum; else delete neu.d; }
+    if ('formen' in w) { const f = this._nachholFormen(w.formen); if (f.length) neu.f = f; else delete neu.f; }
+    if ('ort' in w) { if (w.ort == null) delete neu.o; else neu.o = String(w.ort).replace(/\s+/g, ' ').trim().slice(0, this.NACHHOL_ORT_MAX); }
+    if ('terminId' in w) { if (w.terminId) neu.t = Number(w.terminId); else delete neu.t; }
+    const text = Object.keys(neu).length ? JSON.stringify(neu) : '';
+    const vorher = Object.keys(alt).length ? JSON.stringify(alt) : '';
+    if (text === vorher) return false;
+    this.run('UPDATE kontrolltermine SET nachholung=? WHERE id=?', [text, terminId]);
+    return true;
+  },
+  // Offene Wiedervorlagen „Nachholung für Abwesende“ dieses Termins auf das Datum
+  // der Nachholung stellen – die Frist, die im Schreiben steht, ist auch die der
+  // Wiedervorlage. Schreibt nur Geändertes (absolute Werte); Rückgabe = Anzahl.
+  nachholWvAngleichen(terminId) {
+    const datum = this.nachholung(terminId).datum;
+    if (!datum) return 0;
+    const heute = this._heuteIso();
+    const wvs = this.query(`SELECT w.id, w.frist_datum, w.status FROM wiedervorlagen w JOIN kontrollergebnisse ke ON ke.id=w.kontrollergebnis_id
+      WHERE ke.kontrolltermin_id=? AND w.art='nachholung_abwesend' AND w.status IN ('offen','ueberfaellig')`, [terminId]);
+    let n = 0;
+    wvs.forEach(w => {
+      const status = datum < heute ? w.status : 'offen';
+      if (w.frist_datum === datum && w.status === status) return;
+      this.run('UPDATE wiedervorlagen SET frist_datum=?, status=? WHERE id=?', [datum, status, w.id]);
+      n++;
+    });
+    if (n) { try { this.updateBadges && this.updateBadges(); } catch(e) {} }
+    return n;
+  },
+  _wochentagDatum(iso) {
+    try { return new Date(iso + 'T00:00:00').toLocaleDateString('de-DE', { weekday: 'long' }) + ', ' + formatDate(iso); } catch(e) { return formatDate(iso); }
+  },
+  nachholWege(n) {
+    const mail = this.antwortEmail ? this.antwortEmail() : '';
+    const ort = String((n && n.ort) || '').trim();
+    const text = { email: 'als PDF per E-Mail' + (mail ? ' an ' + mail : ''), post: 'per Post an die unten genannte Adresse',
+      persoenlich: ort ? `persönlich (${ort})` : 'nach Absprache persönlich' };
+    const w = ((n && n.formen) || []).map(k => text[k]).filter(Boolean);
+    return w.length > 1 ? w.slice(0, -1).join(', ') + ' oder ' + w[w.length - 1] : (w[0] || '');
+  },
+  // Nur „persönlich“ gewählt: das Datum ist ein Termin („am“), sonst eine Frist („bis spätestens“)
+  nachholIstTermin(n) { return !!(n && n.formen && n.formen.length === 1 && n.formen[0] === 'persoenlich'); },
+  // Der Satz für die Schreiben; wer = 'betrieb' | 'azubi'. n.datumText übersteuert das formatierte Datum.
+  nachreichSatz(n, wer) {
+    const x = n || {};
+    const azubi = wer === 'azubi';
+    const heft = 'das vollständig geführte und unterschriebene Berichtsheft';
+    if (this.nachholIstTermin(x)) {
+      const wann = x.datumText || this._wochentagDatum(x.datum);
+      const ort = String(x.ort || '').trim();
+      return `Der Nachholtermin ist am ${wann}${ort ? ` (${ort})` : ''}. ` + (azubi
+        ? `Bitte legen Sie ${heft} an diesem Termin persönlich zur Durchsicht vor.`
+        : `Wir bitten Sie, dafür zu sorgen, dass ${heft} an diesem Termin persönlich zur Durchsicht vorgelegt wird.`);
+    }
+    const bis = x.datumText || formatDate(x.datum);
+    const wege = this.nachholWege(x);
+    return (azubi ? `Bitte legen Sie ${heft} bis spätestens ${bis} zur Durchsicht vor` : `Wir bitten Sie, ${heft} bis spätestens ${bis} zur Durchsicht vorzulegen`)
+      + (wege ? ` (${wege})` : '') + '.';
+  },
+  // Eine Zeile je abwesendem Azubi (Liste im Text, Tabelle „Was ist noch zu erledigen?“, Checkliste)
+  nachholZeile(n) {
+    const x = n || {};
+    if (this.nachholIstTermin(x)) {
+      const ort = String(x.ort || '').trim();
+      return `Berichtsheft am Nachholtermin (${this._wochentagDatum(x.datum)}${ort ? ', ' + ort : ''}) persönlich vorlegen`;
+    }
+    const wege = this.nachholWege(x);
+    return `Berichtsheft bis ${formatDate(x.datum)} zur Durchsicht vorlegen` + (wege ? ` (${wege})` : '');
+  },
+  // Kurzfassung für Listen und Hinweise: „bis 12.01.2027 · per Post oder persönlich“
+  nachholKurz(n) {
+    if (!n) return '';
+    const formen = (n.formen || []).map(k => (this.NACHHOL_FORMEN.find(f => f[0] === k) || [])[1]).filter(Boolean).join(', ');
+    return (this.nachholIstTermin(n) ? 'am ' : 'bis ') + formatDate(n.datum) + (formen ? ' · ' + formen : '');
+  },
+
   // ── Termin-Statuskette (Stufe 2) ──
   // angefragt (Schul-Mail geöffnet) → bestätigt (Schule hat zugesagt) →
   // durchgeführt (status) → nachbereitet (Abschluss-Assistent / Ergebnis-Mail).
@@ -11309,13 +11458,13 @@ Mit freundlichen Grüßen
 {pruefer}
 {rp_adresse}` },
     azubi_nachholung: { titel: 'Azubi: Nachhol-Aufforderung (am Kontrolltag abwesend, eigene E-Mail)',
-      platzhalter: ['azubi_anrede','datum','schule','frist','betrieb_hinweis','pruefer','pruefer_email','rp_adresse'],
+      platzhalter: ['azubi_anrede','datum','schule','nachreich_satz','frist','betrieb_hinweis','pruefer','pruefer_email','rp_adresse'],
       betreff: 'Berichtsheftkontrolle am {datum} – bitte Berichtsheft nachreichen',
       body: `{azubi_anrede}
 
 am {datum} wurde an der {schule} die Berichtsheftkontrolle durchgeführt. Sie waren an diesem Tag nicht anwesend, Ihr Berichtsheft konnte daher nicht geprüft werden.
 
-Bitte legen Sie das vollständig geführte und unterschriebene Berichtsheft bis spätestens {frist} zur Durchsicht vor (per Post an die unten genannte Adresse oder nach Absprache persönlich).
+{nachreich_satz}
 
 Ein ordnungsgemäß geführtes Berichtsheft ist Voraussetzung für die Zulassung zur Abschlussprüfung (§ 43 Abs. 1 Nr. 2 BBiG).
 
@@ -11418,14 +11567,14 @@ Mit freundlichen Grüßen
 {pruefer_email}
 {rp_adresse}` },
     nachholung: { titel: 'Betrieb: Nachhol-Aufforderung (am Kontrolltag abwesend)',
-      platzhalter: ['anrede','azubi_block','datum','schule','frist','pruefer','pruefer_email','rp_adresse'],
+      platzhalter: ['anrede','azubi_block','datum','schule','nachreich_satz','frist','pruefer','pruefer_email','rp_adresse'],
       betreff: 'Berichtsheftkontrolle am {datum} – Nachholung für {azubi_namen}',
       body: `Sehr geehrte Damen und Herren,{anrede}
 
 am {datum} wurde an der {schule} die Berichtsheftkontrolle durchgeführt. Folgende Ihrer Auszubildenden waren an diesem Tag nicht anwesend, ihr Berichtsheft konnte daher nicht geprüft werden:
 {azubi_block}
 
-Wir bitten Sie, das vollständig geführte und unterschriebene Berichtsheft bis spätestens {frist} zur Durchsicht vorzulegen (per Post an die unten genannte Adresse oder nach Absprache persönlich).
+{nachreich_satz}
 
 Bitte beachten Sie, dass ein ordnungsgemäß geführtes Berichtsheft Voraussetzung für die Zulassung zur Abschlussprüfung ist (§ 43 Abs. 1 Nr. 2 BBiG).
 
@@ -11570,6 +11719,12 @@ Informationen zum Schutz personenbezogener Daten finden Sie auf unserer Internet
       const h = this.digitalHinweis();
       if (h) ctx = { ...(ctx || {}), digital_hinweis: h };
       else body = body.replace(/\n*[ \t]*\{digital_hinweis\}[ \t]*\n*/g, '\n\n');
+    }
+    // {nachreich_satz}: liefert ihn der Aufrufer nicht (Vorschau in den Einstellungen),
+    // steht der bisherige Wortlaut mit der Frist des Aufrufers bzw. der Standardfrist
+    if (/\{nachreich_satz\}/.test(body) && !(ctx && ctx.nachreich_satz != null)) {
+      const n = { datum: this.wvFrist('nachholung_abwesend'), formen: this.NACHHOL_FORMEN_STANDARD, ort: '', datumText: (ctx && ctx.frist) || '' };
+      ctx = { ...(ctx || {}), nachreich_satz: this.nachreichSatz(n, /^azubi_/.test(typ) ? 'azubi' : 'betrieb') };
     }
     return { betreff: this.fuellePlatzhalter(v.betreff, ctx), body: this.fuellePlatzhalter(body, ctx) };
   },
@@ -11996,6 +12151,7 @@ Informationen zum Schutz personenbezogener Daten finden Sie auf unserer Internet
       try { this.db.run("ALTER TABLE kontrolltermine ADD COLUMN angefragt_am TEXT DEFAULT ''"); } catch(e) {}
       try { this.db.run("ALTER TABLE kontrolltermine ADD COLUMN ort TEXT DEFAULT ''"); } catch(e) {}
       try { this.db.run("ALTER TABLE kontrolltermine ADD COLUMN archiviert_am TEXT DEFAULT ''"); } catch(e) {}
+      try { this.db.run("ALTER TABLE kontrolltermine ADD COLUMN nachholung TEXT DEFAULT ''"); } catch(e) {}
       try { this.db.run("ALTER TABLE kontrolltermine ADD COLUMN angefragt_von TEXT DEFAULT ''"); } catch(e) {}
       try { this.db.run("ALTER TABLE kontrolltermine ADD COLUMN bestaetigt_am TEXT DEFAULT ''"); } catch(e) {}
       try { this.db.run("ALTER TABLE kontrolltermine ADD COLUMN nachbereitet_am TEXT DEFAULT ''"); } catch(e) {}
@@ -12203,6 +12359,19 @@ Informationen zum Schutz personenbezogener Daten finden Sie auf unserer Internet
           this.db.run("INSERT OR REPLACE INTO einstellungen (schluessel,wert) VALUES ('vorlage_hinweis_v1','1')");
         }
       } catch(e) { console.warn('Vorlagen-Migration:', e); }
+      // Nachhol-Aufforderung: der Satz mit Frist und Form kommt jetzt aus
+      // {nachreich_satz} (Datum, Form und Ort je Termin) – auch in einer von
+      // Hand angepassten Vorlage, wenn dort noch der bisherige Satz steht (einmalig)
+      try {
+        if (!this.scalar("SELECT wert FROM einstellungen WHERE schluessel='vorlage_nachreich_v1'")) {
+          Object.entries(this.NACHREICH_SATZ_ALT).forEach(([typ, satz]) => {
+            const key = 'vorlage_' + typ + '_body';
+            const body = this.scalar('SELECT wert FROM einstellungen WHERE schluessel=?', [key]) || '';
+            if (body && !body.includes('{nachreich_satz}') && body.includes(satz)) this.db.run('INSERT OR REPLACE INTO einstellungen (schluessel,wert) VALUES (?,?)', [key, body.replace(satz, '{nachreich_satz}')]);
+          });
+          this.db.run("INSERT OR REPLACE INTO einstellungen (schluessel,wert) VALUES ('vorlage_nachreich_v1','1')");
+        }
+      } catch(e) { console.warn('Vorlagen-Migration Nachholung:', e); }
       // Teil 1.2 heißt jetzt „Zusatzvereinbarung zur Berichtsheftführung liegt vor“
       // (Erfahrungsberichte, Pflanze der Woche; Wetter ist für alle Pflicht). Bisher setzte
       // „In Ordnung“ das Feld automatisch auf „ja“ (ohne fachliche Bedeutung) –
