@@ -1764,6 +1764,23 @@ body.dark-mode .aktionen-menue .menue-liste { background: var(--clr-white); bord
 .ueb-leiste label { display: inline-flex; align-items: center; gap: 6px; color: var(--clr-text-light); }
 .ueb-leiste select.form-control { width: auto; padding: 3px 8px; font-size: 13px; }
 .ueb-leiste-hinweis { margin-left: auto; font-size: 12px; color: var(--clr-text-light); }
+/* Art der E-Mails wählen (Alle · Mängel · In Ordnung · Nachholung) */
+.mail-arten { display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: center; padding: 8px 10px; margin-bottom: 8px; border: 1px solid var(--clr-sand); border-left: 4px solid var(--clr-text); border-radius: var(--radius); font-size: 12px; }
+.mail-arten label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+.mail-arten-zahl { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--clr-warm); color: var(--clr-text-light); text-align: center; font-size: 12px; }
+.mail-arten-stand { color: var(--clr-text-light); }
+.mail-arten-leer { color: var(--clr-amber); font-weight: 600; }
+.mail-arten-rest { padding: 6px 10px; font-size: 12px; color: var(--clr-text-light); }
+/* Nachholung für Abwesende: Datum, Form, Ort unter den Optionen der E-Mail-Liste */
+.nachhol-option { display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: center; padding: 8px 10px; margin-bottom: 8px; border: 1px solid var(--clr-sand); border-left: 4px solid var(--clr-gelb-line); border-radius: var(--radius); font-size: 12px; }
+.nachhol-option label { display: inline-flex; align-items: center; gap: 5px; }
+.nachhol-option .form-control { width: auto; font-size: 12px; padding: 2px 6px; }
+.nachhol-option #nachholOrt { width: 230px; max-width: 60vw; }
+.nachhol-formen { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.nachhol-formen label { cursor: pointer; }
+.nachhol-stand { color: var(--clr-text-light); }
+.nachhol-stand a { color: var(--clr-forest); }
+.nachhol-satz { flex-basis: 100%; color: var(--clr-text-light); font-style: italic; }
 /* Suchfeld der Übersicht: filtert die Zeilen, markiert Treffer, Enter öffnet */
 .ueb-suche { position: relative; display: inline-flex; align-items: center; }
 .ueb-suche svg { position: absolute; left: 8px; opacity: 0.55; pointer-events: none; }

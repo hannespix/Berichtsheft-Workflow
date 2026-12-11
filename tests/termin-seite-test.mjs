@@ -74,6 +74,10 @@ console.log('\n══ Verhalten mit Daten ══');
     query, _heuteIso: () => '2026-11-03', getTerminSchueler: () => query('SELECT * FROM schueler'), istFremdesAmt: () => false,
     wvFristText: w => w.frist_datum ? w.frist_datum : (w.art && !/^nachholung/.test(w.art) ? 'ohne Termin' : 'nächste Durchsicht'),
     terminKette: t => ({ schritt: t.bestaetigt_am ? 'bestaetigt' : t.angefragt_am ? 'angefragt' : '', label: '', farbe: '' }),
+    // Nachholung für Abwesende (Datum, Form, Ort je Termin – nachholung-test prüft den Kern)
+    nachholterminZu: (id) => id === 3 ? { id: 77, datum: '2026-12-01', ort: 'BS' } : null,
+    nachholung: (id) => id === 3 ? { datum: '2026-12-01', formen: ['persoenlich'], ort: 'BS', termin: { id: 77, datum: '2026-12-01' }, abweichend: false } : { datum: '2026-11-24', formen: ['post', 'persoenlich'], ort: '', termin: null },
+    nachholKurz: (n) => (n.formen.length === 1 ? 'am ' : 'bis ') + n.datum.split('-').reverse().join('.') + ' · ' + n.formen.join(', '),
   };
   const Workflows = { _betriebeDesTermins: () => ({ betriebe: [{ email: 'x@y' }, { email: '' }] }) };
   const formatDate = d => d ? d.split('-').reverse().join('.') : '';
@@ -96,6 +100,10 @@ console.log('\n══ Verhalten mit Daten ══');
   const nb = T._nachbereitung(t(2), s2d);
   check(/Digital nachzureichen/.test(nb) && /Workflows\.emailNachholung\(2, \[3\], null, 'digital_nachreichen'\)/.test(nb) && /schickt PDF/.test(nb), 'Nachbereitung: Zeile „Digital nachzureichen“ mit Namen, Notiz und „Betriebe bitten“');
   db.run("UPDATE kontrollergebnisse SET heft_form='', heft_notiz='' WHERE id IN (1,3);");
+  // Zeile „Nachholung“: Stand mit Datum und Form, Sprung zum angelegten Nachholtermin
+  check(T._nachholText(2, { abwesend: 0 }) === 'niemand abwesend' && /^2 abwesend · Nachreichen bis 24\.11\.2026 · post, persoenlich/.test(T._nachholText(2, { abwesend: 2 })) && /^1 abwesend · Nachholtermin am 01\.12\.2026 · persoenlich · BS/.test(T._nachholText(3, { abwesend: 1 })),
+    'Nachbereitung: Zeile „Nachholung“ nennt Abwesende, Datum, Form und Ort');
+  check(/TerminSeite\.oeffnen\(77\)/.test(T._nachbereitung(t(3), T.stand(t(3)))) && !/Nachholtermin öffnen/.test(nb), 'Angelegter Nachholtermin: Knopf „Nachholtermin öffnen“, sonst nicht');
   check(/2 von 3 bewertet/.test(T._standText('durchsicht', t(2), s2)) && /1 offene Wiedervorlage$/.test(T._standText('nachbereitung', t(2), s2)) && T._standText('nachbereitung', t(3), T.stand(t(3))) === 'nachbereitet 20.01.2020' && T._standText('vorbereitung', t(1), T.stand(t(1))) === 'noch nicht angefragt', 'Standzeilen nennen Zahlen und Daten');
 }
 

@@ -1079,16 +1079,25 @@ const PlanungHandler = {
     });
     if (!abwesende.length) return { ok: false, grund: 'Keine abwesenden Azubis (eigenes Amt) an diesem Termin' };
     const bs = App.getTerminSchule(terminId);
+    // Ort wie beim Ausgangstermin – auch wenn dessen Schule nur über die Klassen bekannt ist
     App.run('INSERT INTO kontrolltermine (klasse_id, jahrgang_id, berufsschule_id, geplant_datum, pruefer, bemerkung, typ, status) VALUES (?,?,?,?,?,?,?,?)',
-      [null, t.jahrgang_id || null, t.berufsschule_id || null, datum, t.pruefer || '', `Nachholtermin zu ${formatDate(t.geplant_datum)}${bs ? ' – ' + bs.name : ''}`, 'schulkontrolle', 'geplant']);
+      [null, t.jahrgang_id || null, t.berufsschule_id || (bs && bs.id) || null, datum, t.pruefer || '', `Nachholtermin zu ${formatDate(t.geplant_datum)}${bs ? ' – ' + bs.name : ''}`, 'schulkontrolle', 'geplant']);
     const neuId = App.scalar('SELECT id FROM kontrolltermine WHERE rowid=last_insert_rowid()');
     if (!neuId) return { ok: false, grund: 'Termin konnte nicht angelegt werden' };
+    if (String(t.ort || '').trim()) App.run('UPDATE kontrolltermine SET ort=? WHERE id=?', [String(t.ort).trim(), neuId]);
     abwesende.forEach(s => App.run('INSERT OR IGNORE INTO kontrolltermin_schueler (kontrolltermin_id, schueler_id) VALUES (?,?)', [neuId, s.id]));
+    // Am Ausgangstermin merken: die Nachhol-Aufforderungen nennen ab jetzt diesen
+    // Termin (ein von Hand eingetragenes Datum weicht ihm), die Wiedervorlagen
+    // der Abwesenden bekommen sein Datum
+    App.nachholungSetzen(terminId, { terminId: neuId, datum: '' });
+    App.nachholWvAngleichen(terminId);
     App.invalidateTerminCache();
     return { ok: true, id: neuId, anzahl: abwesende.length };
   },
   async nachholterminAnlegen(terminId) {
-    const datum = await App.prompt('Datum des Nachholtermins (JJJJ-MM-TT) – nur die am Kontrolltag abwesenden Azubis werden zugeordnet:', { titel: 'Nachholtermin anlegen', wert: App.wvFrist('nachholung_abwesend') });
+    const schon = App.nachholterminZu(terminId);
+    if (schon && !(await App.confirm(`Zu diesem Termin gibt es schon einen Nachholtermin am ${formatDate(schon.datum)}. Einen weiteren anlegen?`, { titel: 'Nachholtermin anlegen', ok: 'Weiteren anlegen' }))) return;
+    const datum = await App.prompt('Datum des Nachholtermins (JJJJ-MM-TT) – nur die am Kontrolltag abwesenden Azubis werden zugeordnet. Die Nachhol-Aufforderungen an Betriebe und Azubis nennen danach diesen Termin:', { titel: 'Nachholtermin anlegen', wert: App.nachholung(terminId).datum });
     if (!datum) return;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(datum)) return App.toast('Bitte ein Datum im Format JJJJ-MM-TT eingeben', 'warning');
     const r = this._nachholterminAnlegen(terminId, datum);

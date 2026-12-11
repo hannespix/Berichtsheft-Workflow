@@ -3978,7 +3978,8 @@ const KontrolleHandler = {
       persoenliche_vorlage_rp: '',   // Termin, kein Fristvorschlag
       post_an_rp: App.wvFrist('post_an_rp')
     };
-    const nachholFrist = App.wvFrist('nachholung_abwesend');
+    // Nachholung: ein schon eingetragenes Datum bzw. ein angelegter Nachholtermin gehen vor
+    const nachholFrist = App.nachholung(tid).datum;
     const digitalFrist = App.wvFrist('digital_nachreichen');
 
     App.openModal('Termin abschließen – Nachbereitung', `

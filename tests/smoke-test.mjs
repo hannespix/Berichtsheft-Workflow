@@ -1111,6 +1111,78 @@ console.log('\n══ Suchfeld in der Übersicht der Durchsicht ══');
   check(errors.length === before, 'Suchfeld der Übersicht ohne Konsolenfehler');
 }
 
+// ── Nachholung für Abwesende: Datum, Form und Ort in der E-Mail-Liste der Nachbereitung ──
+console.log('\n══ Nachholung: Datum, Form und Ort für die Nachhol-Aufforderungen ══');
+{
+  const before = errors.length;
+  const tid = await page.evaluate(async () => {
+    const t = App.query(`SELECT kt.id, COUNT(*) n FROM kontrolltermine kt JOIN kontrollergebnisse ke ON ke.kontrolltermin_id=kt.id JOIN schueler s ON s.id=ke.schueler_id AND COALESCE(s.zustaendiges_amt,'') IN ('', ?) WHERE kt.status='durchgefuehrt' GROUP BY kt.id ORDER BY n DESC LIMIT 1`, [App.EIGENES_AMT])[0];
+    if (!t) return null;
+    // zwei Azubis abwesend ohne Ergebnis (nur im Speicher der Demo)
+    // (eigenes Amt – für Azubis fremder Ämter legt das Tool keinen Nachholtermin an)
+    const eigene = App.query('SELECT ke.id, s.zustaendiges_amt FROM kontrollergebnisse ke JOIN schueler s ON s.id=ke.schueler_id WHERE ke.kontrolltermin_id=? ORDER BY ke.id', [t.id]).filter(x => !App.istFremdesAmt(x)).slice(0, 2);
+    if (eigene.length < 2) return null;
+    eigene.forEach(x => App.run("UPDATE kontrollergebnisse SET anwesend=0, ergebnis='', heft_form='' WHERE id=?", [x.id]));
+    App.run("UPDATE kontrolltermine SET nachholung='' WHERE id=?", [t.id]);
+    App.navigate('planung'); await new Promise(r => setTimeout(r, 300));
+    Workflows.emailBetriebIndividuell(t.id); await new Promise(r => setTimeout(r, 400));
+    return t.id;
+  });
+  const lage = () => page.evaluate(() => ({
+    da: !!document.querySelector('#modalContent #nachholOption .nachhol-option'),
+    datum: (document.getElementById('nachholDatum') || {}).value,
+    formen: [...document.querySelectorAll('#nachholOption .nachhol-form')].filter(c => c.checked).map(c => c.value).join(),
+    ort: (document.getElementById('nachholOrt') || {}).value, ortAus: (document.getElementById('nachholOrt') || {}).disabled,
+    satz: (document.getElementById('nachholSatz') || {}).textContent || '', stand: (document.querySelector('.nachhol-stand') || {}).textContent || '',
+  }));
+  if (!tid) check(false, 'Nachholung: kein durchgeführter Termin in der Demo');
+  else {
+    const a = await lage();
+    const standard = await page.evaluate(() => App.wvFrist('nachholung_abwesend'));
+    check(a.da && a.datum === standard && a.formen === 'post,persoenlich' && /2 Azubis abwesend/.test(a.stand) && /bis spätestens/.test(a.satz), `Zeile „Nachholung“ in der E-Mail-Liste: Standardfrist, per Post oder persönlich (${a.stand})`);
+    await page.locator('#nachholDatum').fill('2027-01-12'); await page.locator('#nachholDatum').dispatchEvent('change'); await page.waitForTimeout(250);
+    await page.locator('#nachholOption .nachhol-form[value="post"]').click(); await page.waitForTimeout(250);
+    await page.locator('#nachholOrt').fill('10 Uhr, Raum 12'); await page.locator('#nachholOrt').dispatchEvent('change'); await page.waitForTimeout(250);
+    const b = await lage();
+    check(b.datum === '2027-01-12' && b.formen === 'persoenlich' && b.ort === '10 Uhr, Raum 12' && b.satz.includes('Der Nachholtermin ist am Dienstag, 12.01.2027 (10 Uhr, Raum 12).'), `Datum, „nur persönlich“ und Ort eingetragen: ${b.satz.slice(0, 70)}…`);
+    const m = await page.evaluate(() => {
+      const d = Workflows._individualData;
+      const texte = d.betriebe.map((g, idx) => Workflows._betriebMailInhalt(idx)).filter(Boolean);
+      const azubi = []; d.betriebe.forEach((g, idx) => g.azubis.forEach((x, ai) => { const r = Workflows._azubiMailInhalt(idx, ai); if (r && r.typ === 'azubi_nachholung') azubi.push(r.body); }));
+      return { inMails: texte.filter(t => /Nachholtermin \(Dienstag, 12\.01\.2027, 10 Uhr, Raum 12\)|Der Nachholtermin ist am Dienstag, 12\.01\.2027/.test(t.body)).length,
+        inHtml: texte.filter(t => /12\.01\.2027/.test(t.html || '')).length, azubi: azubi.length, azubiMit: azubi.filter(t => /Der Nachholtermin ist am Dienstag, 12\.01\.2027 \(10 Uhr, Raum 12\)\. Bitte legen Sie/.test(t)).length,
+        offen: /\{nachreich_satz\}/.test(texte.map(t => t.body).join('')) };
+    });
+    check(m.inMails >= 1 && m.inHtml >= 1 && !m.offen && m.azubi === m.azubiMit, `Der Termin steht in den E-Mails an die Betriebe (${m.inMails}) und in den eigenen E-Mails der abwesenden Azubis (${m.azubiMit} von ${m.azubi})`);
+    await page.locator('#nachholOption a:has-text("als Nachholtermin anlegen")').click(); await page.waitForTimeout(400);
+    const c = await lage();
+    const nt = await page.evaluate((id) => { const n = App.nachholterminZu(id); return n ? { datum: n.datum, azubis: App.getTerminSchueler(n.id).length } : null; }, tid);
+    check(nt && nt.datum === '2027-01-12' && nt.azubis === 2 && /aus dem angelegten Nachholtermin \(12\.01\.2027\)/.test(c.stand) && /Nachholtermin öffnen/.test(c.stand) && c.ort === '10 Uhr, Raum 12', `„als Nachholtermin anlegen“: Termin am 12.01.2027 mit ${nt && nt.azubis} Azubis, die Zeile verweist darauf`);
+    // der Stand gilt je Termin: Dialog schließen und neu öffnen
+    const neu = await page.evaluate(async (id) => { App.closeModal(); await new Promise(r => setTimeout(r, 300)); Workflows.emailBetriebIndividuell(id); await new Promise(r => setTimeout(r, 400)); return { datum: document.getElementById('nachholDatum').value, ort: document.getElementById('nachholOrt').value }; }, tid);
+    check(neu.datum === '2027-01-12' && neu.ort === '10 Uhr, Raum 12', 'Nach dem erneuten Öffnen stehen Datum und Ort wieder da (am Termin gespeichert)');
+    // Art der E-Mails: Häkchen Alle · Mängel · In Ordnung · Nachholung filtern Liste und ZIP
+    const zeilen = () => page.evaluate(() => ({ sichtbar: [...document.querySelectorAll('#betriebMailListe > [id^="betriebMail_"]')].filter(z => !z.hidden).length,
+      alle: Workflows._individualData.betriebe.length, erwartet: Workflows._individualData.betriebe.filter((g, i) => Workflows._betriebMailInAuswahl(i) || Workflows._azubiMailEmpfaenger().some(x => x.idx === i)).length,
+      nachhol: Workflows._individualData.betriebe.filter((g, i) => Workflows._betriebMailArten(i).includes('nachholung')).length,
+      haken: [...document.querySelectorAll('#mailArten .mail-art')].filter(c => c.checked).map(c => c.value).join(), alleAn: document.getElementById('mailArtAlle').checked,
+      fuss: document.getElementById('betriebMailFuss').textContent, rest: (document.querySelector('.mail-arten-rest') || {}).textContent || '' }));
+    const e = await zeilen();
+    check(e.sichtbar === e.alle && e.alleAn && e.haken === 'maengel,ok,nachholung' && e.nachhol >= 1, `Vier Häkchen „E-Mails für“, zu Beginn alle an (${e.alle} Betriebe, ${e.nachhol} mit Nachholung)`);
+    await page.locator('#mailArtAlle').click(); await page.waitForTimeout(200);
+    const f = await zeilen();
+    check(f.sichtbar === 0 && f.haken === '' && /Keine E-Mail in der gewählten Art/.test(f.fuss), '„Alle“ abgewählt: Liste leer, keine Knöpfe');
+    await page.locator('#mailArten .mail-art[value="nachholung"]').click(); await page.waitForTimeout(200);
+    const g = await zeilen();
+    check(g.haken === 'nachholung' && g.sichtbar === g.erwartet && g.sichtbar >= 1 && g.sichtbar < g.alle && /ausgeblendet/.test(g.rest), `Nur „Nachholung“: ${g.sichtbar} von ${g.alle} Betrieben in der Liste, Hinweis auf die übrigen`);
+    await page.locator('#mailArtAlle').click(); await page.waitForTimeout(200);
+    const h = await zeilen();
+    check(h.sichtbar === h.alle && h.alleAn, '„Alle“ stellt die ganze Liste wieder her');
+    await page.evaluate(async () => { App.closeModal(); await new Promise(r => setTimeout(r, 300)); });
+  }
+  check(errors.length === before, 'Nachholung und Auswahl der E-Mail-Arten ohne Konsolenfehler');
+}
+
 if (errors.length) {
   console.log('\n──── Konsolenfehler ────');
   [...new Set(errors)].forEach(e => console.log('  ' + e));

@@ -281,11 +281,18 @@ const Workflows = {
   },
   // Frist in Nachhol-Schreiben: bei „digital nachreichen“ die Frist der offenen
   // Wiedervorlage (aus dem Abschluss), sonst die Standardfrist der Art
-  _nachreichFrist(typ, azubis) {
-    if (typ !== 'digital_nachreichen' && typ !== 'azubi_digital_nachreichen') return formatDate(App.wvFrist('nachholung_abwesend'));
+  _nachreichFrist(typ, azubis, terminId) {
+    if (typ !== 'digital_nachreichen' && typ !== 'azubi_digital_nachreichen') return formatDate(terminId ? App.nachholung(terminId).datum : App.wvFrist('nachholung_abwesend'));
     const ids = (azubis || []).map(a => a.ke && a.ke.id).filter(Boolean);
     const fristen = ids.map(id => App.scalar("SELECT frist_datum FROM wiedervorlagen WHERE kontrollergebnis_id=? AND art='digital_nachreichen' AND status IN ('offen','ueberfaellig') AND frist_datum != '' ORDER BY id DESC LIMIT 1", [id])).filter(Boolean).sort();
     return formatDate(fristen[0] || App.wvFrist('digital_nachreichen'));
+  },
+  // Platzhalter der Nachhol-Schreiben: {frist} und {nachreich_satz} aus der
+  // Nachholung des Termins (Datum, Form, Ort – App.nachholung). wer = 'betrieb' | 'azubi'
+  _nachholCtx(terminId, typ, azubis, wer) {
+    const o = { frist: this._nachreichFrist(typ, azubis, terminId) };
+    if (terminId && typ !== 'digital_nachreichen' && typ !== 'azubi_digital_nachreichen') o.nachreich_satz = App.nachreichSatz(App.nachholung(terminId), wer);
+    return o;
   },
   // Vorlage für eine E-MAIL: wie App.renderVorlage, der Schlussblock weicht der
   // E-Mail-Signatur des Prüfers, wenn eine hinterlegt ist (App.mitSignatur).
@@ -346,6 +353,7 @@ const Workflows = {
       if (this._betriebVorlageFuer(idx) !== vorB[idx]) this._vorlageVeraltet(d.status[idx]);
       g.azubis.forEach((a, ai) => { const k = idx + '_' + ai; if (this._azubiVorlageFuer(idx, ai) !== vorA[k]) this._vorlageVeraltet(d.statusAzubi[k]); });
     });
+    this._mailArtenAuffrischen();
     const liste = document.getElementById('betriebMailListe'); if (liste) liste.innerHTML = this._betriebMailListeHtml();
     const fuss = document.getElementById('betriebMailFuss'); if (fuss) fuss.innerHTML = this._betriebMailFussHtml();
   },
@@ -430,13 +438,17 @@ const Workflows = {
       let line = '  - ' + this._nameLj(a);
       if (mitErgebnis && a.ke?.ergebnis) line += ': ' + (this._eLbl[a.ke.ergebnis] || a.ke.ergebnis);
       else if (mitErgebnis && this._digitalOffen(a)) line += ': Berichtsheft lag nicht vor – wird digital nachgereicht';
-      else if (mitErgebnis && a.ke && a.ke.anwesend === 0) line += ': am Kontrolltag nicht anwesend – Berichtsheft bitte nachreichen';
+      else if (mitErgebnis && a.ke && a.ke.anwesend === 0) line += ': am Kontrolltag nicht anwesend – ' + this._nachholZeile(a.ke);
       if (mitErgebnis) this._nachzuholen(a).forEach(z => { line += '\n    → ' + z; });
       // Eigene Bemerkung des Prüfers (ohne die automatischen Code-Zeilen, die
       // oben schon stehen, und ohne interne Vermerke) – auch bei „In Ordnung“
       if (mitErgebnis) this._bemerkungFuerBetrieb(a.ke).forEach((z, i) => { line += '\n    ' + (i === 0 ? 'Bemerkung: ' : '           ') + z; });
       return line;
     }).join('\n');
+  },
+  // Zeile für einen abwesenden Azubi: Datum, Form und Ort der Nachholung seines Termins
+  _nachholZeile(ke) {
+    return ke && ke.kontrolltermin_id ? App.nachholZeile(App.nachholung(ke.kontrolltermin_id)) : 'Berichtsheft bitte nachreichen';
   },
   // Stand eines Azubis nach der Kontrolle – EINE Quelle für die Brief-Übersicht
   // und die Tabellen der HTML-E-Mail: { name, art: ok|maengel|offen, status,
@@ -451,7 +463,9 @@ const Workflows = {
     const digital = this._digitalOffen(a), abwesend = !ke.ergebnis && ke.anwesend === 0;
     const ergebnis = ke.ergebnis ? (this._eLbl[ke.ergebnis] || ke.ergebnis) : digital ? 'wird digital nachgereicht' : (abwesend ? 'nicht anwesend – Berichtsheft nachreichen' : 'nicht bewertet');
     let frist = '–';
-    if (wv && wv.frist_datum) frist = formatDate(wv.frist_datum);
+    // Abwesend: das Datum der Nachholung des Termins (auch wenn die Wiedervorlage noch die alte Frist trägt)
+    if (abwesend && !digital && ke.kontrolltermin_id) frist = this._nachreichFrist('nachholung', [a], ke.kontrolltermin_id);
+    else if (wv && wv.frist_datum) frist = formatDate(wv.frist_datum);
     // ohne Datum: „nächste Durchsicht“ bzw. „ohne Termin“ (der Termin ist freiwillig)
     else if (ke.ergebnis && ke.ergebnis !== 'in_ordnung') frist = wv ? App.wvFristText(wv) : 'nächste Durchsicht';
     else if (digital) frist = this._nachreichFrist('digital_nachreichen', [a]);
@@ -459,7 +473,7 @@ const Workflows = {
     const art = ke.ergebnis === 'in_ordnung' ? 'ok' : ke.ergebnis ? 'maengel' : 'offen';
     const nachzuholen = this._nachzuholen(a);
     if (digital) nachzuholen.unshift('Berichtsheft digital (als PDF) zur Durchsicht senden.');
-    else if (abwesend) nachzuholen.unshift('Berichtsheft zur Durchsicht vorlegen (am Kontrolltag nicht anwesend).');
+    else if (abwesend) nachzuholen.unshift(this._nachholZeile(ke) + ' – am Kontrolltag nicht anwesend.');
     return { name, lehrjahr, art, status: art === 'ok' ? 'In Ordnung' : art === 'maengel' ? 'Mängel' : 'Offen',
       detail: art === 'ok' ? '' : ergebnis, ergebnis, frist, fehltage, nachzuholen, bemerkung: this._bemerkungFuerBetrieb(ke) };
   },
@@ -755,7 +769,8 @@ const Workflows = {
     // Von Hand gewählte Vorlagen bleiben beim erneuten Öffnen desselben Termins
     const altV = this._individualData && this._individualData.terminId === terminId ? this._individualData : null;
     this._individualData = { terminId, betriebe, t, isDone, status: alt || {}, statusAzubi: altAzubi || {}, opts: this._betriebMailOptsLaden(),
-      vorlageAlle: (altV && altV.vorlageAlle) || '', vorlage: (altV && altV.vorlage) || {}, vorlageAzubi: (altV && altV.vorlageAzubi) || {} };
+      vorlageAlle: (altV && altV.vorlageAlle) || '', vorlage: (altV && altV.vorlage) || {}, vorlageAzubi: (altV && altV.vorlageAzubi) || {},
+      arten: (altV && altV.arten) || { maengel: true, ok: true, nachholung: true } };
     const withEmail = betriebe.filter(g => g.email).length;
     App.openModal('✉︎ E-Mails an ' + betriebe.length + ' Betriebe', `
       <div style="margin-bottom:8px;font-size:13px"><strong>${withEmail}</strong> Betriebe mit E-Mail${betriebe.length - withEmail ? ` · <span style="color:var(--clr-red)">${betriebe.length - withEmail} ohne E-Mail → Brief</span>` : ''}</div>
@@ -765,9 +780,68 @@ const Workflows = {
       `<button class="btn btn-secondary" onclick="App.closeModal()">Schließen</button>
        <span id="betriebMailFuss" class="mail-fuss">${this._betriebMailFussHtml()}</span>`);
   },
-  _betriebMailOffen() {
+  // alle = true: ohne die Auswahl der Arten (für den Vermerk „Termin nachbereitet“)
+  _betriebMailOffen(alle) {
     const d = this._individualData; if (!d) return [];
-    return d.betriebe.map((g, idx) => ({ g, idx })).filter(x => x.g.email && !d.status[x.idx]);
+    return d.betriebe.map((g, idx) => ({ g, idx })).filter(x => x.g.email && !d.status[x.idx] && (alle || this._betriebMailInAuswahl(x.idx)));
+  },
+  // ── Welche Art von E-Mails? (nach der Durchsicht) ──
+  // Häkchen Alle · Mängel · In Ordnung · Nachholung über der Liste: Liste,
+  // „Nächste öffnen“ und die ZIP-Entwürfe nehmen nur die gewählten Arten.
+  // Die Art einer E-Mail folgt ihrer Vorlage; eine E-Mail an einen Betrieb
+  // zählt zusätzlich zur Nachholung, wenn einer seiner Azubis am Kontrolltag
+  // abwesend war (seine Zeile nennt dort Datum und Form der Nachholung).
+  MAIL_ARTEN: [['maengel', 'Mängel'], ['ok', 'In Ordnung'], ['nachholung', 'Nachholung']],
+  _artVonVorlage(typ) {
+    if (typ === 'betrieb_maengel' || typ === 'azubi_maengel') return 'maengel';
+    if (typ === 'betrieb_ok' || typ === 'azubi_ok') return 'ok';
+    if (/nachholung$|digital_nachreichen$/.test(typ || '')) return 'nachholung';
+    return '';   // Ankündigung: gehört zu keiner Art und bleibt immer in der Liste
+  },
+  _nachholAzubi(a) { return !!(a && a.ke && !a.ke.ergebnis && (a.ke.anwesend === 0 || a.ke.heft_form === 'digital_offen')); },
+  _betriebMailArten(idx) {
+    const d = this._individualData; const g = d && d.betriebe[idx]; if (!g) return [];
+    const arten = new Set([this._artVonVorlage(this._betriebVorlageFuer(idx))].filter(Boolean));
+    if (d.isDone && arten.size && g.azubis.some(a => this._nachholAzubi(a))) arten.add('nachholung');
+    return [...arten];
+  },
+  _artenGewaehlt(arten) {
+    const d = this._individualData;
+    if (!d || !d.isDone || !arten.length) return true;
+    return arten.some(a => d.arten[a] !== false);
+  },
+  _betriebMailInAuswahl(idx) { return this._artenGewaehlt(this._betriebMailArten(idx)); },
+  _azubiMailInAuswahl(idx, ai) { return this._artenGewaehlt([this._artVonVorlage(this._azubiVorlageFuer(idx, ai))].filter(Boolean)); },
+  _mailArtenAlle() { const d = this._individualData; return !d || this.MAIL_ARTEN.every(([k]) => d.arten[k] !== false); },
+  _mailArtenText() { const d = this._individualData; return d ? this.MAIL_ARTEN.filter(([k]) => d.arten[k] !== false).map(x => x[1]).join(', ') : ''; },
+  _mailArtenHtml() {
+    const d = this._individualData; if (!d || !d.isDone) return '';
+    const zahl = {}; this.MAIL_ARTEN.forEach(([k]) => { zahl[k] = 0; });
+    d.betriebe.forEach((g, idx) => this._betriebMailArten(idx).forEach(k => { zahl[k]++; }));
+    const tipp = { maengel: 'Mängelmitteilungen: Betriebe mit mindestens einem beanstandeten Berichtsheft – und die eigenen E-Mails der Azubis mit Nacharbeit',
+      ok: 'Bestätigungen „ohne Beanstandung“: Betriebe, bei denen alle bewerteten Hefte in Ordnung sind – und die eigenen E-Mails der Azubis ohne Beanstandung',
+      nachholung: 'Nachholung: Betriebe mit einem am Kontrolltag abwesenden Azubi (auch wenn ihre E-Mail zugleich Ergebnisse anderer Azubis nennt) oder einem digital nachzureichenden Heft – und die eigenen E-Mails dieser Azubis' };
+    const keine = !this.MAIL_ARTEN.some(([k]) => d.arten[k] !== false);
+    return `<div class="mail-arten" role="group" aria-label="Art der E-Mails auswählen">
+      <strong>E-Mails für</strong>
+      <label title="Alle Arten an- oder abwählen"><input type="checkbox" id="mailArtAlle" ${this._mailArtenAlle() ? 'checked' : ''} onchange="Workflows.mailArt('alle', this.checked)"> Alle</label>
+      ${this.MAIL_ARTEN.map(([k, l]) => `<label title="${esc(tipp[k])}"><input type="checkbox" class="mail-art" value="${k}" ${d.arten[k] !== false ? 'checked' : ''} onchange="Workflows.mailArt('${k}', this.checked)"> ${esc(l)} <span class="mail-arten-zahl">${zahl[k]}</span></label>`).join('')}
+      <span class="mail-arten-stand">${keine ? '<span class="mail-arten-leer">Keine Art gewählt – die Liste ist leer</span>' : this._mailArtenAlle() ? 'Liste, „Nächste öffnen“ und ZIP nehmen alle E-Mails' : 'Liste, „Nächste öffnen“ und ZIP nehmen nur die gewählten Arten'}</span>
+    </div>`;
+  },
+  mailArt(key, an) {
+    const d = this._individualData; if (!d) return;
+    if (key === 'alle') this.MAIL_ARTEN.forEach(([k]) => { d.arten[k] = !!an; });
+    else if (this.MAIL_ARTEN.some(([k]) => k === key)) d.arten[key] = !!an;
+    this._mailArtenAuffrischen(key === 'alle' ? '#mailArtAlle' : `.mail-art[value="${key}"]`);
+    const liste = document.getElementById('betriebMailListe'); if (liste) liste.innerHTML = this._betriebMailListeHtml();
+    const fuss = document.getElementById('betriebMailFuss'); if (fuss) fuss.innerHTML = this._betriebMailFussHtml();
+  },
+  // Zahlen und Häkchen der Arten nachführen (auch nach einem Wechsel der Vorlage)
+  _mailArtenAuffrischen(fokus) {
+    const box = document.getElementById('mailArten'); if (!box) return;
+    box.innerHTML = this._mailArtenHtml();
+    if (fokus) { try { const el = box.querySelector(fokus); if (el) el.focus({ preventScroll: true }); } catch(e) {} }
   },
   // ── Optionen vor dem Erzeugen (je Person gemerkt): Ansprechpartner
   //    namentlich ansprechen (Standard aus – „Damen und Herren“ reicht),
@@ -842,21 +916,109 @@ const Workflows = {
       ${d.isDone ? `<label style="display:flex;align-items:center;gap:5px;cursor:pointer" title="Durchsichtsbögen der bewerteten Azubis als PDF an die Entwürfe hängen (⬇ Entwurf und ZIP; Dateiname mit „OK“ bzw. „Maengel“)"><input type="checkbox" ${o.boegen ? 'checked' : ''} onchange="Workflows.betriebMailOption('boegen', this.checked)"> Durchsichtsbögen (PDF) anhängen</label>
       <label style="display:flex;align-items:center;gap:5px;cursor:pointer" title="Checkliste als PDF zum Ankreuzen an den Entwurf des Betriebs hängen: je Azubi die offenen Punkte, dazu die regelmäßigen Prüfpunkte. Nur zur Unterstützung – muss nicht zurückgesendet werden."><input type="checkbox" ${o.checkliste !== false ? 'checked' : ''} onchange="Workflows.betriebMailOption('checkliste', this.checked)"> Checkliste zum Abhaken (PDF)</label>` : ''}
       <label style="display:flex;align-items:center;gap:5px;cursor:pointer" title="Jeder Azubi mit hinterlegter E-Mail-Adresse bekommt einen eigenen Entwurf – nur mit dem eigenen Ergebnis${d.isDone ? ' und dem eigenen Bogen' : ''}. Der Betrieb erhält seine E-Mail ohne Kopie an die Azubis."><input type="checkbox" ${o.azubis !== false ? 'checked' : ''} onchange="Workflows.betriebMailOption('azubis', this.checked)"> Eigene E-Mail je Azubi</label>
+    </div>${d.isDone ? `<div id="mailArten">${this._mailArtenHtml()}</div><div id="nachholOption">${this._nachholOptionHtml(d.terminId)}</div>` : ''}`;
+  },
+  // ── Nachholung für Abwesende: Datum, Form und Ort für die Nachhol-Schreiben ──
+  // Eine Zeile unter den Optionen (E-Mail-Arbeitsliste und Dialog „Nachhol-
+  // Aufforderung“). Gespeichert am Termin (App.nachholungSetzen) – gilt für alle
+  // Kollegen, für E-Mail an Betrieb und Azubi und für den Brief. Ein angelegter
+  // Nachholtermin gibt Datum und Ort vor, bis hier etwas anderes eingetragen wird.
+  // Abwesende des eigenen Amts (Azubis fremder Ämter laufen über die Übergabe an ihr Amt
+  // und stehen nicht in der E-Mail-Liste)
+  _nachholOffen(terminId) {
+    return App.query(`SELECT s.zustaendiges_amt FROM kontrollergebnisse ke JOIN schueler s ON s.id=ke.schueler_id
+      WHERE ke.kontrolltermin_id=? AND ke.anwesend=0 AND COALESCE(ke.ergebnis,'')='' AND COALESCE(ke.heft_form,'')!='digital_offen'`, [terminId]).filter(s => !App.istFremdesAmt(s)).length;
+  },
+  _nachholOptionHtml(terminId) {
+    const n = App.nachholung(terminId);
+    const offen = this._nachholOffen(terminId);
+    const istTermin = App.nachholIstTermin(n);
+    const quelle = n.quelle === 'termin' ? `aus dem angelegten Nachholtermin (${esc(formatDate(n.termin.datum))})`
+      : n.quelle === 'eingabe' ? (n.abweichend ? `<span style="color:var(--clr-amber);font-weight:600">weicht vom angelegten Nachholtermin am ${esc(formatDate(n.termin.datum))} ab</span> · <a href="#" onclick="event.preventDefault();Workflows.nachholOption('datum', '')">Termin übernehmen</a>` : 'von Hand eingetragen')
+      : `Vorschlag: Standardfrist (${App.wvFristTage('nachholung_abwesend')} Tage)`;
+    const terminLink = n.termin
+      ? ` · <a href="#" onclick="event.preventDefault();App.closeModal();TerminSeite.oeffnen(${n.termin.id})" title="Termin-Seite des Nachholtermins">Nachholtermin öffnen</a>`
+      : (offen ? ` · <a href="#" onclick="event.preventDefault();Workflows.nachholterminAusOption()" title="Legt für die am Kontrolltag abwesenden Azubis einen Termin an diesem Datum an (wie Nachbereitung → „Nachholtermin anlegen“)">↻ als Nachholtermin anlegen</a>` : '');
+    return `<div class="nachhol-option" role="group" aria-label="Nachholung für abwesende Azubis">
+      <strong>Nachholung</strong>
+      <label title="Datum, das in den Nachhol-Aufforderungen steht: mit „persönlich“ allein der Nachholtermin („am …“), sonst die Frist („bis spätestens …“). Die offenen Wiedervorlagen der Abwesenden folgen dem Datum.">${istTermin ? 'Termin am' : 'Frist bis'}
+        <input type="date" class="form-control" id="nachholDatum" value="${esc(n.datum)}" aria-label="${istTermin ? 'Nachholtermin am' : 'Nachreichen bis'}" onchange="Workflows.nachholOption('datum', this.value)"></label>
+      <span class="nachhol-formen" role="group" aria-label="Form der Nachreichung">Form
+        ${App.NACHHOL_FORMEN.map(([k, l]) => `<label title="${k === 'email' ? 'Als PDF per E-Mail an das Postfach der Ausbildungsberatung' : k === 'post' ? 'Per Post an die Adresse der Ausbildungsberatung' : 'Persönlich vorlegen – allein gewählt gilt das Datum als Nachholtermin'}"><input type="checkbox" class="nachhol-form" value="${k}" ${n.formen.includes(k) ? 'checked' : ''} onchange="Workflows.nachholOption('form')"> ${esc(l)}</label>`).join('')}
+      </span>
+      <label title="Wo und wann das Heft persönlich vorgelegt wird, z. B. „10 Uhr, Edith-Stein-Schule, Raum 12“. Steht in Klammern hinter dem Termin. Leer lassen, wenn nichts dazu gesagt werden soll.">Ort / Uhrzeit
+        <input type="text" class="form-control" id="nachholOrt" maxlength="${App.NACHHOL_ORT_MAX}" value="${esc(n.ort)}" placeholder="freiwillig" ${n.formen.includes('persoenlich') ? '' : 'disabled'} aria-label="Ort und Uhrzeit der persönlichen Vorlage" onchange="Workflows.nachholOption('ort', this.value)"></label>
+      <span class="nachhol-stand">${offen ? `${offen} Azubi${offen === 1 ? '' : 's'} abwesend` : 'niemand abwesend'} · ${quelle}${terminLink}</span>
+      <div class="nachhol-satz" id="nachholSatz" title="So steht es in der E-Mail an den Betrieb (Vorlage „Nachhol-Aufforderung“)">„${esc(App.nachreichSatz(n, 'betrieb'))}“</div>
     </div>`;
+  },
+  // feld: 'datum' ('' = wieder automatisch) · 'form' (liest die Häkchen) · 'ort'
+  nachholOption(feld, wert) {
+    const d = this._individualData;
+    const terminId = (d && d.terminId) || (this._nachholung && this._nachholung.terminId);
+    if (!terminId) return;
+    if (feld === 'datum') {
+      if (wert && !/^\d{4}-\d{2}-\d{2}$/.test(wert)) return App.toast('Bitte ein gültiges Datum eintragen', 'warning');
+      App.nachholungSetzen(terminId, { datum: wert || '' });
+    } else if (feld === 'form') {
+      const formen = [...document.querySelectorAll('#nachholOption .nachhol-form')].filter(c => c.checked).map(c => c.value);
+      if (!formen.length) App.toast('Mindestens eine Form der Nachreichung – es gilt wieder die Vorgabe', 'info');
+      App.nachholungSetzen(terminId, { formen });
+    } else if (feld === 'ort') App.nachholungSetzen(terminId, { ort: wert || '' });
+    const angeglichen = App.nachholWvAngleichen(terminId);
+    if (angeglichen) App.toast(`${angeglichen} Wiedervorlage${angeglichen === 1 ? '' : 'n'} der Abwesenden auf ${formatDate(App.nachholung(terminId).datum)} gestellt`, 'info');
+    this._nachholAuffrischen(terminId);
+  },
+  _nachholAuffrischen(terminId) {
+    // Das Neuzeichnen entfernt das Feld, das gerade den Fokus hat – der Browser
+    // meldet dabei noch einmal „geändert“; dieser zweite Aufruf zeichnet nicht erneut
+    if (this._nachholZeichnet) return;
+    this._nachholZeichnet = true;
+    try {
+      const box = document.getElementById('nachholOption');
+      if (box) {
+        const akt = document.activeElement;
+        const fokus = akt && box.contains && box.contains(akt) ? (akt.id ? '#' + akt.id : (akt.value ? `.nachhol-form[value="${akt.value}"]` : '')) : '';
+        box.innerHTML = this._nachholOptionHtml(terminId);
+        if (fokus) { try { const neu = box.querySelector(fokus); if (neu && !neu.disabled) neu.focus({ preventScroll: true }); } catch(e) {} }
+      }
+    } finally { this._nachholZeichnet = false; }
+    const d = this._individualData;
+    if (d && d.terminId === terminId) {
+      // schon erzeugte Nachhol-Entwürfe tragen noch den alten Text
+      const nach = (t) => t === 'nachholung' || t === 'azubi_nachholung';
+      d.betriebe.forEach((g, idx) => {
+        if (nach(this._betriebVorlageFuer(idx))) this._vorlageVeraltet(d.status[idx]);
+        g.azubis.forEach((a, ai) => { if (nach(this._azubiVorlageFuer(idx, ai))) this._vorlageVeraltet(d.statusAzubi[idx + '_' + ai]); });
+      });
+      const liste = document.getElementById('betriebMailListe'); if (liste) liste.innerHTML = this._betriebMailListeHtml();
+      const fuss = document.getElementById('betriebMailFuss'); if (fuss) fuss.innerHTML = this._betriebMailFussHtml();
+    }
+    try { if (typeof TerminSeite !== 'undefined' && App.currentView === 'termin') TerminSeite.render(); } catch(e) {}
+  },
+  nachholterminAusOption() {
+    const d = this._individualData;
+    const terminId = (d && d.terminId) || (this._nachholung && this._nachholung.terminId);
+    if (!terminId || typeof PlanungHandler === 'undefined') return;
+    const datum = App.nachholung(terminId).datum;
+    const r = PlanungHandler._nachholterminAnlegen(terminId, datum);
+    if (!r.ok) return App.toast(r.grund, 'warning');
+    App.toast(`Nachholtermin am ${formatDate(datum)} mit ${r.anzahl} Azubi(s) angelegt`, 'success');
+    this._nachholAuffrischen(terminId);
   },
   _betriebMailFussHtml() {
     const d = this._individualData; if (!d) return '';
-    const mit = d.betriebe.filter(g => g.email).length;
+    const mit = d.betriebe.filter((g, idx) => g.email && this._betriebMailInAuswahl(idx)).length;
     const offen = this._betriebMailOffen();
     const anAzubis = this._azubiMailEmpfaenger().length;
-    if (!mit && !anAzubis) return '';
+    if (!mit && !anAzubis) return this._mailArtenAlle() ? '' : '<span class="mail-fuss-fertig">Keine E-Mail in der gewählten Art</span>';
     // Hauptweg: ZIP mit Outlook-Entwürfen (keine Längengrenze, Bögen als
     // Anhang); „Nächste öffnen“ (mailto) bleibt als zweiter Weg
     const zipKnopf = typeof PizZip !== 'undefined'
       ? `<button class="btn btn-primary" onclick="Workflows.betriebMailsAlsZip()" title="Je Betrieb eine .eml-Datei mit Empfänger, Betreff, Text${d.isDone ? ' und den Durchsichtsbögen als PDF-Anhang' : ''}${anAzubis ? `; dazu je Azubi mit E-Mail-Adresse ein eigener Entwurf nur mit den eigenen Angaben (${anAzubis})` : ''} – ZIP entpacken, in Outlook per Doppelklick als Entwurf öffnen und senden. Keine Längengrenze, kein Strg+V, niemand in Kopie.">⬇ Alle ${mit + anAzubis} als Outlook-Entwürfe (ZIP)${anAzubis ? ` · ${mit} Betriebe + ${anAzubis} Azubis` : ''}</button>`
       : '';
     if (!mit) return zipKnopf;
-    if (!offen.length) return `${zipKnopf}<span class="mail-fuss-fertig">✓ Alle ${mit} E-Mails an Betriebe erledigt</span>`;
+    if (!offen.length) return `${zipKnopf}<span class="mail-fuss-fertig">✓ Alle ${mit} E-Mails an Betriebe erledigt${this._mailArtenAlle() ? '' : ` (${esc(this._mailArtenText())})`}</span>`;
     const n = mit - offen.length + 1;
     return `${zipKnopf}<button class="btn ${zipKnopf ? 'btn-secondary' : 'btn-primary'}" onclick="Workflows._naechsteBetriebMail()" title="Alternativ einzeln über den E-Mail-Link: öffnet die nächste noch nicht geöffnete E-Mail (${esc(offen[0].g.name)})">✉︎ Nächste öffnen (${n} von ${mit})</button>`;
   },
@@ -868,9 +1030,10 @@ const Workflows = {
   betriebMailsAlsZip() {
     const d = this._individualData; if (!d) return;
     if (typeof PizZip === 'undefined') return App.toast('ZIP-Bibliothek nicht geladen', 'error');
-    const mit = d.betriebe.map((g, idx) => ({ g, idx })).filter(x => x.g.email);
+    const mit = d.betriebe.map((g, idx) => ({ g, idx })).filter(x => x.g.email && this._betriebMailInAuswahl(x.idx));
     const azubiMails = this._azubiMailEmpfaenger();
-    if (!mit.length && !azubiMails.length) return App.toast('Kein Betrieb und kein Azubi mit E-Mail-Adresse', 'warning');
+    const auswahl = this._mailArtenAlle() ? '' : this._mailArtenText();
+    if (!mit.length && !azubiMails.length) return App.toast(!d.isDone || this._mailArtenAlle() ? 'Kein Betrieb und kein Azubi mit E-Mail-Adresse' : auswahl ? `Keine E-Mail in der Auswahl (${auswahl})` : 'Keine Art von E-Mails gewählt', 'warning');
     const zip = new PizZip();
     let pdfs = 0, listen = 0, anBetriebe = 0, anAzubis = 0;
     const fehlend = [];
@@ -879,7 +1042,7 @@ const Workflows = {
     d.betriebe.forEach((g, idx) => {
       const nr = String(idx + 1).padStart(2, '0');
       // 1) Der Betrieb: alle seine Azubis, alle ihre Bögen – OHNE Kopie an die Azubis
-      if (g.email) {
+      if (g.email && this._betriebMailInAuswahl(idx)) {
         const e = this._betriebEntwurf(idx, bogen);
         if (e) {
           zip.file(App.safeFilename([nr, 'Betrieb', g.name], 'eml'), e.eml);
@@ -905,6 +1068,7 @@ const Workflows = {
       'E-Mail-Entwürfe der Berichtsheftkontrolle',
       '',
       `Termin: ${d.t.ctx.datum} – ${d.t.ctx.schule}`,
+      ...(auswahl ? [`Auswahl: nur ${auswahl} – die übrigen E-Mails dieses Termins sind in dieser Datei nicht enthalten.`] : []),
       `${anBetriebe} Entwürfe an Betriebe, ${anAzubis} Entwürfe an Auszubildende, ${pdfs} Durchsichtsbögen als Anhang${listen ? `, ${listen} Checklisten zum Abhaken (nur zur Unterstützung, keine Rücksendung)` : ''}`,
       '',
       'Dateinamen: „NN_Betrieb_…“ geht an den Betrieb (alle seine Auszubildenden), „NN_Azubi_…“ an eine einzelne',
@@ -921,10 +1085,10 @@ const Workflows = {
     ].join('\r\n'));
     const bytes = zip.generate({ type: 'uint8array', compression: 'DEFLATE' });
     App.downloadBlob(bytes, App.safeFilename(['E-Mails_Betriebe', d.t.ctx.schule, d.t.termin.geplant_datum], 'zip'), 'application/zip');
-    if (d.isDone && mit.length && !this._betriebMailOffen().length) { try { App.terminSchritt(d.terminId, 'nachbereitet'); } catch(e) {} }
+    if (d.isDone && mit.length && !this._betriebMailOffen(true).length) { try { App.terminSchritt(d.terminId, 'nachbereitet'); } catch(e) {} }
     const liste = document.getElementById('betriebMailListe'); if (liste) liste.innerHTML = this._betriebMailListeHtml();
     const fuss = document.getElementById('betriebMailFuss'); if (fuss) fuss.innerHTML = this._betriebMailFussHtml();
-    App.toast(`ZIP erzeugt: ${anBetriebe} Entwürfe an Betriebe${anAzubis ? `, ${anAzubis} eigene Entwürfe an Azubis` : ''}${pdfs ? `, ${pdfs} Durchsichtsbögen` : ''} – entpacken, .eml doppelklicken, in Outlook senden`, 'success', 10000);
+    App.toast(`ZIP erzeugt${auswahl ? ` (nur ${auswahl})` : ''}: ${anBetriebe} Entwürfe an Betriebe${anAzubis ? `, ${anAzubis} eigene Entwürfe an Azubis` : ''}${pdfs ? `, ${pdfs} Durchsichtsbögen` : ''} – entpacken, .eml doppelklicken, in Outlook senden`, 'success', 10000);
     if (fehlend.length) App.toast(`Bogen nicht erzeugt für: ${fehlend.join(', ')} – diese Bögen einzeln über „Bögen (PDF)“ erzeugen und von Hand anhängen.`, 'warning', 15000);
   },
   // Durchsichtsbogen je Azubi als Anhang ({ name, bytes }) – null ohne Ergebnis
@@ -1154,7 +1318,7 @@ const Workflows = {
     const erstesMal = !d.status[idx];
     d.status[idx] = { zeit: new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }), entwurf: true };
     if (erstesMal) this._betriebVersandVermerken(e.m, 'Entwurf (.eml) erzeugt');
-    if (d.isDone && !this._betriebMailOffen().length) { try { App.terminSchritt(d.terminId, 'nachbereitet'); } catch(err) {} }
+    if (d.isDone && !this._betriebMailOffen(true).length) { try { App.terminSchritt(d.terminId, 'nachbereitet'); } catch(err) {} }
     this._betriebMailZeileAuffrischen(idx);
     const liste = e.anhaenge.length > e.boegen;
     App.toast(`Entwurf für ${e.m.g.name}${e.boegen ? ` mit ${e.boegen} ${e.boegen === 1 ? 'Bogen' : 'Bögen'}` : ''}${liste ? `${e.boegen ? ' und' : ' mit'} Checkliste` : ''} gespeichert – Datei doppelklicken, in Outlook senden`, 'success', 8000);
@@ -1176,6 +1340,7 @@ const Workflows = {
     d.betriebe.forEach((g, idx) => g.azubis.forEach((a, ai) => {
       const to = this._azubiMailAdresse(a);
       if (!to || App.emailListe(g.email).some(x => x.toLowerCase() === to.toLowerCase())) return;
+      if (!this._azubiMailInAuswahl(idx, ai)) return;
       out.push({ idx, ai, a, to });
     }));
     return out;
@@ -1206,7 +1371,7 @@ const Workflows = {
       bemerkung_block: bem.length ? bem.map((z, i) => (i === 0 ? 'Bemerkung: ' : '           ') + z).join('\n') : '',
       bogen_hinweis: hatBogen ? 'Den Durchsichtsbogen zu Ihrem Berichtsheft finden Sie im Anhang.' : '',
       betrieb_hinweis: this._azubiBetriebHinweis(g, d.isDone),
-      frist: this._nachreichFrist(typ, [a]) });
+      ...this._nachholCtx(d.terminId, typ, [a], 'azubi') });
     let { betreff, body: roh } = this._mailVorlage(typ, ctx);
     // Leere Bausteine (keine Bemerkung, kein Bogen) hinterlassen keine Lücken
     roh = roh.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n');
@@ -1252,14 +1417,20 @@ const Workflows = {
   },
   _betriebMailListeHtml() {
     const d = this._individualData; if (!d) return '';
-    return d.betriebe.map((g, idx) => this._betriebMailZeile(g, idx)).join('');
+    const zeilen = d.betriebe.map((g, idx) => this._betriebMailZeile(g, idx)).join('');
+    const weg = d.betriebe.filter((g, idx) => !this._betriebMailInAuswahl(idx)).length;
+    return zeilen + (weg ? `<div class="mail-arten-rest">${weg} Betrieb${weg === 1 ? '' : 'e'} mit einer anderen Art von E-Mail ${weg === 1 ? 'ist' : 'sind'} ausgeblendet – oben unter „E-Mails für“ wieder einblenden.</div>` : '');
   },
   _betriebMailZeile(g, idx) {
     const d = this._individualData;
     const terminId = d.terminId, isDone = d.isDone;
     const st = d.status[idx];
     const eigene = new Set(this._azubiMailEmpfaenger().filter(x => x.idx === idx).map(x => x.ai));
-    const details = g.azubis.map(a => {
+    // Art nicht gewählt: die Zeile entfällt – außer ein Azubi dieses Betriebs
+    // bekommt eine eigene E-Mail der gewählten Art (dann nur diese)
+    const drin = this._betriebMailInAuswahl(idx);
+    if (!drin && !eigene.size) return `<div id="betriebMail_${idx}" hidden></div>`;
+    const details = g.azubis.filter((a, ai) => drin || eigene.has(ai)).map(a => {
       let x = '<strong>' + esc(a.nachname) + ', ' + esc(a.vorname) + '</strong>';
       if (a.ke?.ergebnis) x += ' → ' + esc(this._eLbl[a.ke.ergebnis] || a.ke.ergebnis);
       else if (a.ke && a.ke.anwesend === 0) x += ' → <span style="color:var(--clr-amber)">abwesend</span>';
@@ -1281,6 +1452,9 @@ const Workflows = {
       }
       return x;
     }).join('<br>');
+    if (!drin) return `<div id="betriebMail_${idx}" class="mail-zeile-teil" style="padding:8px 10px;margin-bottom:6px;background:var(--clr-warm);border-radius:var(--radius);font-size:12px">
+      <div style="margin-bottom:4px"><strong>${esc(g.name)}</strong> <span style="color:var(--clr-text-light)">· E-Mail an den Betrieb (${esc(this._betriebVorlageLabel[this._betriebVorlageFuer(idx)] || '')}) nicht in der Auswahl – nur die eigene E-Mail an:</span></div>
+      <div style="padding-left:4px">${details}</div></div>`;
     const art = g.email
       ? this._vorlageWahlHtml(this._betriebVorlageLabel, this.BETRIEB_VORLAGEN, (d.vorlage && d.vorlage[idx]) || '', this.BETRIEB_VORLAGEN.includes(d.vorlageAlle) ? d.vorlageAlle : this._betriebVorlageTyp(g, isDone), `Workflows.betriebVorlageSetzen(${idx},this.value)`, `Vorlage der E-Mail an ${g.name}`)
       : `<span style="font-size:12px;color:var(--clr-text-light)">${esc(this._betriebVorlageLabel[this._betriebVorlageTyp(g, isDone)])}</span>`;
@@ -1325,7 +1499,7 @@ const Workflows = {
       azubi_block: this.MAIL_MARKE,
       hinweis: this._betriebHinweis(d.isDone ? g.azubis : []),
       azubi_namen: g.azubis.map(a => this._nameLj(a, null, true)).join(' / '),
-      frist: this._nachreichFrist(typ, g.azubis) });
+      ...this._nachholCtx(d.terminId, typ, g.azubis, 'betrieb') });
     let { betreff, body: roh } = this._mailVorlage(typ, ctx);
     // Ohne Signatur auch die Grußformel weg – Outlook hängt die eigene an
     if (!name) roh = roh.replace(/\s*Mit freundlichen Grüßen\s*$/i, '').replace(/\s+$/, '') + '\n';
@@ -1369,6 +1543,7 @@ const Workflows = {
     const d = this._individualData; if (!d) return;
     const el = document.getElementById('betriebMail_' + idx);
     if (el && el.outerHTML !== undefined) el.outerHTML = this._betriebMailZeile(d.betriebe[idx], idx);
+    this._mailArtenAuffrischen();
     const fuss = document.getElementById('betriebMailFuss');
     if (fuss) fuss.innerHTML = this._betriebMailFussHtml();
   },
@@ -1391,7 +1566,7 @@ const Workflows = {
     // beim ersten Öffnen – ein zweites Öffnen ist kein zweites Anschreiben)
     if (erstesMal) this._betriebVersandVermerken(m, '');
     // Alle Betriebe angeschrieben → Nachbereitung des Termins erledigt
-    if (d.isDone && !this._betriebMailOffen().length) {
+    if (d.isDone && !this._betriebMailOffen(true).length) {
       try { App.terminSchritt(terminId, 'nachbereitet'); } catch(e) {}
     }
     this._betriebMailZeileAuffrischen(betriebIdx);
@@ -1553,7 +1728,7 @@ const Workflows = {
       azubi_block: this._azubiBlock(g.azubis, isDone),
       hinweis: this._betriebHinweis(isDone ? g.azubis : []),
       azubi_namen: g.azubis.map(a => this._nameLj(a, null, true)).join(' / '),
-      frist: this._nachreichFrist(typ, g.azubis),
+      ...this._nachholCtx(t.termin && t.termin.id, typ, g.azubis, 'betrieb'),
       rp_adresse: '', rp_name: '' }));
     // Helvetica in jsPDF kennt keine Pfeile/Häkchen – die Zeilen der Vorlage
     // (→ aus dem Mängel-Block) sonst als „!'“ gedruckt
@@ -1862,7 +2037,10 @@ const Workflows = {
     const { betriebe } = this._betriebeDesTermins(terminId, false);
     const betroffen = betriebe.map(g => ({ ...g, azubis: g.azubis.filter(a => ids.has(a.id)) })).filter(g => g.azubis.length);
     if (!betroffen.length) return App.toast(digital ? 'Keine Azubis, die ihr Berichtsheft digital nachreichen' : 'Keine abwesenden Azubis', 'info');
-    const fristTxt = formatDate(frist || App.wvFrist(digital ? 'digital_nachreichen' : 'nachholung_abwesend'));
+    // Frist aus dem Abschluss-Dialog: gilt als Datum der Nachholung, solange dort
+    // noch nichts eingetragen und kein Nachholtermin angelegt ist
+    if (!digital && frist && App.nachholung(terminId).quelle === 'standard' && frist !== App.nachholung(terminId).datum) App.nachholungSetzen(terminId, { datum: frist });
+    const fristTxt = digital ? formatDate(frist || App.wvFrist('digital_nachreichen')) : formatDate(App.nachholung(terminId).datum);
     this._individualData = null;
     let listHtml = '';
     betroffen.forEach((g, idx) => {
@@ -1871,18 +2049,21 @@ const Workflows = {
         ${g.email ? `<button class="btn btn-sm" style="background:var(--clr-forest);color:var(--clr-white);border:none;font-size:12px" onclick="Workflows._nachholungMail(${idx})">✉︎ Senden</button>` : `<button class="btn btn-sm btn-secondary" style="font-size:12px" onclick="Workflows.briefeBearbeiten(${terminId}, { nurKey: Workflows._nachholung.betroffen[${idx}].key })">✎ Brief</button>`}
       </div>`;
     });
-    this._nachholung = { t, betroffen, fristTxt, typ: digital ? 'digital_nachreichen' : 'nachholung' };
+    this._nachholung = { t, terminId, betroffen, fristTxt, typ: digital ? 'digital_nachreichen' : 'nachholung' };
     App.openModal(`${digital ? 'Berichtsheft digital nachreichen' : 'Nachhol-Aufforderung'} – ${betroffen.length} Betrieb(e)`, `
       <div style="font-size:12px;color:var(--clr-text-light);margin-bottom:8px">${digital
         ? `Berichtshefte, die am ${t.ctx.datum} nicht vorlagen und digital nachgereicht werden: Die Betriebe werden gebeten, das Heft bis <strong>${esc(fristTxt)}</strong> als PDF an ${esc(App.antwortEmail() || 'das Postfach der Ausbildungsberatung')} zu senden (Vorlage „Berichtsheft digital nachreichen"). Eigene E-Mails an die Azubis: Termin → Nachbereitung → E-Mails an Betriebe.`
-        : `Abwesende Azubis vom ${t.ctx.datum}: Betriebe werden gebeten, das Berichtsheft bis <strong>${esc(fristTxt)}</strong> vorzulegen (Vorlage „Nachhol-Aufforderung").`}</div>
+        : `Abwesende Azubis vom ${t.ctx.datum}: Die Betriebe werden gebeten, das Berichtsheft nachzureichen (Vorlage „Nachhol-Aufforderung"). Datum, Form und Ort stehen in der Zeile „Nachholung“ – sie gelten auch für die E-Mails der Nachbereitung.`}</div>
+      ${digital ? '' : `<div id="nachholOption" style="margin-bottom:8px">${this._nachholOptionHtml(terminId)}</div>`}
       ${listHtml}`, `<button class="btn btn-secondary" onclick="App.closeModal()">Schließen</button>`);
   },
   _nachholungMail(idx) {
     const n = this._nachholung; if (!n) return;
     const g = n.betroffen[idx];
+    const digital = n.typ === 'digital_nachreichen';
     const ctx = this._antwortCtx({ ...n.t.ctx, anrede: this._anrede(g.ap), azubi_block: this._azubiBlock(g.azubis, false),
-      azubi_namen: g.azubis.map(a => this._nameLj(a, null, true)).join(' / '), frist: n.fristTxt });
+      azubi_namen: g.azubis.map(a => this._nameLj(a, null, true)).join(' / '),
+      ...(digital ? { frist: n.fristTxt } : this._nachholCtx(n.terminId, 'nachholung', g.azubis, 'betrieb')) });
     const { betreff, body } = this._mailVorlage(n.typ || 'nachholung', ctx);
     this.openMailto(g.email, betreff, body);
   },

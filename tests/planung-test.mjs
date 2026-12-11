@@ -117,7 +117,7 @@ console.log('\n══ getTerminSchule: Ort des Termins ══');
   check(App.getTerminSchule(10)?.name === 'BS Freiburg', 'Nur Leerzeichen zählen nicht als freier Ort');
   db.run(`UPDATE kontrolltermine SET ort='' WHERE id=10`);
   const A = read('src/js/app-core.js'), P = read('src/js/modules/planung.js');
-  check(/ort TEXT DEFAULT '',\n      archiviert_am TEXT DEFAULT ''\n    \);\n    CREATE TABLE IF NOT EXISTS kontrollergebnisse/.test(A) && /run\("ALTER TABLE kontrolltermine ADD COLUMN ort TEXT DEFAULT ''"\)/.test(A) && /this\.db\.run\("ALTER TABLE kontrolltermine ADD COLUMN ort TEXT DEFAULT ''"\)/.test(A), 'kontrolltermine.ort in Schema, migrateDB und _migrateDiskDb');
+  check(/ort TEXT DEFAULT '',\n      archiviert_am TEXT DEFAULT '',\n      nachholung TEXT DEFAULT ''\n    \);\n    CREATE TABLE IF NOT EXISTS kontrollergebnisse/.test(A) && /run\("ALTER TABLE kontrolltermine ADD COLUMN ort TEXT DEFAULT ''"\)/.test(A) && /this\.db\.run\("ALTER TABLE kontrolltermine ADD COLUMN ort TEXT DEFAULT ''"\)/.test(A), 'kontrolltermine.ort in Schema, migrateDB und _migrateDiskDb');
   check(/this\._ortFelderHtml\(t\)/.test(P) && /addTermin\(\) \{ this\._terminDialog\(null\); \}/.test(P) && /editTermin\(id\) \{ this\._terminDialog\(id\); \}/.test(P) && /<option value="frei"/.test(P) && /id="mKtOrtFrei"/.test(P) && /berufsschule_id=\?,ort=\? WHERE id=\?/.test(P) && /typ,berufsschule_id,ort\) VALUES/.test(P), 'Beide Termin-Dialoge bieten „Anderer Ort (eintragen)“; Speichern schreibt ihn (neu und bearbeiten)');
   check(/const koll = ortFrei \? \[\] : App\.terminKollisionen/.test(P) && /if \(!selectedKlassen\.length && !ortId && !ortFrei\)/.test(P), 'Freier Ort: keine Doppeltermin-Prüfung je Schule, zählt als Ort');
 

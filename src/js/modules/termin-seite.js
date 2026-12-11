@@ -163,6 +163,12 @@ const TerminSeite = {
     return st.abg ? 'Bögen, Übersicht, Excel, Gesamtpaket' : 'nach der Durchsicht';
   },
 
+  // „2 abwesend · Nachholtermin am 12.01.2027 · persönlich“ – Datum und Form, wie sie in den Schreiben stehen
+  _nachholText(id, st) {
+    if (!st.abwesend) return 'niemand abwesend';
+    const n = App.nachholung(id);
+    return `${st.abwesend} abwesend · ${n.termin && !n.abweichend ? 'Nachholtermin ' : 'Nachreichen '}${esc(App.nachholKurz(n))}${n.ort && n.formen.includes('persoenlich') ? ' · ' + esc(n.ort) : ''} <small>(Datum, Form und Ort: „E-Mails an die Betriebe“ → Zeile „Nachholung“)</small>`;
+  },
   _zeile(label, wert, aktionen) {
     return `<div class="ts-zeile"><span class="ts-label">${label}</span><span class="ts-wert">${wert}</span><span class="ts-aktion">${aktionen || ''}</span></div>`;
   },
@@ -227,7 +233,7 @@ const TerminSeite = {
       ${st.fremde ? this._zeile('Fremde Ämter', `${st.fremde} Azubi${st.fremde === 1 ? '' : 's'} anderer Ämter`, `<button class="btn btn-sm btn-secondary" onclick="PlanungHandler.fremdeAemter(${id})">§ Fremde Ämter</button>`) : ''}
       ${st.digitalOffen.length ? this._zeile('Digital nachzureichen', `${st.digitalOffen.length} Berichtsheft${st.digitalOffen.length === 1 ? '' : 'e'}: ${st.digitalOffen.map(a => esc(a.name) + (a.notiz ? ` <small>(${esc(a.notiz)})</small>` : '')).join(' · ')}`,
         `<button class="btn btn-sm btn-secondary" onclick="Workflows.emailNachholung(${id}, [${st.digitalOffen.map(a => a.id).join(',')}], null, 'digital_nachreichen')" title="Betriebe um die PDF bitten (Vorlage „Berichtsheft digital nachreichen“)">✉︎ Betriebe bitten</button> <button class="btn btn-sm btn-secondary" onclick="TerminSeite.durchsichtOeffnen()" title="Kommt das Heft: Durchsicht öffnen und das Ergebnis eintragen">▸ Durchsicht</button>`) : ''}
-      ${this._zeile('Nachholtermin', st.abwesend ? `${st.abwesend} abwesend` : 'niemand abwesend', `<button class="btn btn-sm btn-secondary" onclick="PlanungHandler.nachholterminAnlegen(${id})" title="Für die am Kontrolltag abwesenden Azubis">↻ Nachholtermin anlegen</button>`)}
+      ${this._zeile('Nachholung', this._nachholText(id, st), `${(() => { const nt = App.nachholterminZu(id); return nt ? `<button class="btn btn-sm btn-secondary" onclick="TerminSeite.oeffnen(${nt.id})" title="Termin-Seite des Nachholtermins am ${formatDate(nt.datum)}">▦ Nachholtermin öffnen</button> ` : ''; })()}<button class="btn btn-sm btn-secondary" onclick="PlanungHandler.nachholterminAnlegen(${id})" title="Für die am Kontrolltag abwesenden Azubis – die Nachhol-Aufforderungen nennen danach diesen Termin">↻ Nachholtermin anlegen</button>`)}
       ${this._zeile('Stand', t.nachbereitet_am ? `✓ nachbereitet am ${formatDate(t.nachbereitet_am)}` : 'Nachbereitung offen', t.nachbereitet_am ? '' : `<button class="btn btn-sm btn-success" onclick="TerminSeite.nachbereitetVermerken()" title="Wenn Schule und Betriebe informiert sind">✓ Nachbereitung abgeschlossen</button>`)}
       <h3 class="ts-h3">Wiedervorlagen dieses Termins <span class="ts-zahl">${st.wvOffen} offen</span></h3>
       ${wvHtml}`;
