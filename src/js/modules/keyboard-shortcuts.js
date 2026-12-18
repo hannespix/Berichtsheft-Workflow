@@ -164,7 +164,7 @@ document.addEventListener('keydown', (e) => {
   // / = Azubi-Suche der Durchsicht (Einzelansicht und Übersicht)
   if (e.key === '/' && !e.ctrlKey && !e.altKey && !e.metaKey && e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA' && e.target.tagName !== 'SELECT') {
     // Einzelansicht: Azubi-Suche im Kopf · Übersicht der Durchsicht: Suchfeld der Liste
-    const searchInput = [document.getElementById('kontrolleSearch'), document.getElementById('uebSuche')].find(el => el && el.offsetParent !== null);
+    const searchInput = [document.getElementById('kontrolleSearch'), document.getElementById('uebSuche'), document.getElementById('wvSuche')].find(el => el && el.offsetParent !== null);
     if (searchInput) {
       e.preventDefault();
       searchInput.focus();

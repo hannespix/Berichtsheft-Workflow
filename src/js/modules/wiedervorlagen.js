@@ -8,8 +8,12 @@ const WiedervorlagenHandler = {
   _soeben: new Set(),
   filter(status, vonHand) {
     if (vonHand) this._soeben.clear();
-    const rows = document.querySelectorAll('#wvTableBody tr');
+    const woerter = this._suchWoerter();
+    const rows = [...document.querySelectorAll('#wvTableBody tr')];
+    const jeGruppe = {};
+    let sichtbar = 0, imFilter = 0;
     rows.forEach(r => {
+      if (!r.dataset || r.dataset.id == null) return;   // Gruppenkopf
       const st = r.dataset.status;
       let show;
       if (status === 'all') show = true;
@@ -20,8 +24,185 @@ const WiedervorlagenHandler = {
       if (eben) show = true;
       const hinweis = r.querySelector('.wv-soeben');
       if (hinweis) hinweis.hidden = !eben;
+      if (show) imFilter++;
+      // Namensfilter: alle Wörter, Reihenfolge egal, Umlaute/ß/Groß-Klein egal
+      if (show && woerter.length) show = App.suchPasst(this._suchHeu[r.dataset.id] || '', woerter);
       r.style.display = show ? '' : 'none';
+      if (show) { sichtbar++; jeGruppe[r.dataset.gruppe] = (jeGruppe[r.dataset.gruppe] || 0) + 1; }
+      else {
+        // Sammelaktionen wirken nur auf angezeigte Zeilen: ausgeblendete verlieren ihr Häkchen
+        const chk = r.querySelector('.chk-wv'); if (chk && chk.checked) chk.checked = false;
+      }
+      if (show || woerter.length || r.dataset.marke) this._markiere(r, woerter);
     });
+    // Gruppenköpfe: nur mit sichtbaren Zeilen, Zahl = angezeigte Zeilen
+    rows.forEach(r => {
+      if (!r.dataset || r.dataset.id != null || r.dataset.gruppe == null) return;
+      const n = jeGruppe[r.dataset.gruppe] || 0;
+      r.style.display = n ? '' : 'none';
+      const z = r.querySelector('.ueb-gruppe-zahl'); if (z) z.textContent = String(n);
+    });
+    this._suchStand(woerter, sichtbar, imFilter);
+    try { if (typeof BulkWV !== 'undefined' && document.getElementById('bulkBarWV')) BulkWV.updateBar(); } catch(e) {}
+  },
+
+  // ── Liste: Suchen, Gruppieren, Sortieren (wie die Übersicht der Durchsicht) ──
+  // Gruppe und Sortierung gelten je Person; der Suchbegriff bis zum Verlassen der Ansicht.
+  WV_GRUPPEN: [['keine', 'keine'], ['betrieb', 'Betrieb'], ['azubi', 'Azubi'], ['art', 'Art'], ['status', 'Status'], ['faellig', 'Fälligkeit'], ['termin', 'Durchsicht (Termin)'], ['klasse', 'Klasse'], ['jahrgang', 'Jahrgang']],
+  WV_SORT: [['dringlich', 'Dringlichkeit (Status, Frist)'], ['name', 'Name'], ['betrieb', 'Betrieb'], ['art', 'Art'], ['frist', 'Frist'], ['status', 'Status']],
+  ordnung() {
+    const g = App.uGet('wv_gruppe', 'keine'), so = App.uGet('wv_sort', 'dringlich');
+    return { gruppe: this.WV_GRUPPEN.some(x => x[0] === g) ? g : 'keine', sort: this.WV_SORT.some(x => x[0] === so) ? so : 'dringlich', ab: App.uGet('wv_sort_ab', '0') === '1' };
+  },
+  gruppeSetzen(k) { App.uSet('wv_gruppe', this.WV_GRUPPEN.some(x => x[0] === k) ? k : 'keine'); this._neuZeichnen(); },
+  // umschalten = Klick auf den Spaltenkopf: derselbe Schlüssel kehrt die Richtung um
+  sortSetzen(k, umschalten) {
+    const o = this.ordnung();
+    if (!this.WV_SORT.some(x => x[0] === k)) k = 'dringlich';
+    if (umschalten && o.sort === k) App.uSet('wv_sort_ab', o.ab ? '0' : '1');
+    else { App.uSet('wv_sort', k); if (umschalten) App.uSet('wv_sort_ab', '0'); }
+    this._neuZeichnen();
+  },
+  richtungUmschalten() { App.uSet('wv_sort_ab', this.ordnung().ab ? '0' : '1'); this._neuZeichnen(); },
+  // Neuzeichnen nach Gruppieren/Sortieren: Häkchen und Suchfeld bleiben
+  _neuZeichnen() {
+    try { this._auswahlMerken = typeof BulkWV !== 'undefined' ? BulkWV.getSelected() : null; } catch(e) { this._auswahlMerken = null; }
+    try { Views.wiedervorlagen(); } catch(e) {}
+  },
+  _sortKopf(key, text, o) {
+    const aktiv = o.sort === key;
+    return `<button type="button" class="ueb-sort${aktiv ? ' aktiv' : ''}" onclick="WiedervorlagenHandler.sortSetzen('${key}', true)" title="Nach ${text} sortieren${aktiv ? ' – noch einmal: Richtung umkehren' : ''}" aria-label="Nach ${text} sortieren${aktiv ? (o.ab ? ', absteigend' : ', aufsteigend') : ''}">${text}${aktiv ? (o.ab ? ' ▼' : ' ▲') : ''}</button>`;
+  },
+  _betriebVon(w) { return String(w.ausbildungsstaette || w.b_name || '').trim(); },
+  _klasseVon(w) { return String(w.schulklasse || w.klasse || '').trim(); },
+  // Fälligkeit einer Wiedervorlage: [Rang, Beschriftung]
+  _faellig(w, heute) {
+    if (w.status === 'erledigt') return [6, 'Erledigt'];
+    if (!w.frist_datum) return App.wvFristArt(w) === 'naechste' ? [4, 'Bei der nächsten Durchsicht'] : [5, 'Ohne Termin'];
+    if (w.status === 'ueberfaellig' || w.frist_datum < heute) return [0, 'Überfällig'];
+    const in7 = typeof addDaysStr === 'function' ? addDaysStr(7) : heute, in28 = typeof addDaysStr === 'function' ? addDaysStr(28) : heute;
+    return w.frist_datum <= in7 ? [1, 'In den nächsten 7 Tagen'] : w.frist_datum <= in28 ? [2, 'In den nächsten 4 Wochen'] : [3, 'Später'];
+  },
+  _statusRang(w) { return w.status === 'ueberfaellig' ? 0 : w.status === 'offen' ? 1 : 2; },
+  // Reihenfolge innerhalb der Liste bzw. Gruppe
+  _sortiert(wvs, o) {
+    const de = (a, b) => String(a || '').localeCompare(String(b || ''), 'de', { numeric: true, sensitivity: 'base' });
+    const name = (a, b) => de(a.nachname, b.nachname) || de(a.vorname, b.vorname);
+    const frist = (a, b) => (a.frist_datum ? 0 : 1) - (b.frist_datum ? 0 : 1) || de(a.frist_datum, b.frist_datum);
+    const dringlich = (a, b) => this._statusRang(a) - this._statusRang(b) || frist(a, b) || name(a, b);
+    const cmp = {
+      dringlich,
+      name: (a, b) => name(a, b) || frist(a, b),
+      betrieb: (a, b) => de(this._betriebVon(a), this._betriebVon(b)) || name(a, b),
+      art: (a, b) => de(wvArtLabel(a.art), wvArtLabel(b.art)) || dringlich(a, b),
+      frist: (a, b) => frist(a, b) || name(a, b),
+      status: (a, b) => this._statusRang(a) - this._statusRang(b) || name(a, b),
+    }[o.sort] || dringlich;
+    const liste = wvs.map((w, i) => [w, i]).sort((x, y) => cmp(x[0], y[0]) || x[1] - y[1]).map(x => x[0]);
+    return o.ab ? liste.reverse() : liste;
+  },
+  // Gruppen in Anzeige-Reihenfolge: [{ key, label, zeilen }] – ohne Gruppierung eine Gruppe ohne Kopf (label null)
+  _gruppen(wvs, o) {
+    const sortiert = this._sortiert(wvs, o);
+    if (o.gruppe === 'keine') return [{ key: '', label: null, zeilen: sortiert }];
+    const heute = todayStr();
+    const schule = {};
+    const wert = (w) => {
+      switch (o.gruppe) {
+        case 'betrieb': { const b = this._betriebVon(w); return b ? [b.toLowerCase(), b, 0, b] : ['~', 'Ohne Betrieb', 1, '']; }
+        case 'azubi': { const n = `${w.nachname}, ${w.vorname}`; return ['s' + w.schueler_id, n, 0, n]; }
+        case 'art': { const l = String(wvArtLabel(w.art) || w.art || ''); return [String(w.art || ''), l || 'Ohne Art', 0, l]; }
+        case 'status': return [w.status, w.status === 'ueberfaellig' ? 'Überfällig' : w.status === 'offen' ? 'Offen' : 'Erledigt', this._statusRang(w), ''];
+        case 'faellig': { const f = this._faellig(w, heute); return ['f' + f[0], f[1], f[0], '']; }
+        case 'termin': {
+          if (!w.kontrolltermin_id) return ['~', 'Ohne Durchsicht', 1, ''];
+          if (!(w.kontrolltermin_id in schule)) { let bs = null; try { bs = App.getTerminSchule(w.kontrolltermin_id); } catch(e) {} schule[w.kontrolltermin_id] = bs ? bs.name : ''; }
+          // jüngster Termin zuerst
+          return ['t' + w.kontrolltermin_id, `${formatDate(w.kt_datum || '')}${schule[w.kontrolltermin_id] ? ' · ' + schule[w.kontrolltermin_id] : ''}`, 0, String(99999999 - Number(String(w.kt_datum || '').replace(/-/g, '') || 0)).padStart(8, '0')];
+        }
+        case 'klasse': { const k = this._klasseVon(w); return k ? [k.toLowerCase(), 'Klasse ' + k, 0, k] : ['~', 'Ohne Klasse', 1, '']; }
+        case 'jahrgang': { const j = String(w.jahrgang || '').trim(); return j ? [j.toLowerCase(), j, 0, j] : ['~', 'Ohne Jahrgang', 1, '']; }
+      }
+      return ['', '', 0, ''];
+    };
+    const map = new Map();
+    sortiert.forEach(w => {
+      const [key, label, rang, ordnung] = wert(w);
+      if (!map.has(key)) map.set(key, { key, label, rang, ordnung, zeilen: [] });
+      map.get(key).zeilen.push(w);
+    });
+    return [...map.values()].sort((a, b) => a.rang - b.rang || String(a.ordnung).localeCompare(String(b.ordnung), 'de', { numeric: true, sensitivity: 'base' }));
+  },
+  _gruppenKopf(g) {
+    return `<tr class="ueb-gruppe wv-gruppe" data-gruppe="${esc(g.key)}"><td colspan="7"><label><input type="checkbox" class="wv-gruppe-chk" data-gruppe="${esc(g.key)}" onchange="BulkWV.gruppeWaehlen(this.dataset.gruppe, this.checked)" aria-label="Alle angezeigten Wiedervorlagen der Gruppe ${esc(g.label)} auswählen"> ${esc(g.label)}</label><span class="ueb-gruppe-zahl">${g.zeilen.length}</span></td></tr>`;
+  },
+  // Leiste über der Tabelle: Suchfeld, Gruppieren, Sortieren
+  _leisteHtml(o) {
+    return `<div class="ueb-leiste wv-leiste">
+      <span class="ueb-suche"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input type="text" class="form-control" id="wvSuche" placeholder="Name suchen …  ( / )" autocomplete="off" spellcheck="false" value="${esc(this._suchText || '')}" oninput="WiedervorlagenHandler.suchen(this.value)" onkeydown="WiedervorlagenHandler.suchTaste(event)" aria-label="Wiedervorlagen nach Name, Betrieb oder Klasse filtern" title="Filtert die Liste nach Azubi, Betrieb oder Klasse – mehrere Wörter in beliebiger Reihenfolge, Umlaute und Groß-/Kleinschreibung egal. Esc leert.">
+        <button type="button" class="ueb-suche-x" id="wvSucheLeeren" onclick="WiedervorlagenHandler.sucheLeeren(true)" aria-label="Suche leeren" title="Suche leeren (Esc)" ${this._suchText ? '' : 'hidden'}>✕</button></span>
+      <span class="ueb-suche-stand" id="wvSucheStand" role="status" aria-live="polite"></span>
+      <label>Gruppieren <select class="form-control" id="wvGruppe" onchange="WiedervorlagenHandler.gruppeSetzen(this.value)" aria-label="Wiedervorlagen gruppieren">${this.WV_GRUPPEN.map(([k, l]) => `<option value="${k}"${o.gruppe === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label>Sortieren <select class="form-control" id="wvSort" onchange="WiedervorlagenHandler.sortSetzen(this.value)" aria-label="Wiedervorlagen sortieren">${this.WV_SORT.map(([k, l]) => `<option value="${k}"${o.sort === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <button type="button" class="btn btn-sm btn-secondary" id="wvRichtung" onclick="WiedervorlagenHandler.richtungUmschalten()" title="Reihenfolge umkehren" aria-label="Reihenfolge umkehren, jetzt ${o.ab ? 'absteigend' : 'aufsteigend'}">${o.ab ? '↓ absteigend' : '↑ aufsteigend'}</button>
+    </div>`;
+  },
+  // ── Namensfilter ──
+  _suchText: '',
+  _suchHeu: {},
+  _suchWoerter() { return App.suchWoerter ? App.suchWoerter(this._suchText || '') : []; },
+  // Suchtext einer Zeile: Name, Betrieb, Klasse (beide Normalformen) – genau die
+  // Felder, in denen ein Treffer auch markiert wird. Art und Status haben ihre
+  // eigenen Filter bzw. Gruppen; mit ihnen träfe „er“ fast jede Zeile.
+  _suchHeuVon(w) {
+    return App.suchText(w.nachname, w.vorname, this._betriebVon(w), this._klasseVon(w));
+  },
+  suchen(text) {
+    this._suchText = String(text || '');
+    const x = document.getElementById('wvSucheLeeren'); if (x) x.hidden = !this._suchText;
+    this.filter(document.getElementById('wvFilter')?.value || 'unerledigt');
+  },
+  sucheLeeren(fokus) {
+    const feld = document.getElementById('wvSuche');
+    if (feld) { feld.value = ''; if (fokus) try { feld.focus({ preventScroll: true }); } catch(e) {} }
+    this.suchen('');
+  },
+  // Esc leert, ein zweites Esc verlässt das Feld; Enter öffnet den einzigen Treffer (Details)
+  suchTaste(ev) {
+    if (ev.key === 'Escape') {
+      ev.preventDefault(); ev.stopPropagation();
+      if (this._suchText) this.sucheLeeren(true); else { try { ev.target.blur(); } catch(e) {} }
+    } else if (ev.key === 'Enter') {
+      ev.preventDefault();
+      const sicht = [...document.querySelectorAll('#wvTableBody tr[data-id]')].filter(r => r.style.display !== 'none');
+      if (sicht.length === 1) this.details(Number(sicht[0].dataset.id));
+    }
+  },
+  // Treffer in Name und Betrieb hervorheben (nur neu, wenn sich der Begriff ändert)
+  _markiere(r, woerter) {
+    const marke = woerter.map(p => p[0]).join(' ');
+    if ((r.dataset.marke || '') === marke) return;
+    r.dataset.marke = marke;
+    const mark = (text) => typeof KontrolleHandler !== 'undefined' && KontrolleHandler._uebMarkiere ? KontrolleHandler._uebMarkiere(text, woerter) : esc(text);
+    ['.wv-sn', '.wv-sv', '.wv-sb', '.wv-sk'].forEach(sel => {
+      const el = r.querySelector(sel);
+      if (!el || el.dataset == null || el.dataset.roh == null) return;
+      el.innerHTML = mark(el.dataset.roh);
+    });
+  },
+  _suchStand(woerter, sichtbar, imFilter) {
+    const el = document.getElementById('wvSucheStand');
+    if (!el) return;
+    if (!woerter.length) { el.textContent = ''; el.classList.remove('leer'); return; }
+    el.classList.toggle('leer', !sichtbar);
+    el.textContent = sichtbar ? `${sichtbar} von ${imFilter}` : (imFilter ? 'Kein Treffer' : 'Kein Treffer – im gewählten Status ist nichts');
+    if (!sichtbar && document.getElementById('wvFilter')?.value !== 'all') el.innerHTML = `${esc(el.textContent)} · <a href="#" onclick="event.preventDefault();WiedervorlagenHandler.inAllenSuchen()">in allen suchen</a>`;
+  },
+  // Kein Treffer im gewählten Status: Filter auf „Alle anzeigen“ stellen
+  inAllenSuchen() {
+    const f = document.getElementById('wvFilter'); if (!f) return;
+    f.value = 'all'; this.filter('all', true);
   },
   // Liste und offene Seiten nach einer Statusänderung neu zeichnen; die
   // geänderte Zeile bleibt sichtbar und wird in den Blick geholt

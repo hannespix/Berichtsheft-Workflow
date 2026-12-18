@@ -1,12 +1,48 @@
 const BulkWV = {
   getSelected() { return [...document.querySelectorAll('.chk-wv:checked')].map(c => parseInt(c.value)); },
-  toggleAll(checked) { document.querySelectorAll('.chk-wv').forEach(c => { if (c.closest('tr').style.display !== 'none') c.checked = checked; }); this.updateBar(); },
-  deselectAll() { document.querySelectorAll('.chk-wv').forEach(c => c.checked = false); document.getElementById('chkAllWV').checked = false; this.updateBar(); },
+  // angezeigte Zeilen in Anzeige-Reihenfolge (Filter und Suche blenden per style.display aus)
+  _sichtbar() { return [...document.querySelectorAll('#wvTableBody tr[data-id]')].filter(tr => tr.style.display !== 'none'); },
+  toggleAll(checked) { this._sichtbar().forEach(tr => { const c = tr.querySelector('.chk-wv'); if (c) c.checked = checked; }); this._letzte = null; this.updateBar(); },
+  deselectAll() { document.querySelectorAll('.chk-wv').forEach(c => c.checked = false); this._letzte = null; this.updateBar(); },
+  // Häkchen am Gruppenkopf: alle angezeigten Zeilen der Gruppe
+  gruppeWaehlen(key, an) {
+    this._sichtbar().filter(tr => (tr.dataset.gruppe || '') === String(key || '')).forEach(tr => { const c = tr.querySelector('.chk-wv'); if (c) c.checked = !!an; });
+    this._letzte = null; this.updateBar();
+  },
+  // Umschalt+Klick: Bereich zwischen dem zuletzt angeklickten und diesem Häkchen (nur angezeigte Zeilen)
+  _letzte: null,
+  klick(ev, chk) {
+    const id = parseInt(chk.value);
+    if (ev && ev.shiftKey && this._letzte != null && this._letzte !== id) {
+      const zeilen = this._sichtbar();
+      const a = zeilen.findIndex(tr => Number(tr.dataset.id) === this._letzte), b = zeilen.findIndex(tr => Number(tr.dataset.id) === id);
+      if (a >= 0 && b >= 0) zeilen.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(tr => { const c = tr.querySelector('.chk-wv'); if (c) c.checked = chk.checked; });
+    }
+    this._letzte = id;
+  },
+  // Leiste, Zeilenmarkierung, Kopf- und Gruppen-Häkchen nachführen
   updateBar() {
     const ids = this.getSelected();
     const bar = document.getElementById('bulkBarWV');
-    document.getElementById('bulkCountWV').textContent = ids.length;
-    bar.style.display = ids.length > 0 ? 'flex' : 'none';
+    const zahl = document.getElementById('bulkCountWV');
+    if (zahl) zahl.textContent = ids.length;
+    if (bar) bar.style.display = ids.length > 0 ? 'flex' : 'none';
+    const sicht = this._sichtbar();
+    const an = (tr) => { const c = tr.querySelector('.chk-wv'); return !!(c && c.checked); };
+    document.querySelectorAll('#wvTableBody tr[data-id]').forEach(tr => tr.classList.toggle('wv-gewaehlt', an(tr)));
+    const alle = document.getElementById('chkAllWV');
+    if (alle) { const n = sicht.filter(an).length; alle.checked = n > 0 && n === sicht.length; alle.indeterminate = n > 0 && n < sicht.length; }
+    document.querySelectorAll('.wv-gruppe-chk').forEach(g => {
+      const zeilen = sicht.filter(tr => (tr.dataset.gruppe || '') === (g.dataset.gruppe || ''));
+      const n = zeilen.filter(an).length;
+      g.checked = n > 0 && n === zeilen.length; g.indeterminate = n > 0 && n < zeilen.length;
+    });
+  },
+  // Sammel-Erinnerung je Betrieb – nur für die angehakten (noch offenen) Wiedervorlagen
+  erinnerungSelected() {
+    const ids = this.getSelected();
+    if (!ids.length) return;
+    Workflows.sammelErinnerung(false, ids);
   },
   erledigtSelected() {
     const ids = this.getSelected();
@@ -46,18 +82,27 @@ const BulkWV = {
     const ids = this.getSelected();
     if (!ids.length) return;
     const in2w = addDaysStr(14);
-    App.openModal(`${ids.length} Wiedervorlagen – Frist verlängern`, `
-      <div class="form-group"><label>Neue Frist</label><input type="date" class="form-control" id="mBulkWVFrist" value="${in2w}"></div>
+    App.openModal(`${ids.length} Wiedervorlagen – Frist ändern`, `
+      <div class="form-group"><label for="mBulkWVFrist">Neue Frist</label><input type="date" class="form-control" id="mBulkWVFrist" value="${in2w}"></div>
+      <div style="font-size:12px;color:var(--clr-text-light)">Erledigte Wiedervorlagen der Auswahl bleiben unverändert. „Frist entfernen“ stellt auf „ohne Termin“: die Wiedervorlage bleibt offen, wird aber nicht überfällig.</div>
     `, `<button class="btn btn-secondary" onclick="App.closeModal()">Abbrechen</button>
+        <button class="btn btn-secondary" onclick="BulkWV.doExtendFrist(true)">Frist entfernen</button>
         <button class="btn btn-primary" onclick="BulkWV.doExtendFrist()">Frist setzen (${ids.length})</button>`);
   },
-  doExtendFrist() {
-    const ids = this.getSelected();
-    const frist = document.getElementById('mBulkWVFrist').value;
-    if (!frist) return App.toast('Bitte eine neue Frist angeben', 'warning');
-    ids.forEach(id => App.run("UPDATE wiedervorlagen SET frist_datum=?, status='offen', geaendert_am=datetime('now','localtime') WHERE id=?", [frist, id]));
+  // ohne = true: Frist entfernen (ohne Termin). Erledigte bleiben, wie sie sind –
+  // vorher stellte „Frist verlängern“ auch erledigte wieder auf offen.
+  doExtendFrist(ohne) {
+    const alle = this.getSelected();
+    const frist = ohne ? '' : document.getElementById('mBulkWVFrist').value;
+    if (!ohne && !frist) return App.toast('Bitte eine neue Frist angeben', 'warning');
+    const ph = alle.map(() => '?').join(',');
+    const ids = alle.length ? App.query(`SELECT id FROM wiedervorlagen WHERE id IN (${ph}) AND status!='erledigt'`, alle).map(r => r.id) : [];
+    const status = frist && frist < todayStr() ? 'ueberfaellig' : 'offen';
+    ids.forEach(id => App.run(`UPDATE wiedervorlagen SET frist_datum=?, status='${status}', geaendert_am=datetime('now','localtime') WHERE id=?`, [frist, id]));
     App.closeModal();
-    App.toast(`Frist für ${ids.length} Wiedervorlagen gesetzt`, 'success');
+    const rest = alle.length - ids.length;
+    App.toast(`${ohne ? 'Frist entfernt' : 'Frist gesetzt'} für ${ids.length} Wiedervorlage${ids.length === 1 ? '' : 'n'}${rest ? ` · ${rest} erledigte unverändert` : ''}`, ids.length ? 'success' : 'info');
+    ids.forEach(id => WiedervorlagenHandler._soeben.add(Number(id)));
     Views.wiedervorlagen();
   },
   async deleteSelected() {

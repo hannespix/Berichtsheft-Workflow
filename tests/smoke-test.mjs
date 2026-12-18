@@ -1313,6 +1313,74 @@ console.log('\n══ Durchsicht: Bögen und E-Mails nur für die markierten Azu
   check(errors.length === before, 'Auswahl-E-Mails aus der Durchsicht ohne Konsolenfehler');
 }
 
+console.log('\n══ Wiedervorlagen: Namensfilter, Gruppieren, Sammelleiste ══');
+{
+  const before = errors.length;
+  const lage = () => page.evaluate(() => {
+    const zeilen = [...document.querySelectorAll('#wvTableBody tr[data-id]')];
+    const sicht = zeilen.filter(t => t.offsetParent);
+    return {
+      alle: zeilen.length, sicht: sicht.length, ids: sicht.map(t => t.dataset.id),
+      koepfe: [...document.querySelectorAll('#wvTableBody tr.wv-gruppe')].filter(t => t.offsetParent).map(t => ({ text: t.querySelector('label').textContent.trim(), zahl: parseInt(t.querySelector('.ueb-gruppe-zahl').textContent, 10), key: t.dataset.gruppe })),
+      marken: [...document.querySelectorAll('#wvTableBody mark.ueb-mark')].filter(m => m.offsetParent).map(m => m.textContent),
+      stand: (document.getElementById('wvSucheStand') || {}).textContent || '', fokus: document.activeElement ? document.activeElement.id : '',
+      wert: (document.getElementById('wvSuche') || {}).value, gewaehlt: BulkWV.getSelected().length,
+      leiste: (() => { const b = document.getElementById('bulkBarWV'); return b && getComputedStyle(b).display !== 'none' ? [...b.querySelectorAll('button')].map(x => x.textContent.trim()) : null; })(),
+      gruppe: (document.getElementById('wvGruppe') || {}).value, sort: (document.getElementById('wvSort') || {}).value,
+    };
+  });
+  const vorb = await page.evaluate(async () => {
+    const warte = (ms) => new Promise(r => setTimeout(r, ms));
+    App.uSet('wv_gruppe', 'keine'); App.uSet('wv_sort', 'dringlich'); App.uSet('wv_sort_ab', '0');
+    // mindestens vier offene Wiedervorlagen in zwei Betrieben (nur im Speicher der Demo)
+    const azubis = App.query(`SELECT s.id, s.nachname, s.vorname, s.ausbildungsstaette FROM schueler s WHERE s.aktiv=1 AND COALESCE(s.ausbildungsstaette,'')!='' ${App.jgWhere('s.jahrgang_id').where} ORDER BY s.ausbildungsstaette, s.nachname LIMIT 60`, App.jgWhere('s.jahrgang_id').params);
+    const betriebe = [...new Set(azubis.map(a => a.ausbildungsstaette))].slice(0, 2);
+    const wahl = betriebe.flatMap(b => azubis.filter(a => a.ausbildungsstaette === b).slice(0, 2));
+    wahl.forEach((a, i) => App.run("INSERT INTO wiedervorlagen (schueler_id, art, frist_datum, status) VALUES (?,'post_an_rp',?,'offen')", [a.id, addDaysStr(10 + i)]));
+    App.navigate('wiedervorlagen'); await warte(500);
+    const s = wahl[0];
+    return { n: wahl.length, betriebe, wort: App.suchNorm(s.nachname).slice(0, 4), nachname: s.nachname,
+      erwartet: [...document.querySelectorAll('#wvTableBody tr[data-id]')].filter(t => t.offsetParent && App.suchPasst(WiedervorlagenHandler._suchHeu[t.dataset.id] || '', App.suchWoerter(App.suchNorm(s.nachname).slice(0, 4)))).length };
+  });
+  const a = await lage();
+  check(a.sicht >= vorb.n && a.koepfe.length === 0 && a.gruppe === 'keine' && a.sort === 'dringlich' && a.leiste === null, `Liste mit Leiste: ${a.sicht} Zeilen, keine Gruppen, Sammelleiste noch zu`);
+  // „/“ springt ins Suchfeld, Tippen filtert und markiert
+  await page.evaluate(() => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); });
+  await page.keyboard.press('/'); await page.waitForTimeout(150);
+  const f = await lage();
+  await page.keyboard.type(vorb.wort, { delay: 20 }); await page.waitForTimeout(250);
+  const b = await lage();
+  check(f.fokus === 'wvSuche' && b.sicht === vorb.erwartet && b.sicht >= 1 && b.sicht < a.sicht && b.marken.length >= 1 && new RegExp(`^${b.sicht} von ${a.sicht}$`).test(b.stand), `Taste „/“, „${vorb.wort}“ → ${b.sicht} von ${a.sicht}, Treffer markiert (${b.marken[0]})`);
+  // Gruppieren nach Betrieb: Suchfeld und Begriff bleiben
+  await page.selectOption('#wvGruppe', 'betrieb'); await page.waitForTimeout(350);
+  const c = await lage();
+  check(c.gruppe === 'betrieb' && c.wert === vorb.wort && c.sicht === b.sicht && c.koepfe.length >= 1 && c.koepfe.reduce((n, k) => n + k.zahl, 0) === c.sicht, `Gruppiert nach Betrieb: ${c.koepfe.length} Gruppe(n) mit Treffern, der Suchbegriff bleibt`);
+  await page.evaluate(() => WiedervorlagenHandler.sucheLeeren()); await page.waitForTimeout(250);
+  const d = await lage();
+  check(d.sicht === a.sicht && d.koepfe.length >= 2 && d.koepfe.reduce((n, k) => n + k.zahl, 0) === d.sicht && d.marken.length === 0, `Suche geleert: ${d.koepfe.length} Betriebe, Zahlen der Gruppen = ${d.sicht} Zeilen`);
+  // Häkchen am Gruppenkopf → Sammelleiste; Sortieren behält die Auswahl
+  const erste = d.koepfe[0];
+  await page.locator('#wvTableBody tr.wv-gruppe .wv-gruppe-chk').first().click(); await page.waitForTimeout(200);
+  const e = await lage();
+  check(e.gewaehlt === erste.zahl && e.leiste && ['✓ Als erledigt markieren', '↺ Wieder öffnen', 'Frist ändern', '✉︎ Erinnerung an Betriebe', '⬇ Excel', 'Löschen', 'Auswahl aufheben'].every(t => e.leiste.includes(t)), `Gruppen-Häkchen wählt ${e.gewaehlt} Zeile(n) – Sammelleiste mit allen Aktionen`);
+  await page.locator('.wv-tabelle thead .ueb-sort', { hasText: 'Azubi' }).click(); await page.waitForTimeout(350);
+  const g = await lage();
+  const namen = await page.evaluate(() => { const k = document.querySelector('#wvTableBody tr.wv-gruppe'); const out = []; let n = k.nextElementSibling; while (n && n.dataset.id) { if (n.offsetParent) out.push(n.querySelector('.wv-sn').textContent); n = n.nextElementSibling; } return out; });
+  check(g.sort === 'name' && g.gewaehlt === e.gewaehlt && namen.join('|') === [...namen].sort((x, y) => x.localeCompare(y, 'de', { sensitivity: 'base' })).join('|'), 'Klick auf „Azubi“ sortiert in der Gruppe nach Name, die Auswahl bleibt');
+  // Frist entfernen für die Auswahl
+  const frist = await page.evaluate(async () => {
+    const warte = (ms) => new Promise(r => setTimeout(r, ms));
+    const ids = BulkWV.getSelected();
+    BulkWV.extendFrist(); await warte(250);
+    const knopf = [...document.querySelectorAll('#modalContent button')].find(x => /Frist entfernen/.test(x.textContent));
+    knopf.click(); await warte(400);
+    return { ids, rest: App.query(`SELECT frist_datum, status FROM wiedervorlagen WHERE id IN (${ids.map(() => '?').join(',')}) AND status!='erledigt'`, ids) };
+  });
+  check(frist.rest.length >= 1 && frist.rest.every(r => r.frist_datum === '' && r.status === 'offen'), '„Frist ändern → Frist entfernen“ für die Auswahl: ohne Termin, offen');
+  await page.evaluate(async () => { App.uSet('wv_gruppe', 'keine'); App.uSet('wv_sort', 'dringlich'); App.uSet('wv_sort_ab', '0'); Views.wiedervorlagen(); await new Promise(r => setTimeout(r, 200)); });
+  check(errors.length === before, 'Wiedervorlagen-Liste ohne Konsolenfehler');
+}
+
 if (errors.length) {
   console.log('\n──── Konsolenfehler ────');
   [...new Set(errors)].forEach(e => console.log('  ' + e));
