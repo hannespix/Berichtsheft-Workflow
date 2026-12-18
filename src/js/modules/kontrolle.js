@@ -656,8 +656,30 @@ const KontrolleHandler = {
       <button class="btn btn-sm btn-secondary" onclick="KontrolleHandler.uebOkAuswahl()" title="Ausgewählte anwesende Azubis ohne Ergebnis auf „In Ordnung“ setzen">✓ In Ordnung</button>
       <select id="uebHeftSammel" class="form-control ueb-sl-heft" onchange="KontrolleHandler.uebHeftAuswahl(this.value)" aria-label="Vorlage des Berichtshefts für die ausgewählten Azubis setzen" title="Vorlage des Berichtshefts für alle ausgewählten Azubis eintragen"><option value="">Heft …</option><option value="papier">Papier</option><option value="digital">digital vorgelegt</option><option value="digital_offen">wird digital nachgereicht</option></select>
       <button class="btn btn-sm btn-secondary" onclick="KontrolleHandler.uebTerminZuweisenDialog()" title="Ausgewählte Azubis einem anderen Termin zuweisen – einem bestehenden oder einem neuen (z. B. Nachholtermin, Einzeltermin)">→ Termin zuweisen</button>
+      <button class="btn btn-sm btn-secondary" onclick="KontrolleHandler.uebBoegenAuswahl()" title="Durchsichtsbögen nur der ausgewählten Azubis als PDF">▤ Bögen (PDF)</button>
+      <button class="btn btn-sm btn-secondary" onclick="KontrolleHandler.uebMailAuswahl()" title="E-Mails an die Betriebe der ausgewählten Azubis – Ergebnis und Durchsichtsbogen nur dieser Azubis, als Outlook-Entwurf oder zum Öffnen">✉︎ E-Mail an Betriebe</button>
       <button class="btn btn-sm btn-secondary" onclick="KontrolleHandler.uebExcelAuswahl()" title="Ergebnisliste nur der ausgewählten Azubis als Excel-Datei">⬇ Excel</button>
       <button class="btn btn-sm btn-secondary sl-x" onclick="KontrolleHandler.uebAuswahlLeeren()">Auswahl aufheben</button>`;
+  },
+  // Durchsichtsbögen (ein PDF) nur für die ausgewählten Azubis
+  uebBoegenAuswahl() {
+    const ids = this._uebAuswahlIds();
+    if (!ids.length || !this.currentTerminId) return;
+    if (ids.length === 1) return PDFExport.generateSingle(this.currentTerminId, ids[0]);
+    PlanungHandler.exportTerminPDF(this.currentTerminId, ids);
+  },
+  // E-Mails an die Betriebe nur für die ausgewählten Azubis – dieselbe
+  // Arbeitsliste wie in der Nachbereitung, auf die Auswahl beschränkt
+  uebMailAuswahl() {
+    const ids = this._uebAuswahlIds();
+    if (!ids.length || !this.currentTerminId) return;
+    this.betriebMailFuer(ids);
+  },
+  // Einstieg für Übersicht (Auswahl) und Einzelansicht (ein Azubi)
+  betriebMailFuer(ids) {
+    const liste = (ids || []).map(Number).filter(Boolean);
+    if (!liste.length || !this.currentTerminId || typeof Workflows === 'undefined') return;
+    Workflows.emailBetriebIndividuell(this.currentTerminId, { nurIds: liste });
   },
   // Ergebnisliste (Excel) nur für die ausgewählten Azubis – der ganze Termin steht im Menü „Termin“
   uebExcelAuswahl() {
@@ -2769,6 +2791,7 @@ const KontrolleHandler = {
             ...this.WEITER_MODI.map(([k, l]) => ({ label: `${this.weiterModus() === k ? '◉' : '○'} ${l}`, onclick: `KontrolleHandler.weiterModusSetzen('${k}');KontrolleHandler.renderSchueler()` })),
             { trenner: true },
             { label: '▤ Durchsichtsbogen dieses Azubis (PDF)', onclick: `PDFExport.generateSingle(${this.currentTerminId},${s.id})` },
+            { label: '✉︎ E-Mail an den Betrieb (mit Bogen)', onclick: `KontrolleHandler.betriebMailFuer([${s.id}])`, title: 'Ergebnis und Durchsichtsbogen nur dieses Azubis an den Betrieb – als Outlook-Entwurf mit Anhang oder zum Öffnen. Die Nachbereitung des ganzen Termins bleibt davon unberührt.' },
             { label: `▤ Alle Bögen dieses Termins (PDF, ${total})`, onclick: `PlanungHandler.exportTerminPDF(${this.currentTerminId})` },
             { trenner: true },
             { label: 'Freigeben ohne Wechsel', onclick: 'KontrolleHandler.saveAndReleaseExplicit()', title: 'Änderungen sofort auf das Netzlaufwerk schreiben und den Azubi für Kollegen freigeben, ohne weiterzublättern' },
