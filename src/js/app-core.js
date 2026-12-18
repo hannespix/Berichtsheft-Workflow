@@ -11548,6 +11548,21 @@ Mit freundlichen Grüßen
 {rp_adresse}
 
 Anlage: Durchsichtsbogen {azubi}` },
+    wv_erledigt: { titel: 'Wiedervorlage: Bestätigung nach dem Erledigen (mit aktuellem Durchsichtsbogen)',
+      platzhalter: ['anrede','azubi','ergebnis_satz','offen_block','anlage_satz','betreff_stand','pruefer','pruefer_email','rp_adresse'],
+      betreff: 'Berichtsheft von {azubi} – {betreff_stand}',
+      body: `Sehr geehrte Damen und Herren,{anrede}
+
+{ergebnis_satz}
+
+{offen_block}
+
+{anlage_satz}
+
+Mit freundlichen Grüßen
+{pruefer}
+{pruefer_email}
+{rp_adresse}` },
     wv_erinnerung: { titel: 'Wiedervorlage: Erinnerung bei überschrittener Frist',
       platzhalter: ['anrede','azubi','maengel','frist_alt','frist_neu','pruefer','pruefer_email','rp_adresse'],
       betreff: 'Erinnerung: Mängel im Berichtsheft von {azubi} – Frist {frist_alt} überschritten',

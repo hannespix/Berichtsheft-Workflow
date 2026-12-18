@@ -367,8 +367,17 @@ const PDFExport = {
       const zulZeile = !!(ke && (ke.zulassung_ap === 1 || ke.pruefungsausschuss === 1));
       if (zulZeile) leftH += 4 + 3;
       // WV section
-      const wv = ke ? App.query('SELECT * FROM wiedervorlagen WHERE kontrollergebnis_id=?', [ke.id]) : [];
+      // Nur eine OFFENE Wiedervorlage gehört auf den Bogen. Vorher stand die
+      // erste Wiedervorlage des Ergebnisses dort, gleich in welchem Stand –
+      // „Wiedervorlage bis …“ blieb nach dem Erledigen stehen (Feldfall: Heft
+      // nachträglich durchgesehen, Wiedervorlage erledigt, Bogen an den Betrieb).
+      const wvAlle = ke ? App.query('SELECT * FROM wiedervorlagen WHERE kontrollergebnis_id=? ORDER BY id DESC', [ke.id]) : [];
+      const wv = wvAlle.filter(w => w.status !== 'erledigt').slice(0, 1);
       const wvArt = wv.length ? wv[0].art : '';
+      // Erledigt, das Ergebnis lautet aber weiter auf Mängel (Nachweis ohne neues
+      // Ergebnis): eine grüne Zeile, damit der Bogen nicht wie offen aussieht
+      const wvErledigt = PDFExport.erledigtZeile(ke, wvAlle);
+      if (wvErledigt) leftH += 5;
       if (wv.length) {
         leftH += 5; // WV date line
         leftH += 4; // Art label
@@ -450,7 +459,15 @@ const PDFExport = {
         doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(80, 80, 80);
       }
 
-      // Wiedervorlage
+      // Wiedervorlage erledigt (Ergebnis weiter mit Mängeln)
+      if (wvErledigt) {
+        curY += 5;
+        doc.setFont('helvetica', 'bold'); doc.setFontSize(8);
+        doc.setTextColor(...COL_GREEN);
+        doc.text(wvErledigt, LM + 3, curY);
+        doc.setFont('helvetica', 'normal'); doc.setFontSize(7.5); doc.setTextColor(80, 80, 80);
+      }
+      // Wiedervorlage (nur offen)
       if (wv.length) {
         curY += 5;
         doc.setFont('helvetica', 'bold'); doc.setFontSize(8);
@@ -546,7 +563,7 @@ const PDFExport = {
     const dateStr = termin.geplant_datum.replace(/-/g,'');
     // Ein Azubi: Ergebnis gleich hinter dem Präfix („OK“ / „Maengel“), damit es
     // in jeder Anhangsliste sichtbar bleibt, auch wenn das Programm den Namen kürzt
-    const status = schuelerList.length === 1 ? this.bogenStatus(App.query('SELECT ergebnis FROM kontrollergebnisse WHERE kontrolltermin_id=? AND schueler_id=?', [terminId, schuelerList[0].id])[0]) : '';
+    const status = schuelerList.length === 1 ? this.bogenStatusFuer(App.query('SELECT id, ergebnis FROM kontrollergebnisse WHERE kontrolltermin_id=? AND schueler_id=?', [terminId, schuelerList[0].id])[0]) : '';
     const fname = schuelerList.length === 1
       ? `BH-Durchsicht_${status ? status + '_' : ''}${schuelerList[0].nachname}_${schuelerList[0].vorname}_${termin.schule}_${termin.klassenbezeichnung}_${dateStr}.pdf`
       : `BH-Durchsicht_${termin.schule}_${termin.klassenbezeichnung}_${schuelerList.length}Schueler_${dateStr}.pdf`;
@@ -566,6 +583,16 @@ const PDFExport = {
     termin.schule = ortBs ? ortBs.name : (klassen.length ? klassen[0].schule : 'Einsendung');
     return termin;
   },
+  // Zeile für den Bogen, wenn die Wiedervorlage erledigt ist, das Ergebnis aber
+  // weiter auf Mängel lautet – bei „In Ordnung“ und bei offener Wiedervorlage keine
+  erledigtZeile(ke, wvAlle) {
+    if (!ke || !ke.ergebnis || ke.ergebnis === 'in_ordnung') return '';
+    const liste = wvAlle || [];
+    if (!liste.length || liste.some(w => w.status !== 'erledigt')) return '';
+    const w = liste[0];
+    const auto = /^Automatisch erledigt/.test(w.erledigt_bemerkung || '');
+    return `Erledigt${w.erledigt_datum ? ' am ' + formatDate(w.erledigt_datum) : ''} – ${auto ? 'bei erneuter Durchsicht in Ordnung' : 'Nachweis erbracht'}`;
+  },
   // Single export for one Schüler
   generateSingle(terminId, schuelerId) {
     const termin = this._terminFuerBogen(terminId);
@@ -575,6 +602,14 @@ const PDFExport = {
     this.generateBatch(d=>d, termin, terminId, [s]);
   },
   // Ergebnis im Dateinamen: „OK“ (in Ordnung), „Maengel“ (jedes andere Ergebnis), '' (noch keins)
+  // Status im Dateinamen mit Blick auf die Wiedervorlage: Mängel, deren
+  // Wiedervorlage erledigt ist, heißen „Erledigt“ – der Betrieb bekommt den
+  // korrigierten Bogen nicht unter dem Namen „Maengel“
+  bogenStatusFuer(ke) {
+    const status = this.bogenStatus(ke);
+    if (status !== 'Maengel' || !ke || !ke.id) return status;
+    try { return this.erledigtZeile(ke, App.query('SELECT status, erledigt_datum, erledigt_bemerkung FROM wiedervorlagen WHERE kontrollergebnis_id=? ORDER BY id DESC', [ke.id])) ? 'Erledigt' : status; } catch(e) { return status; }
+  },
   bogenStatus(ke) {
     const e = ke && ke.ergebnis;
     return !e ? '' : e === 'in_ordnung' ? 'OK' : 'Maengel';

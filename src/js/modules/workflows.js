@@ -363,6 +363,8 @@ const Workflows = {
     const art = String(w?.art || '');
     // Beratungsgespräch (§ 76 BBiG): Einladung statt Mahnung – auch überfällig
     if (art === 'beratung_betrieb') return 'beratung_betrieb';
+    // Erledigt: Bestätigung mit dem aktuellen Bogen – keine Mahnung mehr
+    if (w && w.status === 'erledigt') return 'wv_erledigt';
     if (ueberfaellig) return 'wv_erinnerung';
     if (art === 'digital_nachreichen') return 'digital_nachreichen';
     return art.startsWith('nachholung') ? 'nachholung' : 'wv_mahnung';
@@ -371,6 +373,13 @@ const Workflows = {
   // Mahnstufe (1 = Mitteilung, danach je Erinnerung +1) und Notiz
   versandVermerken(wvId, art, typ, zusatz) {
     if (!wvId) return;
+    // Bestätigung nach dem Erledigen: nur eine Notiz im Verlauf – Versanddatum
+    // und Mahnstufe gehören zu den Aufforderungen davor
+    if (typ === 'wv_erledigt') {
+      App.run("INSERT INTO wiedervorlage_notizen (wiedervorlage_id, notiz, erstellt_von) VALUES (?,?,?)",
+        [wvId, `Bestätigung nach Erledigung per ${art === 'email' ? 'E-Mail' : (art || 'Brief')} an den Betrieb${zusatz ? ', ' + zusatz : ''}`, (typeof KontrolleHandler !== 'undefined' && KontrolleHandler.activePruefer) || App.currentUser || '']);
+      return;
+    }
     const erinnerung = typ === 'wv_erinnerung';
     // Absolut schreiben statt „+1“: eine geloggte Op kann doppelt eingespielt
     // werden (Nachladen, Absturzpuffer) – relativ hieße Mahnstufe +2
@@ -459,12 +468,18 @@ const Workflows = {
     const lehrjahr = this._ljText(a);
     const fehltage = (() => { if (!ke) return '0'; try { return String(App.fehltageGesamtKE ? App.fehltageGesamtKE(ke).gesamt : (ke.fehltage_gesamt || 0)); } catch(e) { return String(ke.fehltage_gesamt || 0); } })();
     if (!ke) return { name, lehrjahr, art: 'offen', status: 'Offen', detail: 'nicht bewertet', ergebnis: 'nicht bewertet', frist: '–', fehltage, nachzuholen: [], bemerkung: [] };
-    const wv = App.query("SELECT art, frist_datum, status FROM wiedervorlagen WHERE kontrollergebnis_id=? ORDER BY id DESC LIMIT 1", [ke.id])[0];
+    // Nur eine OFFENE Wiedervorlage hat noch eine Frist; ist sie erledigt, steht
+    // „erledigt“ da (vorher blieb das alte Datum unter „Nachweis bis“ stehen)
+    const wvLetzte = App.query("SELECT art, frist_datum, status, erledigt_datum FROM wiedervorlagen WHERE kontrollergebnis_id=? ORDER BY id DESC LIMIT 1", [ke.id])[0];
+    const wvErledigt = !!(wvLetzte && wvLetzte.status === 'erledigt');
+    const wv = wvErledigt ? null : wvLetzte;
+    const erledigtText = wvErledigt ? 'erledigt' + (wvLetzte.erledigt_datum ? ' ' + formatDate(wvLetzte.erledigt_datum) : '') : '';
     const digital = this._digitalOffen(a), abwesend = !ke.ergebnis && ke.anwesend === 0;
     const ergebnis = ke.ergebnis ? (this._eLbl[ke.ergebnis] || ke.ergebnis) : digital ? 'wird digital nachgereicht' : (abwesend ? 'nicht anwesend – Berichtsheft nachreichen' : 'nicht bewertet');
     let frist = '–';
     // Abwesend: das Datum der Nachholung des Termins (auch wenn die Wiedervorlage noch die alte Frist trägt)
-    if (abwesend && !digital && ke.kontrolltermin_id) frist = this._nachreichFrist('nachholung', [a], ke.kontrolltermin_id);
+    if (wvErledigt && ke.ergebnis !== 'in_ordnung') frist = erledigtText;
+    else if (abwesend && !digital && ke.kontrolltermin_id) frist = this._nachreichFrist('nachholung', [a], ke.kontrolltermin_id);
     else if (wv && wv.frist_datum) frist = formatDate(wv.frist_datum);
     // ohne Datum: „nächste Durchsicht“ bzw. „ohne Termin“ (der Termin ist freiwillig)
     else if (ke.ergebnis && ke.ergebnis !== 'in_ordnung') frist = wv ? App.wvFristText(wv) : 'nächste Durchsicht';
@@ -473,7 +488,7 @@ const Workflows = {
     const art = ke.ergebnis === 'in_ordnung' ? 'ok' : ke.ergebnis ? 'maengel' : 'offen';
     const nachzuholen = this._nachzuholen(a);
     if (digital) nachzuholen.unshift('Berichtsheft digital (als PDF) zur Durchsicht senden.');
-    else if (abwesend) nachzuholen.unshift(this._nachholZeile(ke) + ' – am Kontrolltag nicht anwesend.');
+    else if (abwesend && !wvErledigt) nachzuholen.unshift(this._nachholZeile(ke) + ' – am Kontrolltag nicht anwesend.');
     return { name, lehrjahr, art, status: art === 'ok' ? 'In Ordnung' : art === 'maengel' ? 'Mängel' : 'Offen',
       detail: art === 'ok' ? '' : ergebnis, ergebnis, frist, fehltage, nachzuholen, bemerkung: this._bemerkungFuerBetrieb(ke) };
   },
@@ -1946,7 +1961,7 @@ const Workflows = {
   },
 
   // ── C) E-Mail an Betrieb bei Wiedervorlage (Mängelmitteilung / Erinnerung) ──
-  emailBetriebWV(wvId) {
+  emailBetriebWV(wvId, opts) {
     const w = App.query(`SELECT w.*, s.nachname, s.vorname, s.ausbildungsstaette, s.betrieb_id,
       b.name as b_name, b.email as b_email, b.ansprechpartner as b_ap,
       ke.geaendert_von as ke_pruefer, ke.pruefer as ke_pruefer2, kt.pruefer as kt_pruefer, kt.geplant_datum as kt_datum, kt.id as kt_id
@@ -1977,30 +1992,109 @@ const Workflows = {
     // Nachholungs-WV (am Kontrolltag abwesend) bekommt die Nachhol-Aufforderung,
     // keinen Mängel-Text; Beratungsgespräch (§ 76) die Einladung
     const typ = this._wvVorlageTyp(w, ueberfaellig);
+    // Bogen im Anhang des Entwurfs: die jüngste bewertete Durchsicht (aktueller
+    // Stand) – bei Mängelmitteilung, Erinnerung und der Bestätigung nach dem Erledigen
+    const bogenKe = this.WV_MIT_BOGEN.includes(typ) ? this._wvBogenKe(w) : null;
+    const bogen = bogenKe && bogenKe.ergebnis ? { terminId: bogenKe.kontrolltermin_id, schuelerId: w.schueler_id } : null;
+    const erledigt = typ === 'wv_erledigt';
+    if (erledigt) Object.assign(ctx, this._wvErledigtCtx(w, bogenKe, !!bogen));
     const { betreff, body } = this._mailVorlage(typ, ctx);
     const to = App.betriebEmailText(w.betrieb_id || null, w.b_email || '');
     const istBeratung = typ === 'beratung_betrieb';
-    window._pendingEmail = { to, subject: betreff, body, wvId, typ, fristNeu: ueberfaellig && !istBeratung ? fristNeu : null };
-    App.openModal(`✉︎ ${istBeratung ? 'Einladung zum Beratungsgespräch (§ 76 BBiG)' : ueberfaellig ? 'Erinnerung' : typ === 'nachholung' ? 'Nachhol-Aufforderung' : typ === 'digital_nachreichen' ? 'Berichtsheft digital nachreichen' : 'Mängelmitteilung'} an Betrieb (Wiedervorlage)`, `
+    window._pendingEmail = { to, subject: betreff, body, wvId, typ, fristNeu: ueberfaellig && !istBeratung && !erledigt ? fristNeu : null };
+    const auto = !!(opts && opts.auto);
+    App.openModal(`✉︎ ${erledigt ? 'Bestätigung' : istBeratung ? 'Einladung zum Beratungsgespräch (§ 76 BBiG)' : ueberfaellig ? 'Erinnerung' : typ === 'nachholung' ? 'Nachhol-Aufforderung' : typ === 'digital_nachreichen' ? 'Berichtsheft digital nachreichen' : 'Mängelmitteilung'} an Betrieb (Wiedervorlage${erledigt ? ' erledigt' : ''})`, `
       <div style="font-size:13px">
+        ${erledigt ? `<div class="wv-erledigt-hinweis">✓ Wiedervorlage erledigt${w.erledigt_datum ? ' am ' + formatDate(w.erledigt_datum) : ''} – der Betrieb bekommt die Bestätigung${bogen ? ' mit dem aktuellen Durchsichtsbogen' : ''}; von der Wiedervorlage steht nichts mehr darin.</div>` : ''}
         <div><strong>An:</strong> ${to ? esc(to) : '<span style="color:var(--clr-red)">Keine E-Mail hinterlegt!</span>'}</div>
         <div><strong>Betrieb:</strong> ${esc(w.b_name || w.ausbildungsstaette)} · <strong>Azubi:</strong> ${esc(w.nachname)}, ${esc(w.vorname)}</div>
         ${w.versand_datum ? `<div style="font-size:12px;color:var(--clr-text-light)">Bisher: ${w.mahnstufe || 1}× angeschrieben, zuletzt ${formatDate(w.versand_datum)} (${esc(w.versand_art || '')})</div>` : ''}
-        ${ueberfaellig && !istBeratung ? `<div style="margin-top:6px;padding:6px 10px;background:var(--clr-amber-light);border-radius:var(--radius)">Frist ${formatDate(w.frist_datum)} ist überschritten → Erinnerung mit neuer Frist:
+        ${ueberfaellig && !istBeratung && !erledigt ? `<div style="margin-top:6px;padding:6px 10px;background:var(--clr-amber-light);border-radius:var(--radius)">Frist ${formatDate(w.frist_datum)} ist überschritten → Erinnerung mit neuer Frist:
           <input type="date" class="form-control" id="wvFristNeu" value="${fristNeu}" style="display:inline-block;width:150px;padding:2px 6px;margin-left:6px" onchange="Workflows._wvFristNeuGeaendert(this.value)"> (wird in der Wiedervorlage gespeichert)</div>` : ''}
         <div style="margin-top:4px"><strong>Betreff:</strong> <span id="wvMailBetreff">${esc(betreff)}</span></div>
         <hr style="margin:8px 0;border-color:var(--clr-sand)">
         <pre id="wvMailBody" style="white-space:pre-wrap;font-family:inherit;font-size:12px;max-height:220px;overflow-y:auto">${esc(body)}</pre>
       </div>
-      <div style="margin-top:8px;padding:8px;background:var(--clr-warm);border-radius:var(--radius);font-size:12px">
-        <strong>Anlage:</strong> Durchsichtsbogen als PDF erzeugen und der E-Mail anhängen.
-        <button class="btn btn-sm btn-secondary" style="margin-left:8px" onclick="Workflows.generateWVPDF(${wvId})">▤ PDF jetzt erstellen</button>
+      <div id="wvMailAnlage" style="margin-top:8px;padding:8px;background:var(--clr-warm);border-radius:var(--radius);font-size:12px">
+        ${bogen ? `<strong>Anlage:</strong> Der Outlook-Entwurf enthält den aktuellen Durchsichtsbogen als PDF. Bei „In Outlook öffnen“ hängen Sie ihn von Hand an:
+        <button class="btn btn-sm btn-secondary" style="margin-left:8px" onclick="Workflows.generateWVPDF(${wvId})">▤ PDF jetzt erstellen</button>`
+        : this.WV_MIT_BOGEN.includes(typ) ? '<strong>Anlage:</strong> keine – für diesen Azubi gibt es noch keine bewertete Durchsicht.' : '<strong>Anlage:</strong> keine.'}
       </div>
-    `, `<button class="btn btn-secondary" onclick="App.closeModal()">Abbrechen</button>
+      ${auto ? `<label class="wv-mail-auto"><input type="checkbox" id="wvMailNichtMehr" onchange="App.uSet('wv_mail_nach', this.checked ? '0' : '1')"> Dieses Fenster nach dem Erledigen einer Wiedervorlage nicht mehr von selbst öffnen</label>` : ''}
+    `, `<button class="btn btn-secondary" onclick="App.closeModal()">${erledigt ? 'Schließen' : 'Abbrechen'}</button>
         <button class="btn btn-secondary" onclick="navigator.clipboard.writeText('An: '+(window._pendingEmail?.to||'')+'\\nBetreff: '+(window._pendingEmail?.subject||'')+'\\n\\n'+(window._pendingEmail?.body||''));App.toast('In Zwischenablage kopiert','success')">▤ Kopieren</button>
         ${!to && w.betrieb_id ? `<button class="btn btn-secondary" onclick="Workflows._betriebEmailNachtragenWV(${w.betrieb_id}, ${wvId})">✎ E-Mail nachtragen</button>` : ''}
-        <button class="btn btn-primary" onclick="Workflows._wvMailOeffnen()">✉︎ In Outlook öffnen</button>`);
-    this._wvMailCtx = { typ, ctx, wvId };
+        <button class="btn btn-secondary" onclick="Workflows._wvMailOeffnen()" title="Öffnet eine neue E-Mail mit Empfänger, Betreff und Text – ohne Anhang">✉︎ In Outlook öffnen</button>
+        <button class="btn btn-primary" id="wvEntwurfBtn" onclick="Workflows._wvEntwurfLaden()" title="Outlook-Entwurf (.eml)${bogen ? ' mit dem aktuellen Durchsichtsbogen als Anhang' : ''} – Datei doppelklicken, senden">⬇ Outlook-Entwurf${bogen ? ' mit Bogen' : ''}</button>`);
+    this._wvMailCtx = { typ, ctx, wvId, bogen, betrieb: w.b_name || w.ausbildungsstaette || '', azubi: w.nachname };
+  },
+  // Vorlagen zur Wiedervorlage, deren Entwurf den Durchsichtsbogen mitnimmt
+  WV_MIT_BOGEN: ['wv_mahnung', 'wv_erinnerung', 'wv_erledigt'],
+  // Kontrollergebnis, dessen Bogen zu einer Wiedervorlage gehört: die jüngste
+  // BEWERTETE Durchsicht des Azubis (sie zeigt den aktuellen Stand), sonst die
+  // Durchsicht der Wiedervorlage selbst
+  _wvBogenKe(w) {
+    const sel = 'SELECT ke.*, kt.geplant_datum AS kt_datum FROM kontrollergebnisse ke JOIN kontrolltermine kt ON ke.kontrolltermin_id=kt.id';
+    return App.query(`${sel} WHERE ke.schueler_id=? AND COALESCE(ke.ergebnis,'')!='' ORDER BY kt.geplant_datum DESC, ke.id DESC LIMIT 1`, [w.schueler_id])[0]
+      || (w.kontrollergebnis_id ? App.query(`${sel} WHERE ke.id=?`, [w.kontrollergebnis_id])[0] : null) || null;
+  },
+  // Platzhalter der Bestätigung nach erledigter Wiedervorlage: was geprüft wurde
+  // und wie es steht – ohne Frist, ohne das Wort Wiedervorlage
+  _wvErledigtCtx(w, ke, mitBogen) {
+    const s = App.query('SELECT * FROM schueler WHERE id=?', [w.schueler_id])[0] || { id: w.schueler_id, nachname: w.nachname, vorname: w.vorname };
+    const maengel = App.query('SELECT * FROM kw_status WHERE schueler_id=? AND maengel_codes != "" ORDER BY ausbildungsjahr, kalenderwoche', [w.schueler_id]);
+    const nz = this._nachzuholen({ ...s, ke, maengel });
+    const bem = this._bemerkungFuerBetrieb(ke);
+    const lj = this._ljText(s, (ke && ke.kt_datum) || undefined);
+    const name = `${s.vorname} ${s.nachname}${lj ? ' (' + lj + ')' : ''}`;
+    const am = w.erledigt_datum ? ' am ' + formatDate(w.erledigt_datum) : '';
+    const nachgereicht = String(w.art || '').startsWith('nachholung') || w.art === 'digital_nachreichen';
+    const ok = !!(ke && ke.ergebnis === 'in_ordnung');
+    let satz, stand;
+    if (ok) { satz = `das ${nachgereicht ? 'nachgereichte ' : ''}Berichtsheft von ${name} wurde${am} durchgesehen: Es ist ohne Beanstandung.`; stand = 'ohne Beanstandung'; }
+    else if (!nz.length) { satz = `die Nachweise zum Berichtsheft von ${name} sind eingegangen und wurden${am} geprüft. Die beanstandeten Punkte sind erledigt.`; stand = 'Nachweis erbracht'; }
+    else { satz = `das Berichtsheft von ${name} wurde${am} erneut geprüft; die Nachreichung ist damit abgeschlossen.`; stand = 'Nachreichung abgeschlossen'; }
+    const offen = [];
+    if (nz.length) offen.push('Bitte achten Sie bis zur nächsten Durchsicht noch auf Folgendes:\n' + nz.map(z => '  → ' + z).join('\n'));
+    if (bem.length) offen.push(bem.map((z, i) => (i ? '           ' : 'Bemerkung: ') + z).join('\n'));
+    return { ergebnis_satz: satz, offen_block: offen.join('\n\n'), betreff_stand: stand,
+      anlage_satz: mitBogen ? 'Den aktuellen Durchsichtsbogen fügen wir als Anlage bei.' : '' };
+  },
+  // Versand zu einer Wiedervorlage buchen (beide Wege: mailto und Entwurf)
+  _wvVersandBuchen(p, zusatz) {
+    if (p.fristNeu && p.wvId) {
+      App.run("UPDATE wiedervorlagen SET frist_datum=?, status='offen', geaendert_am=datetime('now','localtime') WHERE id=?", [p.fristNeu, p.wvId]);
+    }
+    // Versandnachweis (Datum, Art, Mahnstufe) + Notiz
+    if (p.wvId) this.versandVermerken(p.wvId, 'email', p.typ, [p.fristNeu ? 'neue Frist ' + formatDate(p.fristNeu) : '', zusatz || ''].filter(Boolean).join(', '));
+  },
+  // Outlook-Entwurf (.eml) zur Wiedervorlage – mit dem aktuellen Durchsichtsbogen
+  // als Anhang, wo die Vorlage einen vorsieht. Liefert { eml, anhaenge, name }.
+  _wvEntwurf() {
+    const p = window._pendingEmail || {}, m = this._wvMailCtx || {};
+    if (!p.to) return null;
+    const anhaenge = []; let fehlt = false;
+    if (m.bogen) {
+      try { const b = PDFExport.bogenBytes(m.bogen.terminId, m.bogen.schuelerId); if (b) anhaenge.push(b); else fehlt = true; }
+      catch(e) { console.warn('Bogen für Anhang:', e); fehlt = true; }
+    }
+    const namen = anhaenge.map(b => App.emlAnhangName(b.name));
+    // Die Zeile „Anlage: Durchsichtsbogen …“ der Vorlage weicht der Anlagenliste mit Dateinamen
+    const text = String(p.body || '').replace(/\n+Anlage: Durchsichtsbogen[^\n]*/, '');
+    const eml = App.emlErzeugen({ to: p.to, subject: p.subject, body: text + this._anlagenText(namen), html: this._mailHtml(p.subject, text, '', namen), anhaenge });
+    return { eml, anhaenge, fehlt, name: App.safeFilename(['Betrieb', m.betrieb, m.azubi, todayStr()], 'eml') };
+  },
+  _wvEntwurfLaden() {
+    const p = window._pendingEmail || {};
+    if (!p.to) return App.toast('Keine E-Mail-Adresse – bitte nachtragen oder Text kopieren', 'warning');
+    const e = this._wvEntwurf();
+    if (!e) return;
+    App.downloadBlob(e.eml, e.name, 'message/rfc822');
+    this._wvVersandBuchen(p, 'Entwurf (.eml) erzeugt');
+    App.closeModal();
+    App.toast(`Entwurf${e.anhaenge.length ? ' mit Durchsichtsbogen' : ''} gespeichert – Datei doppelklicken, in Outlook senden`, 'success', 8000);
+    if (e.fehlt) App.toast('Der Durchsichtsbogen ließ sich nicht erzeugen – bitte über „▤ Durchsichtsbogen (PDF)“ von Hand anhängen', 'warning', 12000);
+    if (p.fristNeu) { try { Views.wiedervorlagen(); } catch(err) {} }
   },
   _wvFristNeuGeaendert(datum) {
     const m = this._wvMailCtx; if (!m || !datum) return;
@@ -2013,11 +2107,7 @@ const Workflows = {
   _wvMailOeffnen() {
     const p = window._pendingEmail || {};
     if (!p.to) return App.toast('Keine E-Mail-Adresse – bitte nachtragen oder Text kopieren', 'warning');
-    if (p.fristNeu && p.wvId) {
-      App.run("UPDATE wiedervorlagen SET frist_datum=?, status='offen', geaendert_am=datetime('now','localtime') WHERE id=?", [p.fristNeu, p.wvId]);
-    }
-    // Versandnachweis (Datum, Art, Mahnstufe) + Notiz
-    if (p.wvId) this.versandVermerken(p.wvId, 'email', p.typ, p.fristNeu ? 'neue Frist ' + formatDate(p.fristNeu) : '');
+    this._wvVersandBuchen(p);
     this.openMailto(p.to, p.subject, p.body);
     App.closeModal();
     if (p.fristNeu) { App.toast('Neue Frist gespeichert', 'success'); try { Views.wiedervorlagen(); } catch(e) {} }
@@ -2031,8 +2121,9 @@ const Workflows = {
   generateWVPDF(wvId) {
     const w = App.query('SELECT * FROM wiedervorlagen WHERE id=?', [wvId])[0];
     if (!w) return;
-    const ke = App.query('SELECT ke.*, kt.id as tid FROM kontrollergebnisse ke JOIN kontrolltermine kt ON ke.kontrolltermin_id=kt.id WHERE ke.schueler_id=? ORDER BY kt.geplant_datum DESC LIMIT 1', [w.schueler_id])[0];
-    if (ke) PDFExport.generateSingle(ke.tid, w.schueler_id);
+    // derselbe Bogen wie im Entwurf: die jüngste bewertete Durchsicht
+    const ke = this._wvBogenKe(w);
+    if (ke) PDFExport.generateSingle(ke.kontrolltermin_id, w.schueler_id);
     else App.toast('Kein Kontrollergebnis für PDF gefunden', 'warning');
   },
 

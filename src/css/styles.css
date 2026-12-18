@@ -1961,3 +1961,7 @@ body.dark-mode .hp-code.an { color: #1F1D1B; }
 .ft-we { color: var(--clr-text-light); }
 .ft-zusatz { color: var(--clr-text-light); font-size: 12px; }
 @media print { .kw-cell .kw-ft { display: none; } }
+
+/* Bestätigung nach erledigter Wiedervorlage (Dialog „E-Mail an Betrieb“) */
+.wv-erledigt-hinweis { margin-bottom: 8px; padding: 6px 10px; border-left: 4px solid var(--clr-green); background: var(--clr-green-light); border-radius: var(--radius); font-size: 13px; }
+.wv-mail-auto { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; color: var(--clr-text-light); cursor: pointer; }

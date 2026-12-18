@@ -212,10 +212,22 @@ const WiedervorlagenHandler = {
       <label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;margin-bottom:8px">
         <input type="checkbox" id="mWvBehoben" ${offeneMaengel ? 'checked' : ''} style="accent-color:var(--clr-forest)"> Nachweis erbracht – ${offeneMaengel ? `die <strong>${offeneMaengel}</strong> offenen Mängel im KW-Raster als behoben markieren` : 'keine offenen Mängel im Raster'}
       </label>
+      ${this._mailNachHtml(w)}
     `, '<button class="btn btn-secondary" onclick="App.closeModal()">Abbrechen</button> <button class="btn btn-success" onclick="WiedervorlagenHandler.doErledigen(' + id + ')">Als erledigt markieren</button>');
     setTimeout(() => document.getElementById('mWvBem')?.focus(), 50);
   },
-  // params (optional, für Tests/andere Dialoge): {datum, bem, nachweis, behoben}
+  // Nach dem Erledigen gleich die Bestätigung an den Betrieb vorbereiten (mit
+  // dem aktuellen Durchsichtsbogen). Die Wahl gilt je Person (`wv_mail_nach`,
+  // Vorgabe an) – dieselbe Einstellung steuert das Fenster nach einer
+  // nachträglichen Durchsicht. Nicht beim Beratungsgespräch (§ 76).
+  mailNachErledigen() { return App.uGet('wv_mail_nach', '1') !== '0'; },
+  _mailNachHtml(w) {
+    if (!w || w.art === 'beratung_betrieb') return '';
+    return `<label style="display:flex;align-items:center;gap:6px;font-size:13px;cursor:pointer;margin-bottom:8px">
+        <input type="checkbox" id="mWvMail" ${this.mailNachErledigen() ? 'checked' : ''} style="accent-color:var(--clr-forest)"> Danach die E-Mail an den Betrieb vorbereiten – Bestätigung mit dem aktuellen Durchsichtsbogen
+      </label>`;
+  },
+  // params (optional, für Tests/andere Dialoge): {datum, bem, nachweis, behoben, mail}
   async doErledigen(id, params) {
     const w = App.query('SELECT * FROM wiedervorlagen WHERE id=?', [id])[0];
     if (!w) return App.toast('Wiedervorlage nicht gefunden', 'error');
@@ -224,6 +236,7 @@ const WiedervorlagenHandler = {
       bem: (document.getElementById('mWvBem')?.value || '').trim(),
       nachweis: document.getElementById('mWvNachweis')?.value || '',
       behoben: !!document.getElementById('mWvBehoben')?.checked,
+      mail: (() => { const el = document.getElementById('mWvMail'); if (!el) return false; App.uSet('wv_mail_nach', el.checked ? '1' : '0'); return el.checked; })(),
     };
     const datum = p.datum || todayStr();
     const artLabel = this.NACHWEIS_ARTEN[p.nachweis] || '';
@@ -239,6 +252,8 @@ const WiedervorlagenHandler = {
     try { Views.wiedervorlagen(); } catch(e) {}
     try { const zeile = document.querySelector(`#wvTableBody tr[data-id="${Number(id)}"]`); if (zeile && zeile.scrollIntoView) zeile.scrollIntoView({ block: 'nearest' }); } catch(e) {}
     App.toast(`Wiedervorlage erledigt${behoben ? ` · ${behoben} Woche(n) als behoben markiert` : ''}${dateien ? ` · ${dateien} Datei(en) in der Akte` : ''} – versehentlich? In der Spalte „Status“ auf „Wieder öffnen“ stellen`, 'success', 7000);
+    // Direkt weiter zur Bestätigung an den Betrieb (Bogen im Anhang des Entwurfs)
+    if (p.mail && w.art !== 'beratung_betrieb' && typeof Workflows !== 'undefined') { try { Workflows.emailBetriebWV(id); } catch(e) { console.warn('E-Mail nach dem Erledigen:', e); } }
     return { behoben, dateien, bem };
   },
   // Alle offenen Mängel eines Azubis als behoben protokollieren (Nachweis ohne
@@ -306,7 +321,7 @@ const WiedervorlagenHandler = {
           Zur Kontrolle springen
         </button>` : ''}
         ${w.kontrolltermin_id ? `<button class="btn btn-sm btn-secondary" onclick="PDFExport.generateSingle(${w.kontrolltermin_id},${w.schueler_id})" title="Aktuellen Durchsichtsbogen als PDF">▤ PDF aktuell</button>` : ''}
-        <button class="btn btn-sm btn-secondary" onclick="Workflows.emailBetriebWV(${id})" title="E-Mail an Betrieb senden">✉︎ Betrieb kontaktieren</button>
+        <button class="btn btn-sm btn-secondary" onclick="Workflows.emailBetriebWV(${id})" title="${w.status === 'erledigt' && w.art !== 'beratung_betrieb' ? 'Bestätigung an den Betrieb – Entwurf mit dem aktuellen Durchsichtsbogen' : 'E-Mail an Betrieb senden'}">${w.status === 'erledigt' && w.art !== 'beratung_betrieb' ? '✉︎ Bestätigung an den Betrieb' : '✉︎ Betrieb kontaktieren'}</button>
       </div>
 
       <!-- ── Offene Mängel ── -->
