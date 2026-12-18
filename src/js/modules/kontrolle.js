@@ -3020,16 +3020,34 @@ const KontrolleHandler = {
 
       // Auto-erledige offene Wiedervorlagen wenn "in Ordnung"
       if (value === 'in_ordnung') {
-        const openWVs = App.query("SELECT id FROM wiedervorlagen WHERE schueler_id=? AND status IN ('offen','ueberfaellig')", [s.id]);
+        const openWVs = App.query("SELECT id, kontrollergebnis_id, art FROM wiedervorlagen WHERE schueler_id=? AND status IN ('offen','ueberfaellig')", [s.id]);
         if (openWVs.length) {
           const today = todayStr();
           openWVs.forEach(wv => {
             App.run("UPDATE wiedervorlagen SET status='erledigt', erledigt_datum=?, erledigt_bemerkung='Automatisch erledigt – Berichtsheft bei erneuter Durchsicht in Ordnung' WHERE id=?", [today, wv.id]);
           });
           App.toast(openWVs.length + ' Wiedervorlage' + (openWVs.length > 1 ? 'n' : '') + ' automatisch als erledigt markiert', 'success');
+          this._mailNachNachtrag(keId, openWVs);
         }
       }
     }
+  },
+
+  // Nachträgliche Durchsicht: der Termin ist schon abgeschlossen (die E-Mails
+  // der Nachbereitung sind draußen), jetzt ist das Heft in Ordnung und die
+  // Wiedervorlage dieses Ergebnisses erledigt – die Bestätigung an den Betrieb
+  // (mit dem aktuellen Bogen) wird gleich angeboten. Nicht am Kontrolltag
+  // selbst: dort geht das Ergebnis mit der Nachbereitung hinaus.
+  _mailNachNachtrag(keId, wvs) {
+    try {
+      const wv = (wvs || []).find(w => w.kontrollergebnis_id === keId && w.art !== 'beratung_betrieb');
+      if (!wv || typeof Workflows === 'undefined' || typeof WiedervorlagenHandler === 'undefined') return;
+      if (!(App.dialogeImDom && App.dialogeImDom()) || !WiedervorlagenHandler.mailNachErledigen()) return;
+      const status = App.scalar('SELECT kt.status FROM kontrollergebnisse ke JOIN kontrolltermine kt ON ke.kontrolltermin_id=kt.id WHERE ke.id=?', [keId]);
+      if (status !== 'durchgefuehrt') return;
+      // nach dem Rücksprung in die Übersicht (700 ms), damit das Fenster stehen bleibt
+      setTimeout(() => { try { if (App.scalar('SELECT status FROM wiedervorlagen WHERE id=?', [wv.id]) === 'erledigt') Workflows.emailBetriebWV(wv.id, { auto: true }); } catch(e) {} }, 900);
+    } catch(e) {}
   },
 
   // Set all Pflichtteile to "Ja" with one click

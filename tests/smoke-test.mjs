@@ -1183,6 +1183,59 @@ console.log('\n══ Nachholung: Datum, Form und Ort für die Nachhol-Aufforder
   check(errors.length === before, 'Nachholung und Auswahl der E-Mail-Arten ohne Konsolenfehler');
 }
 
+console.log('\n══ Wiedervorlage erledigt: Bogen ohne Wiedervorlage, Bestätigung an den Betrieb ══');
+{
+  const before = errors.length;
+  const r = await page.evaluate(async () => {
+    const warte = (ms) => new Promise(r => setTimeout(r, ms));
+    const bogenText = (tid, sid) => { const b = PDFExport.bogenBytes(tid, sid); let t = ''; for (let i = 0; i < b.bytes.length; i++) t += String.fromCharCode(b.bytes[i]); return t; };
+    const t = App.query("SELECT id FROM kontrolltermine WHERE status='durchgefuehrt' ORDER BY geplant_datum DESC, id DESC LIMIT 1")[0];
+    if (!t) return null;
+    // ein Azubi des eigenen Amts, dessen Betrieb eine E-Mail-Adresse hat (nur im Speicher der Demo)
+    const a = App.query(`SELECT ke.id, ke.schueler_id FROM kontrollergebnisse ke JOIN schueler s ON s.id=ke.schueler_id JOIN betriebe b ON b.id=s.betrieb_id
+      WHERE ke.kontrolltermin_id=? AND COALESCE(b.email,'')!='' ORDER BY ke.id`, [t.id]).filter(x => !App.istFremdesAmt(App.query('SELECT * FROM schueler WHERE id=?', [x.schueler_id])[0]))[0];
+    if (!a) return null;
+    App.run('DELETE FROM wiedervorlagen WHERE kontrollergebnis_id=?', [a.id]);
+    App.run("UPDATE kontrollergebnisse SET anwesend=1, ergebnis='berichte_bis_termin_email' WHERE id=?", [a.id]);
+    App.run("INSERT INTO wiedervorlagen (kontrollergebnis_id, schueler_id, art, frist_datum, status) VALUES (?,?,'berichte_bis_termin_email','2027-01-11','offen')", [a.id, a.schueler_id]);
+    const wvId = App.scalar('SELECT id FROM wiedervorlagen WHERE kontrollergebnis_id=?', [a.id]);
+    const vorher = bogenText(t.id, a.schueler_id);
+    App.uSet('wv_mail_nach', '1');
+    App.navigate('wiedervorlagen'); await warte(300);
+    // die Liste folgt den globalen Filtern – die Zeile zählt nur, wenn sie vorher da war
+    const zeileVorher = !!document.querySelector(`#wvTableBody tr[data-id="${wvId}"]`);
+    WiedervorlagenHandler.erledigenDirekt(wvId); await warte(250);
+    const haken = !!document.querySelector('#modalContent #mWvMail:checked');
+    await WiedervorlagenHandler.doErledigen(wvId); await warte(500);
+    const nachher = bogenText(t.id, a.schueler_id);
+    const fuss = [...document.querySelectorAll('#modalContent button')].map(b => b.textContent.trim());
+    const e = Workflows._wvEntwurf();
+    const out = {
+      vorherWv: /Wiedervorlage bis 11\.01\.2027/.test(vorher), nachherWv: /Wiedervorlage bis/.test(nachher), nachherErledigt: /Erledigt am \d\d\.\d\d\.\d{4}/.test(nachher),
+      haken, status: App.scalar('SELECT status FROM wiedervorlagen WHERE id=?', [wvId]),
+      dialog: !!document.querySelector('#modalContent .wv-erledigt-hinweis'), typ: (window._pendingEmail || {}).typ,
+      text: (document.getElementById('wvMailBody') || {}).textContent || '', betreff: (document.getElementById('wvMailBetreff') || {}).textContent || '',
+      knopf: fuss.some(x => /Outlook-Entwurf mit Bogen/.test(x)), schliessen: fuss.includes('Schließen'),
+      anhang: e ? e.anhaenge.length : -1, anhangName: e && e.anhaenge[0] ? e.anhaenge[0].name : '', mixed: e ? /multipart\/mixed/.test(e.eml) && /^X-Unsent: 1/.test(e.eml) : false,
+      zeile: !zeileVorher || !!document.querySelector(`#wvTableBody tr[data-id="${wvId}"]`),
+    };
+    App.closeModal(); await warte(300);
+    return out;
+  });
+  if (!r) check(false, 'Kein abgeschlossener Termin mit passendem Azubi in der Demo');
+  else {
+    check(r.vorherWv, 'Offene Wiedervorlage steht auf dem Bogen („Wiedervorlage bis 11.01.2027“)');
+    check(r.haken, 'Dialog „Wiedervorlage erledigen“: „Danach die E-Mail an den Betrieb vorbereiten“ ist angehakt');
+    check(r.status === 'erledigt' && r.dialog && r.typ === 'wv_erledigt', 'Nach dem Erledigen öffnet sich die Bestätigung an den Betrieb');
+    check(!r.nachherWv && r.nachherErledigt, 'Bogen danach: keine „Wiedervorlage bis …“ mehr, stattdessen „Erledigt am …“');
+    check(/Berichtsheft von .+ – (Nachweis erbracht|Nachreichung abgeschlossen)/.test(r.betreff) && !/Wiedervorlage|bis spätestens|11\.01\.2027|\{[a-z_]+\}/.test(r.text), `Text ohne Wiedervorlage und Frist: „${r.betreff}“`);
+    check(r.knopf && r.schliessen, 'Hauptknopf „⬇ Outlook-Entwurf mit Bogen“, daneben „Schließen“');
+    check(r.anhang === 1 && /^BH-Durchsicht_Erledigt_/.test(r.anhangName) && r.mixed, `Entwurf mit dem aktuellen Bogen im Anhang, Dateiname „…Erledigt…“ statt „Maengel“ (${r.anhangName.slice(0, 30)}…)`);
+    check(r.zeile, 'Die erledigte Zeile bleibt in der Liste stehen');
+  }
+  check(errors.length === before, 'Wiedervorlage erledigen und Bestätigung ohne Konsolenfehler');
+}
+
 if (errors.length) {
   console.log('\n──── Konsolenfehler ────');
   [...new Set(errors)].forEach(e => console.log('  ' + e));
