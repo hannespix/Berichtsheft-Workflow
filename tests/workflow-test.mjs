@@ -679,7 +679,7 @@ console.log('\n══ Outlook-Entwürfe (.eml) mit Durchsichtsbögen als ZIP ═
     check(!/Sig Tester/.test(mk.body) && !/Mit freundlichen Grüßen/.test(mk.body), '„Keine Signatur“ bleibt ohne Grußformel und ohne Signatur');
     d.opts.signatur = sigAlt; App.currentUser = ichAlt;
     // Briefe bleiben beim Briefbogen
-    check(/const \{ betreff, body \} = App\.renderVorlage\(typ, this\._antwortCtx\(\{ \.\.\.t\.ctx, anrede: this\._anrede\(g\.ap\)/.test(read('src/js/modules/workflows.js')) && (read('src/js/modules/workflows.js').match(/this\._mailVorlage\(/g) || []).length === 10, 'Alle zehn E-Mail-Wege gehen über _mailVorlage, der Brief nicht');
+    check(/const \{ betreff, body \} = App\.renderVorlage\(typ, this\._antwortCtx\(\{ \.\.\.t\.ctx, anrede: this\._anredeWennAn\(g\.ap\)/.test(read('src/js/modules/workflows.js')) && (read('src/js/modules/workflows.js').match(/this\._mailVorlage\(/g) || []).length === 10, 'Alle zehn E-Mail-Wege gehen über _mailVorlage, der Brief nicht');
     // Vorgabe einmalig, danach gilt der Prüfer-Dialog (auch „leer“)
     db.run("INSERT OR IGNORE INTO pruefer (name) VALUES ('Hannes Pix')");
     db.run("UPDATE pruefer SET signatur='' WHERE name='Hannes Pix'"); db.run("DELETE FROM einstellungen WHERE schluessel='signatur_vorgabe_v1'");
@@ -776,7 +776,7 @@ console.log('\n══ Outlook-Entwürfe (.eml) mit Durchsichtsbögen als ZIP ═
   check(/Mit freundlichen Grüßen\nMuster, Max\nRegierungspräsidium Freiburg\nAbt\. 3$/.test(inhalt.body.trim()), 'Standard-Signatur: angemeldete Person mit RP-Adresse');
   Workflows.betriebMailOption('anrede', true);
   inhalt = Workflows._betriebMailInhalt(0);
-  check(/Sehr geehrte Damen und Herren,\nsehr geehrte\/r Frau Grün,/.test(inhalt.body) && merker.get(App.uKey('mail_anrede')) === '1', 'Anrede an: Ansprechpartner namentlich, Wahl gemerkt');
+  check(/Sehr geehrte Damen und Herren,\nsehr geehrte\/r Frau Grün,/.test(inhalt.body) && merker.get(App.uKey('mail_anrede2')) === '1', 'Anrede an: Ansprechpartner namentlich, Wahl gemerkt');
   Workflows.betriebMailOption('signatur', 'p:Zweit, Zoe');
   inhalt = Workflows._betriebMailInhalt(0);
   check(/Mit freundlichen Grüßen\nZweit, Zoe\n/.test(inhalt.body) && !/Muster, Max/.test(inhalt.body), 'Anderer Prüfer als Signatur');

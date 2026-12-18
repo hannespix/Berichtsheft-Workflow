@@ -51,6 +51,19 @@ const Workflows = {
     };
   },
   _anrede(ap) { return ap ? `\nsehr geehrte/r ${ap},` : ''; },
+  // Namentliche Anrede ist AUS (Dez. 2026, Vorgabe der Sachbearbeitung): der
+  // Import hat als Ansprechpartner meist nur den Vornamen hinterlegt – daraus
+  // wurde „sehr geehrte/r Daniel,“. Sie gilt für ALLE Schreiben an Betriebe
+  // (Arbeitsliste, Wiedervorlage/Bestätigung, Nachholung, Sammel-Erinnerung,
+  // Brief) und kommt nur zurück, wenn jemand das Häkchen in der E-Mail-Liste
+  // bewusst setzt. Neuer Schlüssel: früher gesetzte Häkchen zählen nicht mehr.
+  ANREDE_SCHLUESSEL: 'mail_anrede2',
+  anredeAn() { return App.uGet(this.ANREDE_SCHLUESSEL, '0') === '1'; },
+  // ap = Name oder Betrieb mit b_ap/b_vorname/b_name; nie ein Vorname allein
+  _anredeWennAn(ap) {
+    if (!this.anredeAn()) return '';
+    return this._anrede(ap && typeof ap === 'object' ? this._ansprechperson(ap) : ap);
+  },
   // ── Lehrjahr (Klassenstufe) in Schreiben an Betriebe ──
   // Rückmeldung der Sachbearbeitung: viele Betriebe haben mehrere Azubis in
   // verschiedenen Lehrjahren und wussten nicht, wer an welchem Termin gemeint ist.
@@ -927,7 +940,7 @@ const Workflows = {
   MAIL_SIGNATUR_STANDARD: 'ich',
   _betriebMailOptsLaden() {
     return {
-      anrede: App.uGet('mail_anrede', '0') === '1',
+      anrede: this.anredeAn(),
       signatur: App.uGet('mail_signatur', '') || this.MAIL_SIGNATUR_STANDARD,
       boegen: App.uGet('mail_boegen', '1') !== '0',
       checkliste: App.uGet('mail_checkliste', '1') !== '0',
@@ -937,7 +950,7 @@ const Workflows = {
   },
   betriebMailOption(key, wert) {
     const d = this._individualData; if (!d) return;
-    if (key === 'anrede') { d.opts.anrede = !!wert; App.uSet('mail_anrede', wert ? '1' : '0'); }
+    if (key === 'anrede') { d.opts.anrede = !!wert; App.uSet(this.ANREDE_SCHLUESSEL, wert ? '1' : '0'); }
     else if (key === 'signatur') { d.opts.signatur = String(wert || this.MAIL_SIGNATUR_STANDARD); App.uSet('mail_signatur', d.opts.signatur); }
     else if (key === 'boegen') { d.opts.boegen = !!wert; App.uSet('mail_boegen', wert ? '1' : '0'); }
     else if (key === 'checkliste') { d.opts.checkliste = !!wert; App.uSet('mail_checkliste', wert ? '1' : '0'); }
@@ -976,7 +989,7 @@ const Workflows = {
     const wahl = this._signaturWahl();
     const aktuell = wahl.some(w => w.wert === o.signatur) ? o.signatur : (wahl[0] ? wahl[0].wert : 'keine');
     return `<div style="display:flex;gap:14px;flex-wrap:wrap;align-items:center;padding:8px 10px;margin-bottom:8px;background:var(--clr-warm);border-radius:var(--radius);font-size:12px">
-      <label style="display:flex;align-items:center;gap:5px;cursor:pointer" title="Aus: „Sehr geehrte Damen und Herren“. An: zusätzlich „sehr geehrte/r ‹Ansprechpartner›,“ wenn ein Ansprechpartner hinterlegt ist"><input type="checkbox" ${o.anrede ? 'checked' : ''} onchange="Workflows.betriebMailOption('anrede', this.checked)"> Ansprechpartner namentlich ansprechen</label>
+      <label style="display:flex;align-items:center;gap:5px;cursor:pointer" title="Aus (Vorgabe): „Sehr geehrte Damen und Herren“. An: zusätzlich „sehr geehrte/r ‹Ansprechpartner›,“ – in allen Schreiben an Betriebe, auch zur Wiedervorlage. Vorsicht: Der Import hat als Ansprechpartner oft nur den Vornamen hinterlegt; vor dem Einschalten die Betriebe in den Stammdaten prüfen."><input type="checkbox" id="betriebMailAnrede" ${o.anrede ? 'checked' : ''} onchange="Workflows.betriebMailOption('anrede', this.checked)"> Ansprechpartner namentlich ansprechen</label>
       <label style="display:flex;align-items:center;gap:5px" title="Automatisch: je Betrieb und Azubi die Vorlage nach dem Ergebnis. Oder eine Vorlage für alle E-Mails dieses Termins festlegen – in der Zeile lässt sie sich je Betrieb und je Azubi noch einmal ändern.">Vorlage
         <select class="form-control" id="betriebMailVorlageAlle" style="width:auto;font-size:12px;padding:2px 6px" onchange="Workflows.betriebVorlageAlle(this.value)">
           <option value=""${d.vorlageAlle ? '' : ' selected'}>automatisch nach Ergebnis</option>
@@ -1818,7 +1831,7 @@ const Workflows = {
     // E-Mail (Mängel / Nachholung / ohne Beanstandung) – ein Brief nach der
     // Kontrolle kündigte sonst einen vergangenen Termin an
     const typ = isDone ? this._betriebVorlageTyp(g, true) : 'brief_betrieb';
-    const { betreff, body } = App.renderVorlage(typ, this._antwortCtx({ ...t.ctx, anrede: this._anrede(g.ap),
+    const { betreff, body } = App.renderVorlage(typ, this._antwortCtx({ ...t.ctx, anrede: this._anredeWennAn(g.ap),
       azubi_liste: '  - ' + g.azubis.map(a => this._nameLj(a)).join('\n  - '),
       azubi_block: this._azubiBlock(g.azubis, isDone),
       hinweis: this._betriebHinweis(isDone ? g.azubis : []),
@@ -2034,7 +2047,7 @@ const Workflows = {
   // ── C) E-Mail an Betrieb bei Wiedervorlage (Mängelmitteilung / Erinnerung) ──
   emailBetriebWV(wvId, opts) {
     const w = App.query(`SELECT w.*, s.nachname, s.vorname, s.ausbildungsstaette, s.betrieb_id,
-      b.name as b_name, b.email as b_email, b.ansprechpartner as b_ap,
+      b.name as b_name, b.vorname as b_vorname, b.email as b_email, b.ansprechpartner as b_ap,
       ke.geaendert_von as ke_pruefer, ke.pruefer as ke_pruefer2, kt.pruefer as kt_pruefer, kt.geplant_datum as kt_datum, kt.id as kt_id
       FROM wiedervorlagen w JOIN schueler s ON w.schueler_id=s.id
       LEFT JOIN betriebe b ON s.betrieb_id=b.id
@@ -2055,7 +2068,7 @@ const Workflows = {
     const ktSchule = w.kt_id ? App.getTerminSchule(w.kt_id) : null;
     // Anlass eines Beratungsgesprächs (§ 76) steht als Notiz „Anlass: …“ an der Wiedervorlage
     const anlass = App.query("SELECT notiz FROM wiedervorlage_notizen WHERE wiedervorlage_id=? AND notiz LIKE 'Anlass:%' ORDER BY id DESC LIMIT 1", [wvId]).map(r => r.notiz.replace(/^Anlass:\s*/, ''))[0] || (maengel.length ? maengelText : '  wiederholte Beanstandungen der Berichtsheftführung');
-    const ctx = this._antwortCtx({ ...App.absenderCtx(prueferName), anrede: this._anrede(w.b_ap), azubi, maengel: maengelText,
+    const ctx = this._antwortCtx({ ...App.absenderCtx(prueferName), anrede: this._anredeWennAn({ b_ap: w.b_ap, b_vorname: w.b_vorname, b_name: w.b_name }), azubi, maengel: maengelText,
       frist: App.wvFristSatz(w), frist_alt: App.wvFristSatz(w), frist_neu: formatDate(fristNeu),
       azubi_block: '  - ' + this._nameLj({ ...w, id: w.schueler_id }), azubi_namen: this._nameLj({ ...w, id: w.schueler_id }, null, true),
       betrieb: w.b_name || w.ausbildungsstaette || '', anlass,
@@ -2232,7 +2245,7 @@ const Workflows = {
     const n = this._nachholung; if (!n) return;
     const g = n.betroffen[idx];
     const digital = n.typ === 'digital_nachreichen';
-    const ctx = this._antwortCtx({ ...n.t.ctx, anrede: this._anrede(g.ap), azubi_block: this._azubiBlock(g.azubis, false),
+    const ctx = this._antwortCtx({ ...n.t.ctx, anrede: this._anredeWennAn(g.ap), azubi_block: this._azubiBlock(g.azubis, false),
       azubi_namen: g.azubis.map(a => this._nameLj(a, null, true)).join(' / '),
       ...(digital ? { frist: n.fristTxt } : this._nachholCtx(n.terminId, 'nachholung', g.azubis, 'betrieb')) });
     const { betreff, body } = this._mailVorlage(n.typ || 'nachholung', ctx);
@@ -2245,7 +2258,7 @@ const Workflows = {
     const wahl = Array.isArray(ids) && ids.length ? new Set(ids.map(Number)) : null;
     const heute = todayStr();
     const rows = App.query(`SELECT w.*, s.nachname, s.vorname, s.betrieb_id, s.ausbildungsstaette, s.zustaendiges_amt,
-        b.name AS b_name, b.email AS b_email, b.ansprechpartner AS b_ap
+        b.name AS b_name, b.vorname AS b_vorname, b.email AS b_email, b.ansprechpartner AS b_ap
       FROM wiedervorlagen w JOIN schueler s ON s.id=w.schueler_id LEFT JOIN betriebe b ON b.id=s.betrieb_id
       WHERE w.status IN ('offen','ueberfaellig') ORDER BY b.name, s.nachname`);
     const gruppen = {};
@@ -2255,7 +2268,7 @@ const Workflows = {
       const ueberfaellig = w.status === 'ueberfaellig' || (w.frist_datum && w.frist_datum < heute);
       if (nurUeberfaellig && !ueberfaellig) return;
       const key = w.betrieb_id || ('n:' + (w.ausbildungsstaette || '?'));
-      if (!gruppen[key]) gruppen[key] = { key, betriebId: w.betrieb_id || null, name: w.b_name || w.ausbildungsstaette || '?', email: App.betriebEmailText(w.betrieb_id || null, w.b_email || ''), ap: w.b_ap || '', wvs: [] };
+      if (!gruppen[key]) gruppen[key] = { key, betriebId: w.betrieb_id || null, name: w.b_name || w.ausbildungsstaette || '?', email: App.betriebEmailText(w.betrieb_id || null, w.b_email || ''), ap: this._ansprechperson({ b_ap: w.b_ap, b_vorname: w.b_vorname, b_name: w.b_name }), wvs: [] };
       gruppen[key].wvs.push({ ...w, ueberfaellig });
     });
     return Object.values(gruppen).filter(g => g.wvs.length);
@@ -2281,7 +2294,7 @@ const Workflows = {
     const g = (this._sammel || [])[i];
     if (!g) return;
     const pruefer = (typeof KontrolleHandler !== 'undefined' && KontrolleHandler.activePruefer) || App.currentUser || 'Ausbildungsberater';
-    const ctx = this._antwortCtx({ ...App.absenderCtx(pruefer), anrede: this._anrede(g.ap), azubi_block: this._sammelBlock(g),
+    const ctx = this._antwortCtx({ ...App.absenderCtx(pruefer), anrede: this._anredeWennAn(g.ap), azubi_block: this._sammelBlock(g),
       azubi_namen: g.wvs.map(w => w.nachname + ', ' + w.vorname).filter((v, k, a) => a.indexOf(v) === k).join(' / ') });
     const { betreff, body } = this._mailVorlage('wv_sammel', ctx);
     this.openMailto(g.email, betreff, body);

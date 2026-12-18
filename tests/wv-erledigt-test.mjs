@@ -251,6 +251,28 @@ console.log('══ Erledigen-Dialog: danach die E-Mail ══');
   sandbox.document.getElementById = () => null;
 }
 
+console.log('══ Namentliche Anrede ist aus ══');
+{
+  // Wie aus dem Import: als Ansprechpartner steht nur der Vorname
+  db.run("UPDATE betriebe SET vorname='Daniel', ansprechpartner='Daniel', name='Muster' WHERE id=11");
+  const text = (id) => { Workflows.emailBetriebWV(id); return sandbox._pendingEmail.body; };
+  check(Workflows.anredeAn() === false, 'Vorgabe: keine namentliche Anrede');
+  check(!/sehr geehrte\/r/.test(text(802)) && /^Sehr geehrte Damen und Herren,\n\n/.test(text(802)), 'Bestätigung zur Wiedervorlage: nur „Sehr geehrte Damen und Herren“ – kein „sehr geehrte/r Daniel,“');
+  check(!/sehr geehrte\/r/.test(text(803)), 'Mängelmitteilung zur Wiedervorlage ebenso');
+  let sammel = null; const om = App.openModal; App.openModal = () => {};
+  Workflows.sammelErinnerung(false); const gi = Workflows._sammel.findIndex(g => g.name === 'Muster');
+  App.openModal = om;
+  check(gi >= 0 && Workflows._sammel[gi].ap === 'Daniel Muster', 'Sammel-Erinnerung kennt die Ansprechperson mit vollem Namen (falls die Anrede eingeschaltet wird)');
+  speicher[App.uKey('mail_anrede')] = '1';
+  check(Workflows.anredeAn() === false && !/sehr geehrte\/r/.test(text(802)), 'Ein früher gesetztes Häkchen (alter Schlüssel) zählt nicht mehr');
+  speicher[App.uKey('mail_anrede2')] = '1';
+  check(Workflows.anredeAn() === true && /Sehr geehrte Damen und Herren,\nsehr geehrte\/r Daniel Muster,\n/.test(text(802)) && !/sehr geehrte\/r Daniel,/.test(text(802)), 'Bewusst eingeschaltet: voller Name, nie der Vorname allein');
+  delete speicher[App.uKey('mail_anrede2')]; delete speicher[App.uKey('mail_anrede')];
+  const F = read('src/js/modules/workflows.js');
+  check((F.match(/anrede: this\._anredeWennAn\(/g) || []).length === 4 && (F.match(/this\._anrede\(/g) || []).length === 2 && /anrede: o\.anrede \? this\._anrede\(g\.ap\) : ''/.test(F), 'Alle Schreiben an Betriebe hängen an der einen Option (Wiedervorlage, Nachholung, Sammel-Erinnerung, Brief, Arbeitsliste)');
+  void sammel;
+}
+
 console.log('══ Verdrahtung ══');
 {
   const K = read('src/js/modules/kontrolle.js'), V = read('src/js/modules/views.js'), W = read('src/js/modules/wiedervorlagen.js'), F = read('src/js/modules/workflows.js'), C = read('src/css/styles.css');
