@@ -2235,7 +2235,9 @@ const Workflows = {
   },
 
   // ── D2) Sammel-Erinnerung je Betrieb: alle offenen/überfälligen WV eines Betriebs in EINER Mail ──
-  _sammelGruppen(nurUeberfaellig) {
+  // ids (optional): nur diese Wiedervorlagen (Auswahl in der Liste)
+  _sammelGruppen(nurUeberfaellig, ids) {
+    const wahl = Array.isArray(ids) && ids.length ? new Set(ids.map(Number)) : null;
     const heute = todayStr();
     const rows = App.query(`SELECT w.*, s.nachname, s.vorname, s.betrieb_id, s.ausbildungsstaette, s.zustaendiges_amt,
         b.name AS b_name, b.email AS b_email, b.ansprechpartner AS b_ap
@@ -2243,6 +2245,7 @@ const Workflows = {
       WHERE w.status IN ('offen','ueberfaellig') ORDER BY b.name, s.nachname`);
     const gruppen = {};
     rows.forEach(w => {
+      if (wahl && !wahl.has(Number(w.id))) return;
       if (App.istFremdesAmt(w)) return;
       const ueberfaellig = w.status === 'ueberfaellig' || (w.frist_datum && w.frist_datum < heute);
       if (nurUeberfaellig && !ueberfaellig) return;
@@ -2252,13 +2255,14 @@ const Workflows = {
     });
     return Object.values(gruppen).filter(g => g.wvs.length);
   },
-  sammelErinnerung(nurUeberfaellig) {
-    const gruppen = this._sammelGruppen(!!nurUeberfaellig);
-    if (!gruppen.length) return App.toast('Keine offenen Wiedervorlagen (eigenes Amt)', 'info');
+  sammelErinnerung(nurUeberfaellig, ids) {
+    this._sammelIds = Array.isArray(ids) && ids.length ? ids.map(Number) : null;
+    const gruppen = this._sammelGruppen(!!nurUeberfaellig, this._sammelIds);
+    if (!gruppen.length) return App.toast(this._sammelIds ? 'In der Auswahl ist keine offene Wiedervorlage (eigenes Amt)' : 'Keine offenen Wiedervorlagen (eigenes Amt)', 'info');
     this._sammel = gruppen;
-    App.openModal(`✉︎ Sammel-Erinnerung je Betrieb (${gruppen.length})`, `
+    App.openModal(`✉︎ Sammel-Erinnerung je Betrieb (${gruppen.length})${this._sammelIds ? ' – Auswahl' : ''}`, `
       <div style="font-size:12px;color:var(--clr-text-light);margin-bottom:8px">Je Betrieb EINE E-Mail mit allen offenen Nachweisen (Vorlage „Sammel-Erinnerung"). Jeder Versand wird an den Wiedervorlagen vermerkt (Datum, Mahnstufe).
-        <label style="margin-left:8px;cursor:pointer"><input type="checkbox" ${nurUeberfaellig ? 'checked' : ''} onchange="App.closeModal();Workflows.sammelErinnerung(this.checked)"> nur überfällige</label></div>
+        <label style="margin-left:8px;cursor:pointer"><input type="checkbox" ${nurUeberfaellig ? 'checked' : ''} onchange="App.closeModal();Workflows.sammelErinnerung(this.checked, Workflows._sammelIds)"> nur überfällige</label></div>
       ${gruppen.map((g, i) => `<div style="padding:8px 10px;margin-bottom:6px;background:${g.email ? 'var(--clr-warm)' : 'var(--clr-red-light)'};border-radius:var(--radius);font-size:12px">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><strong>${esc(g.name)}</strong> <span style="color:var(--clr-text-light)">${g.wvs.length} WV${g.wvs.some(w => w.ueberfaellig) ? ' · <span style="color:var(--clr-red)">überfällig</span>' : ''}</span>
           <span style="margin-left:auto">${g.email ? `<button class="btn btn-sm" style="background:var(--clr-forest);color:var(--clr-white);border:none;font-size:12px" onclick="Workflows._sammelMail(${i})">✉︎ Senden</button>` : '<span style="color:var(--clr-red)">Keine E-Mail hinterlegt</span>'}</span></div>

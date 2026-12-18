@@ -203,7 +203,7 @@ console.log('\n══ Durchsicht: Ergebnisliste nur für die Auswahl ══');
 console.log('\n══ Verdrahtung ══');
 {
   for (const [art, src, name] of [['jahrgaenge', ST, 'Jahrgänge'], ['schulen', ST, 'Berufsschulen'], ['klassen', ST, 'Klassen'], ['pruefer', ST, 'Prüfer'], ['betriebe', ST, 'Betriebe'], ['termine', V, 'Termine'], ['wiedervorlagen', V, 'Wiedervorlagen']]) {
-    check(new RegExp(`<table class="data-table" data-export="${art}">`).test(src) && typeof TE['_' + art] === 'function' && !!TE.EXPORTE[art], `Tabelle ${name} trägt data-export="${art}" und hat eine Datenquelle`);
+    check(new RegExp(`<table class="data-table[^"]*" data-export="${art}"[^>]*>`).test(src) && typeof TE['_' + art] === 'function' && !!TE.EXPORTE[art], `Tabelle ${name} trägt data-export="${art}" und hat eine Datenquelle`);
   }
   check(/<tr data-id="\$\{r\.id\}">\n          <td><strong>\$\{esc\(r\.bezeichnung\)\}/.test(ST) && /rows\.map\(r => `<tr data-id="\$\{r\.id\}">\n          <td><strong>\$\{esc\(r\.name\)\}<\/strong><\/td>\n          <td>\$\{esc\(r\.email\)\}/.test(ST), 'Zeilen ohne Häkchen (Jahrgänge, Prüfer) tragen ihre Kennung');
   check(/class="chk-betr" value="\$\{b\.id\}" aria-label=/.test(ST) && /id="chkAllBetr" aria-label="Alle angezeigten Betriebe wählen"/.test(ST) && /_betriebeAlle\(an\) \{/.test(ST) && /if \(c && \(!an \|\| r\.style\.display !== 'none'\)\) c\.checked = !!an;/.test(ST), 'Betriebe: Häkchen je Zeile, „alle“ wählt nur die angezeigten');

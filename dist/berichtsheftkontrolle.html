@@ -7688,6 +7688,13 @@ body.dark-mode .hp-code.an { color: #1F1D1B; }
 
 /* E-Mail-Arbeitsliste für eine Auswahl aus der Durchsicht */
 .mail-auswahl-hinweis { margin-bottom: 8px; padding: 6px 10px; border-left: 4px solid var(--clr-text); background: var(--clr-warm); border-radius: var(--radius); font-size: 13px; }
+
+/* Wiedervorlagen-Liste: Suchen, Gruppieren, Sammelleiste (Bausteine der Übersicht der Durchsicht) */
+.wv-leiste { margin-top: 0; }
+.wv-tabelle tr.wv-gewaehlt > td:first-child { box-shadow: inset 4px 0 0 var(--clr-forest); }
+.wv-tabelle .chk-wv, .wv-tabelle #chkAllWV { width: 16px; height: 16px; accent-color: var(--clr-forest); margin: 0; }
+.wv-klasse { font-size: 12px; color: var(--clr-text-light); }
+.sammel-leiste .wv-sl-loeschen { color: var(--clr-red); }
 </style>
 </head>
 <body>
@@ -8295,7 +8302,7 @@ const App = {
   // Programmstand: build.sh setzt hier den Zeitpunkt des Builds ein. Zwei
   // Rechner mit verschiedenen Ständen der HTML-Datei sehen sich sonst nie an –
   // die Kennung steht im Zustandsbild und unter Wartung → Verbindung.
-  BUILD: '2026-12-18 14:40 UTC',
+  BUILD: '2026-12-18 14:56 UTC',
   db: null,
   dbFileHandle: null,
   dbLastModified: null,
@@ -22487,7 +22494,11 @@ const Views = {
     // gilt der Standard, und „eben geändert“ ist vergessen
     const filterAlt = document.getElementById('wvFilter');
     const filterVorher = filterAlt ? filterAlt.value : '';
-    if (!filterAlt) { try { WiedervorlagenHandler._soeben.clear(); } catch(e) {} }
+    // … ebenso der Suchbegriff; nach Gruppieren/Sortieren bleiben Häkchen und Fokus im Suchfeld
+    if (!filterAlt) { try { WiedervorlagenHandler._soeben.clear(); WiedervorlagenHandler._suchText = ''; } catch(e) {} }
+    const sucheAlt = document.getElementById('wvSuche');
+    const sucheFokus = sucheAlt && document.activeElement === sucheAlt ? { a: sucheAlt.selectionStart, e: sucheAlt.selectionEnd } : null;
+    const auswahlVorher = WiedervorlagenHandler._auswahlMerken || null; WiedervorlagenHandler._auswahlMerken = null;
 
     // Update overdue status – must use App.run() so the change is persisted via dirty-tracking
     // Nur schreiben, wenn es etwas zu ändern gibt – sonst hängt jedes Anzeigen der Liste eine Op ans Protokoll
@@ -22495,14 +22506,24 @@ const Views = {
     try { if (App.scalar("SELECT COUNT(*) FROM wiedervorlagen WHERE status='offen' AND frist_datum != '' AND frist_datum < ?", [today])) App.run("UPDATE wiedervorlagen SET status='ueberfaellig' WHERE status='offen' AND frist_datum != '' AND frist_datum < ?", [today]); } catch(e) {}
 
     const jf = App.jgWhere('s.jahrgang_id');
-    const wvs = App.query(`SELECT w.*, s.nachname, s.vorname, s.ausbildungsstaette,
-      ke.ergebnis as ke_ergebnis, ke.kontrolltermin_id, j.bezeichnung as jahrgang
+    const wvs = App.query(`SELECT w.*, s.nachname, s.vorname, s.ausbildungsstaette, s.schulklasse,
+      ke.ergebnis as ke_ergebnis, ke.kontrolltermin_id, j.bezeichnung as jahrgang,
+      b.name AS b_name, k.klassenbezeichnung AS klasse, kt.geplant_datum AS kt_datum
       FROM wiedervorlagen w
       JOIN schueler s ON w.schueler_id=s.id
       LEFT JOIN kontrollergebnisse ke ON w.kontrollergebnis_id=ke.id
+      LEFT JOIN kontrolltermine kt ON ke.kontrolltermin_id=kt.id
+      LEFT JOIN betriebe b ON s.betrieb_id=b.id
+      LEFT JOIN klassen k ON s.klasse_id=k.id
       LEFT JOIN abschlussjahrgaenge j ON s.jahrgang_id=j.id
       WHERE 1=1${jf.where}
       ORDER BY CASE w.status WHEN 'ueberfaellig' THEN 0 WHEN 'offen' THEN 1 ELSE 2 END, CASE WHEN w.frist_datum='' THEN 1 ELSE 0 END, w.frist_datum`, jf.params);
+
+    // Gruppen und Reihenfolge je Person (WiedervorlagenHandler.ordnung); Suchtext je Zeile
+    const ordnung = WiedervorlagenHandler.ordnung();
+    const gruppen = WiedervorlagenHandler._gruppen(wvs, ordnung);
+    WiedervorlagenHandler._suchHeu = {};
+    wvs.forEach(w => { WiedervorlagenHandler._suchHeu[w.id] = WiedervorlagenHandler._suchHeuVon(w); });
 
     const mc = document.getElementById('mainContent');
     mc.innerHTML = `<div class="fade-in">
@@ -22531,25 +22552,15 @@ const Views = {
         </div>
       </div>
       <div class="card">
-        <!-- Bulk Action Bar -->
-        <div id="bulkBarWV" style="display:none;padding:8px 12px;background:var(--clr-forest);color:var(--clr-white);border-radius:var(--radius);margin-bottom:8px;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px">
-          <strong><span id="bulkCountWV">0</span> ausgewählt</strong>
-          <span style="opacity:0.4">│</span>
-          <button class="btn btn-sm" style="background:var(--clr-green);color:white;border:none" onclick="BulkWV.erledigtSelected()">✓ Als erledigt markieren</button>
-          <button class="btn btn-sm" style="background:var(--clr-white);color:var(--clr-text);border:none" onclick="BulkWV.wiederOeffnenSelected()" title="Erledigte Wiedervorlagen der Auswahl wieder auf offen stellen">↺ Wieder öffnen</button>
-          <button class="btn btn-sm" style="background:var(--clr-white);color:var(--clr-text);border:none" onclick="BulkWV.extendFrist()">Frist verlängern</button>
-          <button class="btn btn-sm" style="background:var(--clr-white);color:var(--clr-text);border:none" onclick="TabellenExport.fuer('wiedervorlagen','xlsx')" title="Die angehakten Wiedervorlagen als Excel-Datei">⬇ Excel</button>
-          <button class="btn btn-sm" style="background:var(--clr-red);color:white;border:none" onclick="BulkWV.deleteSelected()">Löschen</button>
-          <span style="margin-left:auto;opacity:0.6;cursor:pointer" onclick="BulkWV.deselectAll()">✕ Abwählen</span>
-        </div>
-        ${wvs.length ? `<table class="data-table" data-export="wiedervorlagen"><thead><tr>
-          <th style="width:30px"><input type="checkbox" id="chkAllWV" onchange="BulkWV.toggleAll(this.checked)"></th>
-          <th>Azubi</th><th>Betrieb</th><th>Art</th><th>Frist</th><th>Status</th><th>Aktionen</th>
+        ${wvs.length ? WiedervorlagenHandler._leisteHtml(ordnung) : ''}
+        ${wvs.length ? `<table class="data-table wv-tabelle" data-export="wiedervorlagen" data-sort-eigen="1"><thead><tr>
+          <th style="width:30px"><input type="checkbox" id="chkAllWV" onchange="BulkWV.toggleAll(this.checked)" aria-label="Alle angezeigten Wiedervorlagen auswählen" title="Alle angezeigten auswählen"></th>
+          <th>${WiedervorlagenHandler._sortKopf('name', 'Azubi', ordnung)}</th><th>${WiedervorlagenHandler._sortKopf('betrieb', 'Betrieb', ordnung)}</th><th>${WiedervorlagenHandler._sortKopf('art', 'Art', ordnung)}</th><th>${WiedervorlagenHandler._sortKopf('frist', 'Frist', ordnung)}</th><th>${WiedervorlagenHandler._sortKopf('status', 'Status', ordnung)}</th><th>Aktionen</th>
         </tr></thead><tbody id="wvTableBody">
-          ${wvs.map(w => `<tr data-id="${w.id}" data-status="${w.status}" data-versand="${w.versand_datum ? 1 : 0}">
-            <td><input type="checkbox" class="chk-wv" value="${w.id}" onchange="BulkWV.updateBar()"></td>
-            <td><strong>${esc(w.nachname)}</strong>, ${esc(w.vorname)}</td>
-            <td>${esc(w.ausbildungsstaette)}</td>
+          ${gruppen.map(g => (g.label == null ? '' : WiedervorlagenHandler._gruppenKopf(g)) + g.zeilen.map(w => `<tr data-id="${w.id}" data-status="${w.status}" data-versand="${w.versand_datum ? 1 : 0}" data-gruppe="${esc(g.key)}">
+            <td><input type="checkbox" class="chk-wv" value="${w.id}" onclick="BulkWV.klick(event, this)" onchange="BulkWV.updateBar()" aria-label="Wiedervorlage von ${esc(w.nachname)}, ${esc(w.vorname)} auswählen"></td>
+            <td><strong><span class="wv-sn" data-roh="${esc(w.nachname)}">${esc(w.nachname)}</span></strong>, <span class="wv-sv" data-roh="${esc(w.vorname)}">${esc(w.vorname)}</span>${WiedervorlagenHandler._klasseVon(w) ? `<div class="wv-klasse">Klasse <span class="wv-sk" data-roh="${esc(WiedervorlagenHandler._klasseVon(w))}">${esc(WiedervorlagenHandler._klasseVon(w))}</span></div>` : ''}</td>
+            <td><span class="wv-sb" data-roh="${esc(w.ausbildungsstaette)}">${esc(w.ausbildungsstaette)}</span></td>
             <td data-sort="${w.art}"><small>${wvArtLabel(w.art)}</small></td>
             <td data-sort="${w.frist_datum || '9999'}">${w.frist_datum ? esc(App.wvFristText(w, true)) : `<span title="${App.wvFristArt(w) === 'naechste' ? 'Nachholung bei der nächsten Durchsicht – ohne festes Datum' : 'Kein Termin eingetragen – die Wiedervorlage bleibt offen, wird aber nicht überfällig'}">${App.wvFristText(w)}</span>`}${w.versand_datum ? `<div style="font-size:12px;color:var(--clr-text-light)" title="Versandnachweis">✉︎ ${formatDate(w.versand_datum)}${(w.mahnstufe || 0) > 1 ? ` · ${w.mahnstufe}. Anschreiben` : ''}</div>` : (w.status !== 'erledigt' ? '<div style="font-size:12px;color:var(--clr-amber)" title="Noch kein Anschreiben vermerkt">ohne Versand</div>' : '')}</td>
             <td data-sort="${w.status}">${WiedervorlagenHandler.statusWahlHtml(w)}</td>
@@ -22569,14 +22580,31 @@ const Views = {
                 ].filter(Boolean), 'Weitere Aktionen', 'klein');
               })()}
             </td>
-          </tr>`).join('')}
+          </tr>`).join('')).join('')}
         </tbody></table>` : '<div class="empty-state"><h3>Keine Wiedervorlagen</h3><p>Wiedervorlagen werden automatisch bei mangelhaften Kontrollergebnissen erstellt.</p></div>'}
+        <!-- Sammelleiste: Aktionen für die angehakten Wiedervorlagen -->
+        <div id="bulkBarWV" class="sammel-leiste" style="display:none">
+          <span class="sl-text"><strong><span id="bulkCountWV">0</span></strong> ausgewählt</span>
+          <button class="btn btn-sm btn-primary" onclick="BulkWV.erledigtSelected()">✓ Als erledigt markieren</button>
+          <button class="btn btn-sm btn-secondary" onclick="BulkWV.wiederOeffnenSelected()" title="Erledigte Wiedervorlagen der Auswahl wieder auf offen stellen">↺ Wieder öffnen</button>
+          <button class="btn btn-sm btn-secondary" onclick="BulkWV.extendFrist()" title="Neue Frist für die Auswahl setzen – oder die Frist entfernen (ohne Termin)">Frist ändern</button>
+          <button class="btn btn-sm btn-secondary" onclick="BulkWV.erinnerungSelected()" title="Je Betrieb eine E-Mail mit den offenen Nachweisen – nur für die angehakten Wiedervorlagen">✉︎ Erinnerung an Betriebe</button>
+          <button class="btn btn-sm btn-secondary" onclick="TabellenExport.fuer('wiedervorlagen','xlsx')" title="Die angehakten Wiedervorlagen als Excel-Datei">⬇ Excel</button>
+          <button class="btn btn-sm btn-secondary wv-sl-loeschen" onclick="BulkWV.deleteSelected()">Löschen</button>
+          <button class="btn btn-sm btn-secondary sl-x" onclick="BulkWV.deselectAll()">Auswahl aufheben</button>
+        </div>
       </div>
     </div>`;
     // Apply initial filter
     const filterNeu = document.getElementById('wvFilter');
     if (filterNeu && filterVorher) filterNeu.value = filterVorher;
+    // Häkchen nach Gruppieren/Sortieren wieder setzen (vor dem Filter – er nimmt sie ausgeblendeten Zeilen)
+    if (auswahlVorher && auswahlVorher.length) {
+      const wahl = new Set(auswahlVorher.map(Number));
+      document.querySelectorAll('.chk-wv').forEach(c => { if (wahl.has(parseInt(c.value))) c.checked = true; });
+    }
     WiedervorlagenHandler.filter(filterNeu?.value || 'unerledigt');
+    if (sucheFokus) { const f = document.getElementById('wvSuche'); if (f) { try { f.focus({ preventScroll: true }); f.setSelectionRange(sucheFokus.a, sucheFokus.e); } catch(e) {} } }
   },
 
   // ════════════════════════════════════════════
@@ -24026,6 +24054,7 @@ const Views = {
             <p>• <strong>Automatische Anlage</strong> – Bei einem Durchsichtsergebnis mit Beanstandung (Ergebnis ≠ „In Ordnung") wird automatisch eine Wiedervorlage mit Fristdatum erzeugt</p>
             <p>• <strong>Manuelle Anlage</strong> – Zusätzliche Wiedervorlagen können je Auszubildendem manuell erstellt werden</p>
             <p>• <strong>Statusverlauf:</strong> Offen → Überfällig (nach Ablauf der Frist) → Erledigt</p>
+            <p>• <strong>Liste der Wiedervorlagen – suchen, gruppieren, mehrere auf einmal:</strong> Über der Tabelle steht ein <strong>Suchfeld</strong> (Taste <kbd>/</kbd>): es filtert nach Azubi, Betrieb oder Klasse – mehrere Wörter in beliebiger Reihenfolge, Umlaute und Groß-/Kleinschreibung egal („weiss“ findet „Weiß“) – und markiert die Treffer. Esc leert; findet sich im gewählten Status nichts, führt „in allen suchen“ weiter. <strong>Gruppieren</strong> nach Betrieb, Azubi, Art, Status, Fälligkeit, Durchsicht (Termin), Klasse oder Jahrgang; <strong>Sortieren</strong> über die Auswahl oder per Klick auf den Spaltenkopf (noch ein Klick kehrt um). Beides merkt sich das Tool je Person. <strong>Mehrere bearbeiten:</strong> Häkchen je Zeile (Umschalt+Klick für einen Bereich), am Gruppenkopf für die ganze Gruppe oder im Tabellenkopf für alle angezeigten – unten erscheint die Leiste mit „Als erledigt markieren“, „Wieder öffnen“, „Frist ändern“ (neue Frist oder Frist entfernen; erledigte bleiben unverändert), „Erinnerung an Betriebe“ (je Betrieb eine E-Mail nur mit den angehakten), Excel und Löschen. Die Aktionen treffen nur angezeigte Zeilen: was Filter oder Suche ausblenden, verliert sein Häkchen.</p>
             <p>• <strong>Bögen und E-Mails direkt aus der Durchsicht:</strong> Sie müssen nicht über die Nachbereitung gehen. <em>Übersicht:</em> Azubis anhaken – in der Leiste unten erzeugt <strong>▤ Bögen (PDF)</strong> die Durchsichtsbögen nur der markierten Azubis, <strong>✉︎ E-Mail an Betriebe</strong> öffnet die Liste der E-Mails nur für sie: je Betrieb eine E-Mail mit Ergebnis und Bögen genau der markierten Azubis (die übrigen Azubis desselben Betriebs kommen nicht vor), als Outlook-Entwurf mit Anhang, als ZIP für alle oder zum Öffnen. <em>Einzelansicht:</em> ⋯ → „✉︎ E-Mail an den Betrieb (mit Bogen)“ für den geöffneten Azubi. Das geht auch, bevor der Termin abgeschlossen ist; Azubis ohne Ergebnis bleiben dann draußen. Der Termin gilt dadurch nicht als nachbereitet – das bleibt der ganzen Liste der Nachbereitung vorbehalten.</p>
             <p>• <strong>Erledigt – und der Betrieb bekommt den aktuellen Bogen:</strong> Der Durchsichtsbogen nennt nur noch eine <em>offene</em> Wiedervorlage. Ist sie erledigt, verschwindet „Wiedervorlage bis …“ vom Bogen; lautet das Ergebnis weiter auf Mängel, steht dort stattdessen grün „Erledigt am … – Nachweis erbracht“. Im Dialog „Wiedervorlage erledigen“ ist das Häkchen <em>Danach die E-Mail an den Betrieb vorbereiten</em> vorgewählt: Nach dem Erledigen öffnet sich die Bestätigung an den Betrieb – ohne Frist und ohne das Wort Wiedervorlage. <strong>⬇ Outlook-Entwurf mit Bogen</strong> speichert einen Entwurf mit dem aktuellen Durchsichtsbogen als Anhang (Datei doppelklicken, senden); „In Outlook öffnen“ bleibt als Weg ohne Anhang. Dasselbe Fenster erscheint, wenn Sie ein Heft <em>nachträglich</em> durchsehen (Termin schon abgeschlossen) und auf „In Ordnung“ stellen. Später erreichen Sie es an der erledigten Wiedervorlage über ⋯ → „✉︎ Bestätigung an den Betrieb“. Den Entwurf mit Bogen gibt es jetzt auch für Mängelmitteilung und Erinnerung. Text: Einstellungen → Kontakt → Vorlagen → „Wiedervorlage: Bestätigung nach dem Erledigen“.</p>
             <p>• <strong>Status ändern / versehentlich erledigt:</strong> Die Spalte „Status“ der Liste ist eine Auswahl. „Erledigt“ öffnet den Nachweis-Dialog; bei einer erledigten Wiedervorlage stellt „Wieder öffnen“ sie zurück (ebenso ⋯ → „↺ Wieder öffnen“, der Knopf im Details-Dialog oder für mehrere die Sammelleiste). Dabei lässt sich die Frist neu setzen – ist sie abgelaufen, steht die Wiedervorlage sonst sofort auf „Überfällig“ – und die beim Erledigen als behoben markierten Wochen werden auf Wunsch wieder als offener Mangel geführt. Erledigungsdatum und -bemerkung bleiben als Notiz im Verlauf. Eine eben geänderte Zeile bleibt in der Liste stehen („eben geändert“), bis Sie den Filter wechseln oder die Ansicht verlassen.</p>
@@ -36899,7 +36928,7 @@ document.addEventListener('keydown', (e) => {
   // / = Azubi-Suche der Durchsicht (Einzelansicht und Übersicht)
   if (e.key === '/' && !e.ctrlKey && !e.altKey && !e.metaKey && e.target.tagName !== 'INPUT' && e.target.tagName !== 'TEXTAREA' && e.target.tagName !== 'SELECT') {
     // Einzelansicht: Azubi-Suche im Kopf · Übersicht der Durchsicht: Suchfeld der Liste
-    const searchInput = [document.getElementById('kontrolleSearch'), document.getElementById('uebSuche')].find(el => el && el.offsetParent !== null);
+    const searchInput = [document.getElementById('kontrolleSearch'), document.getElementById('uebSuche'), document.getElementById('wvSuche')].find(el => el && el.offsetParent !== null);
     if (searchInput) {
       e.preventDefault();
       searchInput.focus();
@@ -37034,13 +37063,49 @@ const BulkSchueler = {
 // ── bulk-wv.js ──
 const BulkWV = {
   getSelected() { return [...document.querySelectorAll('.chk-wv:checked')].map(c => parseInt(c.value)); },
-  toggleAll(checked) { document.querySelectorAll('.chk-wv').forEach(c => { if (c.closest('tr').style.display !== 'none') c.checked = checked; }); this.updateBar(); },
-  deselectAll() { document.querySelectorAll('.chk-wv').forEach(c => c.checked = false); document.getElementById('chkAllWV').checked = false; this.updateBar(); },
+  // angezeigte Zeilen in Anzeige-Reihenfolge (Filter und Suche blenden per style.display aus)
+  _sichtbar() { return [...document.querySelectorAll('#wvTableBody tr[data-id]')].filter(tr => tr.style.display !== 'none'); },
+  toggleAll(checked) { this._sichtbar().forEach(tr => { const c = tr.querySelector('.chk-wv'); if (c) c.checked = checked; }); this._letzte = null; this.updateBar(); },
+  deselectAll() { document.querySelectorAll('.chk-wv').forEach(c => c.checked = false); this._letzte = null; this.updateBar(); },
+  // Häkchen am Gruppenkopf: alle angezeigten Zeilen der Gruppe
+  gruppeWaehlen(key, an) {
+    this._sichtbar().filter(tr => (tr.dataset.gruppe || '') === String(key || '')).forEach(tr => { const c = tr.querySelector('.chk-wv'); if (c) c.checked = !!an; });
+    this._letzte = null; this.updateBar();
+  },
+  // Umschalt+Klick: Bereich zwischen dem zuletzt angeklickten und diesem Häkchen (nur angezeigte Zeilen)
+  _letzte: null,
+  klick(ev, chk) {
+    const id = parseInt(chk.value);
+    if (ev && ev.shiftKey && this._letzte != null && this._letzte !== id) {
+      const zeilen = this._sichtbar();
+      const a = zeilen.findIndex(tr => Number(tr.dataset.id) === this._letzte), b = zeilen.findIndex(tr => Number(tr.dataset.id) === id);
+      if (a >= 0 && b >= 0) zeilen.slice(Math.min(a, b), Math.max(a, b) + 1).forEach(tr => { const c = tr.querySelector('.chk-wv'); if (c) c.checked = chk.checked; });
+    }
+    this._letzte = id;
+  },
+  // Leiste, Zeilenmarkierung, Kopf- und Gruppen-Häkchen nachführen
   updateBar() {
     const ids = this.getSelected();
     const bar = document.getElementById('bulkBarWV');
-    document.getElementById('bulkCountWV').textContent = ids.length;
-    bar.style.display = ids.length > 0 ? 'flex' : 'none';
+    const zahl = document.getElementById('bulkCountWV');
+    if (zahl) zahl.textContent = ids.length;
+    if (bar) bar.style.display = ids.length > 0 ? 'flex' : 'none';
+    const sicht = this._sichtbar();
+    const an = (tr) => { const c = tr.querySelector('.chk-wv'); return !!(c && c.checked); };
+    document.querySelectorAll('#wvTableBody tr[data-id]').forEach(tr => tr.classList.toggle('wv-gewaehlt', an(tr)));
+    const alle = document.getElementById('chkAllWV');
+    if (alle) { const n = sicht.filter(an).length; alle.checked = n > 0 && n === sicht.length; alle.indeterminate = n > 0 && n < sicht.length; }
+    document.querySelectorAll('.wv-gruppe-chk').forEach(g => {
+      const zeilen = sicht.filter(tr => (tr.dataset.gruppe || '') === (g.dataset.gruppe || ''));
+      const n = zeilen.filter(an).length;
+      g.checked = n > 0 && n === zeilen.length; g.indeterminate = n > 0 && n < zeilen.length;
+    });
+  },
+  // Sammel-Erinnerung je Betrieb – nur für die angehakten (noch offenen) Wiedervorlagen
+  erinnerungSelected() {
+    const ids = this.getSelected();
+    if (!ids.length) return;
+    Workflows.sammelErinnerung(false, ids);
   },
   erledigtSelected() {
     const ids = this.getSelected();
@@ -37080,18 +37145,27 @@ const BulkWV = {
     const ids = this.getSelected();
     if (!ids.length) return;
     const in2w = addDaysStr(14);
-    App.openModal(`${ids.length} Wiedervorlagen – Frist verlängern`, `
-      <div class="form-group"><label>Neue Frist</label><input type="date" class="form-control" id="mBulkWVFrist" value="${in2w}"></div>
+    App.openModal(`${ids.length} Wiedervorlagen – Frist ändern`, `
+      <div class="form-group"><label for="mBulkWVFrist">Neue Frist</label><input type="date" class="form-control" id="mBulkWVFrist" value="${in2w}"></div>
+      <div style="font-size:12px;color:var(--clr-text-light)">Erledigte Wiedervorlagen der Auswahl bleiben unverändert. „Frist entfernen“ stellt auf „ohne Termin“: die Wiedervorlage bleibt offen, wird aber nicht überfällig.</div>
     `, `<button class="btn btn-secondary" onclick="App.closeModal()">Abbrechen</button>
+        <button class="btn btn-secondary" onclick="BulkWV.doExtendFrist(true)">Frist entfernen</button>
         <button class="btn btn-primary" onclick="BulkWV.doExtendFrist()">Frist setzen (${ids.length})</button>`);
   },
-  doExtendFrist() {
-    const ids = this.getSelected();
-    const frist = document.getElementById('mBulkWVFrist').value;
-    if (!frist) return App.toast('Bitte eine neue Frist angeben', 'warning');
-    ids.forEach(id => App.run("UPDATE wiedervorlagen SET frist_datum=?, status='offen', geaendert_am=datetime('now','localtime') WHERE id=?", [frist, id]));
+  // ohne = true: Frist entfernen (ohne Termin). Erledigte bleiben, wie sie sind –
+  // vorher stellte „Frist verlängern“ auch erledigte wieder auf offen.
+  doExtendFrist(ohne) {
+    const alle = this.getSelected();
+    const frist = ohne ? '' : document.getElementById('mBulkWVFrist').value;
+    if (!ohne && !frist) return App.toast('Bitte eine neue Frist angeben', 'warning');
+    const ph = alle.map(() => '?').join(',');
+    const ids = alle.length ? App.query(`SELECT id FROM wiedervorlagen WHERE id IN (${ph}) AND status!='erledigt'`, alle).map(r => r.id) : [];
+    const status = frist && frist < todayStr() ? 'ueberfaellig' : 'offen';
+    ids.forEach(id => App.run(`UPDATE wiedervorlagen SET frist_datum=?, status='${status}', geaendert_am=datetime('now','localtime') WHERE id=?`, [frist, id]));
     App.closeModal();
-    App.toast(`Frist für ${ids.length} Wiedervorlagen gesetzt`, 'success');
+    const rest = alle.length - ids.length;
+    App.toast(`${ohne ? 'Frist entfernt' : 'Frist gesetzt'} für ${ids.length} Wiedervorlage${ids.length === 1 ? '' : 'n'}${rest ? ` · ${rest} erledigte unverändert` : ''}`, ids.length ? 'success' : 'info');
+    ids.forEach(id => WiedervorlagenHandler._soeben.add(Number(id)));
     Views.wiedervorlagen();
   },
   async deleteSelected() {
@@ -39345,7 +39419,9 @@ const Workflows = {
   },
 
   // ── D2) Sammel-Erinnerung je Betrieb: alle offenen/überfälligen WV eines Betriebs in EINER Mail ──
-  _sammelGruppen(nurUeberfaellig) {
+  // ids (optional): nur diese Wiedervorlagen (Auswahl in der Liste)
+  _sammelGruppen(nurUeberfaellig, ids) {
+    const wahl = Array.isArray(ids) && ids.length ? new Set(ids.map(Number)) : null;
     const heute = todayStr();
     const rows = App.query(`SELECT w.*, s.nachname, s.vorname, s.betrieb_id, s.ausbildungsstaette, s.zustaendiges_amt,
         b.name AS b_name, b.email AS b_email, b.ansprechpartner AS b_ap
@@ -39353,6 +39429,7 @@ const Workflows = {
       WHERE w.status IN ('offen','ueberfaellig') ORDER BY b.name, s.nachname`);
     const gruppen = {};
     rows.forEach(w => {
+      if (wahl && !wahl.has(Number(w.id))) return;
       if (App.istFremdesAmt(w)) return;
       const ueberfaellig = w.status === 'ueberfaellig' || (w.frist_datum && w.frist_datum < heute);
       if (nurUeberfaellig && !ueberfaellig) return;
@@ -39362,13 +39439,14 @@ const Workflows = {
     });
     return Object.values(gruppen).filter(g => g.wvs.length);
   },
-  sammelErinnerung(nurUeberfaellig) {
-    const gruppen = this._sammelGruppen(!!nurUeberfaellig);
-    if (!gruppen.length) return App.toast('Keine offenen Wiedervorlagen (eigenes Amt)', 'info');
+  sammelErinnerung(nurUeberfaellig, ids) {
+    this._sammelIds = Array.isArray(ids) && ids.length ? ids.map(Number) : null;
+    const gruppen = this._sammelGruppen(!!nurUeberfaellig, this._sammelIds);
+    if (!gruppen.length) return App.toast(this._sammelIds ? 'In der Auswahl ist keine offene Wiedervorlage (eigenes Amt)' : 'Keine offenen Wiedervorlagen (eigenes Amt)', 'info');
     this._sammel = gruppen;
-    App.openModal(`✉︎ Sammel-Erinnerung je Betrieb (${gruppen.length})`, `
+    App.openModal(`✉︎ Sammel-Erinnerung je Betrieb (${gruppen.length})${this._sammelIds ? ' – Auswahl' : ''}`, `
       <div style="font-size:12px;color:var(--clr-text-light);margin-bottom:8px">Je Betrieb EINE E-Mail mit allen offenen Nachweisen (Vorlage „Sammel-Erinnerung"). Jeder Versand wird an den Wiedervorlagen vermerkt (Datum, Mahnstufe).
-        <label style="margin-left:8px;cursor:pointer"><input type="checkbox" ${nurUeberfaellig ? 'checked' : ''} onchange="App.closeModal();Workflows.sammelErinnerung(this.checked)"> nur überfällige</label></div>
+        <label style="margin-left:8px;cursor:pointer"><input type="checkbox" ${nurUeberfaellig ? 'checked' : ''} onchange="App.closeModal();Workflows.sammelErinnerung(this.checked, Workflows._sammelIds)"> nur überfällige</label></div>
       ${gruppen.map((g, i) => `<div style="padding:8px 10px;margin-bottom:6px;background:${g.email ? 'var(--clr-warm)' : 'var(--clr-red-light)'};border-radius:var(--radius);font-size:12px">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap"><strong>${esc(g.name)}</strong> <span style="color:var(--clr-text-light)">${g.wvs.length} WV${g.wvs.some(w => w.ueberfaellig) ? ' · <span style="color:var(--clr-red)">überfällig</span>' : ''}</span>
           <span style="margin-left:auto">${g.email ? `<button class="btn btn-sm" style="background:var(--clr-forest);color:var(--clr-white);border:none;font-size:12px" onclick="Workflows._sammelMail(${i})">✉︎ Senden</button>` : '<span style="color:var(--clr-red)">Keine E-Mail hinterlegt</span>'}</span></div>
@@ -39928,8 +40006,12 @@ const WiedervorlagenHandler = {
   _soeben: new Set(),
   filter(status, vonHand) {
     if (vonHand) this._soeben.clear();
-    const rows = document.querySelectorAll('#wvTableBody tr');
+    const woerter = this._suchWoerter();
+    const rows = [...document.querySelectorAll('#wvTableBody tr')];
+    const jeGruppe = {};
+    let sichtbar = 0, imFilter = 0;
     rows.forEach(r => {
+      if (!r.dataset || r.dataset.id == null) return;   // Gruppenkopf
       const st = r.dataset.status;
       let show;
       if (status === 'all') show = true;
@@ -39940,8 +40022,185 @@ const WiedervorlagenHandler = {
       if (eben) show = true;
       const hinweis = r.querySelector('.wv-soeben');
       if (hinweis) hinweis.hidden = !eben;
+      if (show) imFilter++;
+      // Namensfilter: alle Wörter, Reihenfolge egal, Umlaute/ß/Groß-Klein egal
+      if (show && woerter.length) show = App.suchPasst(this._suchHeu[r.dataset.id] || '', woerter);
       r.style.display = show ? '' : 'none';
+      if (show) { sichtbar++; jeGruppe[r.dataset.gruppe] = (jeGruppe[r.dataset.gruppe] || 0) + 1; }
+      else {
+        // Sammelaktionen wirken nur auf angezeigte Zeilen: ausgeblendete verlieren ihr Häkchen
+        const chk = r.querySelector('.chk-wv'); if (chk && chk.checked) chk.checked = false;
+      }
+      if (show || woerter.length || r.dataset.marke) this._markiere(r, woerter);
     });
+    // Gruppenköpfe: nur mit sichtbaren Zeilen, Zahl = angezeigte Zeilen
+    rows.forEach(r => {
+      if (!r.dataset || r.dataset.id != null || r.dataset.gruppe == null) return;
+      const n = jeGruppe[r.dataset.gruppe] || 0;
+      r.style.display = n ? '' : 'none';
+      const z = r.querySelector('.ueb-gruppe-zahl'); if (z) z.textContent = String(n);
+    });
+    this._suchStand(woerter, sichtbar, imFilter);
+    try { if (typeof BulkWV !== 'undefined' && document.getElementById('bulkBarWV')) BulkWV.updateBar(); } catch(e) {}
+  },
+
+  // ── Liste: Suchen, Gruppieren, Sortieren (wie die Übersicht der Durchsicht) ──
+  // Gruppe und Sortierung gelten je Person; der Suchbegriff bis zum Verlassen der Ansicht.
+  WV_GRUPPEN: [['keine', 'keine'], ['betrieb', 'Betrieb'], ['azubi', 'Azubi'], ['art', 'Art'], ['status', 'Status'], ['faellig', 'Fälligkeit'], ['termin', 'Durchsicht (Termin)'], ['klasse', 'Klasse'], ['jahrgang', 'Jahrgang']],
+  WV_SORT: [['dringlich', 'Dringlichkeit (Status, Frist)'], ['name', 'Name'], ['betrieb', 'Betrieb'], ['art', 'Art'], ['frist', 'Frist'], ['status', 'Status']],
+  ordnung() {
+    const g = App.uGet('wv_gruppe', 'keine'), so = App.uGet('wv_sort', 'dringlich');
+    return { gruppe: this.WV_GRUPPEN.some(x => x[0] === g) ? g : 'keine', sort: this.WV_SORT.some(x => x[0] === so) ? so : 'dringlich', ab: App.uGet('wv_sort_ab', '0') === '1' };
+  },
+  gruppeSetzen(k) { App.uSet('wv_gruppe', this.WV_GRUPPEN.some(x => x[0] === k) ? k : 'keine'); this._neuZeichnen(); },
+  // umschalten = Klick auf den Spaltenkopf: derselbe Schlüssel kehrt die Richtung um
+  sortSetzen(k, umschalten) {
+    const o = this.ordnung();
+    if (!this.WV_SORT.some(x => x[0] === k)) k = 'dringlich';
+    if (umschalten && o.sort === k) App.uSet('wv_sort_ab', o.ab ? '0' : '1');
+    else { App.uSet('wv_sort', k); if (umschalten) App.uSet('wv_sort_ab', '0'); }
+    this._neuZeichnen();
+  },
+  richtungUmschalten() { App.uSet('wv_sort_ab', this.ordnung().ab ? '0' : '1'); this._neuZeichnen(); },
+  // Neuzeichnen nach Gruppieren/Sortieren: Häkchen und Suchfeld bleiben
+  _neuZeichnen() {
+    try { this._auswahlMerken = typeof BulkWV !== 'undefined' ? BulkWV.getSelected() : null; } catch(e) { this._auswahlMerken = null; }
+    try { Views.wiedervorlagen(); } catch(e) {}
+  },
+  _sortKopf(key, text, o) {
+    const aktiv = o.sort === key;
+    return `<button type="button" class="ueb-sort${aktiv ? ' aktiv' : ''}" onclick="WiedervorlagenHandler.sortSetzen('${key}', true)" title="Nach ${text} sortieren${aktiv ? ' – noch einmal: Richtung umkehren' : ''}" aria-label="Nach ${text} sortieren${aktiv ? (o.ab ? ', absteigend' : ', aufsteigend') : ''}">${text}${aktiv ? (o.ab ? ' ▼' : ' ▲') : ''}</button>`;
+  },
+  _betriebVon(w) { return String(w.ausbildungsstaette || w.b_name || '').trim(); },
+  _klasseVon(w) { return String(w.schulklasse || w.klasse || '').trim(); },
+  // Fälligkeit einer Wiedervorlage: [Rang, Beschriftung]
+  _faellig(w, heute) {
+    if (w.status === 'erledigt') return [6, 'Erledigt'];
+    if (!w.frist_datum) return App.wvFristArt(w) === 'naechste' ? [4, 'Bei der nächsten Durchsicht'] : [5, 'Ohne Termin'];
+    if (w.status === 'ueberfaellig' || w.frist_datum < heute) return [0, 'Überfällig'];
+    const in7 = typeof addDaysStr === 'function' ? addDaysStr(7) : heute, in28 = typeof addDaysStr === 'function' ? addDaysStr(28) : heute;
+    return w.frist_datum <= in7 ? [1, 'In den nächsten 7 Tagen'] : w.frist_datum <= in28 ? [2, 'In den nächsten 4 Wochen'] : [3, 'Später'];
+  },
+  _statusRang(w) { return w.status === 'ueberfaellig' ? 0 : w.status === 'offen' ? 1 : 2; },
+  // Reihenfolge innerhalb der Liste bzw. Gruppe
+  _sortiert(wvs, o) {
+    const de = (a, b) => String(a || '').localeCompare(String(b || ''), 'de', { numeric: true, sensitivity: 'base' });
+    const name = (a, b) => de(a.nachname, b.nachname) || de(a.vorname, b.vorname);
+    const frist = (a, b) => (a.frist_datum ? 0 : 1) - (b.frist_datum ? 0 : 1) || de(a.frist_datum, b.frist_datum);
+    const dringlich = (a, b) => this._statusRang(a) - this._statusRang(b) || frist(a, b) || name(a, b);
+    const cmp = {
+      dringlich,
+      name: (a, b) => name(a, b) || frist(a, b),
+      betrieb: (a, b) => de(this._betriebVon(a), this._betriebVon(b)) || name(a, b),
+      art: (a, b) => de(wvArtLabel(a.art), wvArtLabel(b.art)) || dringlich(a, b),
+      frist: (a, b) => frist(a, b) || name(a, b),
+      status: (a, b) => this._statusRang(a) - this._statusRang(b) || name(a, b),
+    }[o.sort] || dringlich;
+    const liste = wvs.map((w, i) => [w, i]).sort((x, y) => cmp(x[0], y[0]) || x[1] - y[1]).map(x => x[0]);
+    return o.ab ? liste.reverse() : liste;
+  },
+  // Gruppen in Anzeige-Reihenfolge: [{ key, label, zeilen }] – ohne Gruppierung eine Gruppe ohne Kopf (label null)
+  _gruppen(wvs, o) {
+    const sortiert = this._sortiert(wvs, o);
+    if (o.gruppe === 'keine') return [{ key: '', label: null, zeilen: sortiert }];
+    const heute = todayStr();
+    const schule = {};
+    const wert = (w) => {
+      switch (o.gruppe) {
+        case 'betrieb': { const b = this._betriebVon(w); return b ? [b.toLowerCase(), b, 0, b] : ['~', 'Ohne Betrieb', 1, '']; }
+        case 'azubi': { const n = `${w.nachname}, ${w.vorname}`; return ['s' + w.schueler_id, n, 0, n]; }
+        case 'art': { const l = String(wvArtLabel(w.art) || w.art || ''); return [String(w.art || ''), l || 'Ohne Art', 0, l]; }
+        case 'status': return [w.status, w.status === 'ueberfaellig' ? 'Überfällig' : w.status === 'offen' ? 'Offen' : 'Erledigt', this._statusRang(w), ''];
+        case 'faellig': { const f = this._faellig(w, heute); return ['f' + f[0], f[1], f[0], '']; }
+        case 'termin': {
+          if (!w.kontrolltermin_id) return ['~', 'Ohne Durchsicht', 1, ''];
+          if (!(w.kontrolltermin_id in schule)) { let bs = null; try { bs = App.getTerminSchule(w.kontrolltermin_id); } catch(e) {} schule[w.kontrolltermin_id] = bs ? bs.name : ''; }
+          // jüngster Termin zuerst
+          return ['t' + w.kontrolltermin_id, `${formatDate(w.kt_datum || '')}${schule[w.kontrolltermin_id] ? ' · ' + schule[w.kontrolltermin_id] : ''}`, 0, String(99999999 - Number(String(w.kt_datum || '').replace(/-/g, '') || 0)).padStart(8, '0')];
+        }
+        case 'klasse': { const k = this._klasseVon(w); return k ? [k.toLowerCase(), 'Klasse ' + k, 0, k] : ['~', 'Ohne Klasse', 1, '']; }
+        case 'jahrgang': { const j = String(w.jahrgang || '').trim(); return j ? [j.toLowerCase(), j, 0, j] : ['~', 'Ohne Jahrgang', 1, '']; }
+      }
+      return ['', '', 0, ''];
+    };
+    const map = new Map();
+    sortiert.forEach(w => {
+      const [key, label, rang, ordnung] = wert(w);
+      if (!map.has(key)) map.set(key, { key, label, rang, ordnung, zeilen: [] });
+      map.get(key).zeilen.push(w);
+    });
+    return [...map.values()].sort((a, b) => a.rang - b.rang || String(a.ordnung).localeCompare(String(b.ordnung), 'de', { numeric: true, sensitivity: 'base' }));
+  },
+  _gruppenKopf(g) {
+    return `<tr class="ueb-gruppe wv-gruppe" data-gruppe="${esc(g.key)}"><td colspan="7"><label><input type="checkbox" class="wv-gruppe-chk" data-gruppe="${esc(g.key)}" onchange="BulkWV.gruppeWaehlen(this.dataset.gruppe, this.checked)" aria-label="Alle angezeigten Wiedervorlagen der Gruppe ${esc(g.label)} auswählen"> ${esc(g.label)}</label><span class="ueb-gruppe-zahl">${g.zeilen.length}</span></td></tr>`;
+  },
+  // Leiste über der Tabelle: Suchfeld, Gruppieren, Sortieren
+  _leisteHtml(o) {
+    return `<div class="ueb-leiste wv-leiste">
+      <span class="ueb-suche"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <input type="text" class="form-control" id="wvSuche" placeholder="Name suchen …  ( / )" autocomplete="off" spellcheck="false" value="${esc(this._suchText || '')}" oninput="WiedervorlagenHandler.suchen(this.value)" onkeydown="WiedervorlagenHandler.suchTaste(event)" aria-label="Wiedervorlagen nach Name, Betrieb oder Klasse filtern" title="Filtert die Liste nach Azubi, Betrieb oder Klasse – mehrere Wörter in beliebiger Reihenfolge, Umlaute und Groß-/Kleinschreibung egal. Esc leert.">
+        <button type="button" class="ueb-suche-x" id="wvSucheLeeren" onclick="WiedervorlagenHandler.sucheLeeren(true)" aria-label="Suche leeren" title="Suche leeren (Esc)" ${this._suchText ? '' : 'hidden'}>✕</button></span>
+      <span class="ueb-suche-stand" id="wvSucheStand" role="status" aria-live="polite"></span>
+      <label>Gruppieren <select class="form-control" id="wvGruppe" onchange="WiedervorlagenHandler.gruppeSetzen(this.value)" aria-label="Wiedervorlagen gruppieren">${this.WV_GRUPPEN.map(([k, l]) => `<option value="${k}"${o.gruppe === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <label>Sortieren <select class="form-control" id="wvSort" onchange="WiedervorlagenHandler.sortSetzen(this.value)" aria-label="Wiedervorlagen sortieren">${this.WV_SORT.map(([k, l]) => `<option value="${k}"${o.sort === k ? ' selected' : ''}>${l}</option>`).join('')}</select></label>
+      <button type="button" class="btn btn-sm btn-secondary" id="wvRichtung" onclick="WiedervorlagenHandler.richtungUmschalten()" title="Reihenfolge umkehren" aria-label="Reihenfolge umkehren, jetzt ${o.ab ? 'absteigend' : 'aufsteigend'}">${o.ab ? '↓ absteigend' : '↑ aufsteigend'}</button>
+    </div>`;
+  },
+  // ── Namensfilter ──
+  _suchText: '',
+  _suchHeu: {},
+  _suchWoerter() { return App.suchWoerter ? App.suchWoerter(this._suchText || '') : []; },
+  // Suchtext einer Zeile: Name, Betrieb, Klasse (beide Normalformen) – genau die
+  // Felder, in denen ein Treffer auch markiert wird. Art und Status haben ihre
+  // eigenen Filter bzw. Gruppen; mit ihnen träfe „er“ fast jede Zeile.
+  _suchHeuVon(w) {
+    return App.suchText(w.nachname, w.vorname, this._betriebVon(w), this._klasseVon(w));
+  },
+  suchen(text) {
+    this._suchText = String(text || '');
+    const x = document.getElementById('wvSucheLeeren'); if (x) x.hidden = !this._suchText;
+    this.filter(document.getElementById('wvFilter')?.value || 'unerledigt');
+  },
+  sucheLeeren(fokus) {
+    const feld = document.getElementById('wvSuche');
+    if (feld) { feld.value = ''; if (fokus) try { feld.focus({ preventScroll: true }); } catch(e) {} }
+    this.suchen('');
+  },
+  // Esc leert, ein zweites Esc verlässt das Feld; Enter öffnet den einzigen Treffer (Details)
+  suchTaste(ev) {
+    if (ev.key === 'Escape') {
+      ev.preventDefault(); ev.stopPropagation();
+      if (this._suchText) this.sucheLeeren(true); else { try { ev.target.blur(); } catch(e) {} }
+    } else if (ev.key === 'Enter') {
+      ev.preventDefault();
+      const sicht = [...document.querySelectorAll('#wvTableBody tr[data-id]')].filter(r => r.style.display !== 'none');
+      if (sicht.length === 1) this.details(Number(sicht[0].dataset.id));
+    }
+  },
+  // Treffer in Name und Betrieb hervorheben (nur neu, wenn sich der Begriff ändert)
+  _markiere(r, woerter) {
+    const marke = woerter.map(p => p[0]).join(' ');
+    if ((r.dataset.marke || '') === marke) return;
+    r.dataset.marke = marke;
+    const mark = (text) => typeof KontrolleHandler !== 'undefined' && KontrolleHandler._uebMarkiere ? KontrolleHandler._uebMarkiere(text, woerter) : esc(text);
+    ['.wv-sn', '.wv-sv', '.wv-sb', '.wv-sk'].forEach(sel => {
+      const el = r.querySelector(sel);
+      if (!el || el.dataset == null || el.dataset.roh == null) return;
+      el.innerHTML = mark(el.dataset.roh);
+    });
+  },
+  _suchStand(woerter, sichtbar, imFilter) {
+    const el = document.getElementById('wvSucheStand');
+    if (!el) return;
+    if (!woerter.length) { el.textContent = ''; el.classList.remove('leer'); return; }
+    el.classList.toggle('leer', !sichtbar);
+    el.textContent = sichtbar ? `${sichtbar} von ${imFilter}` : (imFilter ? 'Kein Treffer' : 'Kein Treffer – im gewählten Status ist nichts');
+    if (!sichtbar && document.getElementById('wvFilter')?.value !== 'all') el.innerHTML = `${esc(el.textContent)} · <a href="#" onclick="event.preventDefault();WiedervorlagenHandler.inAllenSuchen()">in allen suchen</a>`;
+  },
+  // Kein Treffer im gewählten Status: Filter auf „Alle anzeigen“ stellen
+  inAllenSuchen() {
+    const f = document.getElementById('wvFilter'); if (!f) return;
+    f.value = 'all'; this.filter('all', true);
   },
   // Liste und offene Seiten nach einer Statusänderung neu zeichnen; die
   // geänderte Zeile bleibt sichtbar und wird in den Blick geholt

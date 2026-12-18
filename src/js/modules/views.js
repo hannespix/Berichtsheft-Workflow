@@ -1304,7 +1304,11 @@ const Views = {
     // gilt der Standard, und „eben geändert“ ist vergessen
     const filterAlt = document.getElementById('wvFilter');
     const filterVorher = filterAlt ? filterAlt.value : '';
-    if (!filterAlt) { try { WiedervorlagenHandler._soeben.clear(); } catch(e) {} }
+    // … ebenso der Suchbegriff; nach Gruppieren/Sortieren bleiben Häkchen und Fokus im Suchfeld
+    if (!filterAlt) { try { WiedervorlagenHandler._soeben.clear(); WiedervorlagenHandler._suchText = ''; } catch(e) {} }
+    const sucheAlt = document.getElementById('wvSuche');
+    const sucheFokus = sucheAlt && document.activeElement === sucheAlt ? { a: sucheAlt.selectionStart, e: sucheAlt.selectionEnd } : null;
+    const auswahlVorher = WiedervorlagenHandler._auswahlMerken || null; WiedervorlagenHandler._auswahlMerken = null;
 
     // Update overdue status – must use App.run() so the change is persisted via dirty-tracking
     // Nur schreiben, wenn es etwas zu ändern gibt – sonst hängt jedes Anzeigen der Liste eine Op ans Protokoll
@@ -1312,14 +1316,24 @@ const Views = {
     try { if (App.scalar("SELECT COUNT(*) FROM wiedervorlagen WHERE status='offen' AND frist_datum != '' AND frist_datum < ?", [today])) App.run("UPDATE wiedervorlagen SET status='ueberfaellig' WHERE status='offen' AND frist_datum != '' AND frist_datum < ?", [today]); } catch(e) {}
 
     const jf = App.jgWhere('s.jahrgang_id');
-    const wvs = App.query(`SELECT w.*, s.nachname, s.vorname, s.ausbildungsstaette,
-      ke.ergebnis as ke_ergebnis, ke.kontrolltermin_id, j.bezeichnung as jahrgang
+    const wvs = App.query(`SELECT w.*, s.nachname, s.vorname, s.ausbildungsstaette, s.schulklasse,
+      ke.ergebnis as ke_ergebnis, ke.kontrolltermin_id, j.bezeichnung as jahrgang,
+      b.name AS b_name, k.klassenbezeichnung AS klasse, kt.geplant_datum AS kt_datum
       FROM wiedervorlagen w
       JOIN schueler s ON w.schueler_id=s.id
       LEFT JOIN kontrollergebnisse ke ON w.kontrollergebnis_id=ke.id
+      LEFT JOIN kontrolltermine kt ON ke.kontrolltermin_id=kt.id
+      LEFT JOIN betriebe b ON s.betrieb_id=b.id
+      LEFT JOIN klassen k ON s.klasse_id=k.id
       LEFT JOIN abschlussjahrgaenge j ON s.jahrgang_id=j.id
       WHERE 1=1${jf.where}
       ORDER BY CASE w.status WHEN 'ueberfaellig' THEN 0 WHEN 'offen' THEN 1 ELSE 2 END, CASE WHEN w.frist_datum='' THEN 1 ELSE 0 END, w.frist_datum`, jf.params);
+
+    // Gruppen und Reihenfolge je Person (WiedervorlagenHandler.ordnung); Suchtext je Zeile
+    const ordnung = WiedervorlagenHandler.ordnung();
+    const gruppen = WiedervorlagenHandler._gruppen(wvs, ordnung);
+    WiedervorlagenHandler._suchHeu = {};
+    wvs.forEach(w => { WiedervorlagenHandler._suchHeu[w.id] = WiedervorlagenHandler._suchHeuVon(w); });
 
     const mc = document.getElementById('mainContent');
     mc.innerHTML = `<div class="fade-in">
@@ -1348,25 +1362,15 @@ const Views = {
         </div>
       </div>
       <div class="card">
-        <!-- Bulk Action Bar -->
-        <div id="bulkBarWV" style="display:none;padding:8px 12px;background:var(--clr-forest);color:var(--clr-white);border-radius:var(--radius);margin-bottom:8px;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px">
-          <strong><span id="bulkCountWV">0</span> ausgewählt</strong>
-          <span style="opacity:0.4">│</span>
-          <button class="btn btn-sm" style="background:var(--clr-green);color:white;border:none" onclick="BulkWV.erledigtSelected()">✓ Als erledigt markieren</button>
-          <button class="btn btn-sm" style="background:var(--clr-white);color:var(--clr-text);border:none" onclick="BulkWV.wiederOeffnenSelected()" title="Erledigte Wiedervorlagen der Auswahl wieder auf offen stellen">↺ Wieder öffnen</button>
-          <button class="btn btn-sm" style="background:var(--clr-white);color:var(--clr-text);border:none" onclick="BulkWV.extendFrist()">Frist verlängern</button>
-          <button class="btn btn-sm" style="background:var(--clr-white);color:var(--clr-text);border:none" onclick="TabellenExport.fuer('wiedervorlagen','xlsx')" title="Die angehakten Wiedervorlagen als Excel-Datei">⬇ Excel</button>
-          <button class="btn btn-sm" style="background:var(--clr-red);color:white;border:none" onclick="BulkWV.deleteSelected()">Löschen</button>
-          <span style="margin-left:auto;opacity:0.6;cursor:pointer" onclick="BulkWV.deselectAll()">✕ Abwählen</span>
-        </div>
-        ${wvs.length ? `<table class="data-table" data-export="wiedervorlagen"><thead><tr>
-          <th style="width:30px"><input type="checkbox" id="chkAllWV" onchange="BulkWV.toggleAll(this.checked)"></th>
-          <th>Azubi</th><th>Betrieb</th><th>Art</th><th>Frist</th><th>Status</th><th>Aktionen</th>
+        ${wvs.length ? WiedervorlagenHandler._leisteHtml(ordnung) : ''}
+        ${wvs.length ? `<table class="data-table wv-tabelle" data-export="wiedervorlagen" data-sort-eigen="1"><thead><tr>
+          <th style="width:30px"><input type="checkbox" id="chkAllWV" onchange="BulkWV.toggleAll(this.checked)" aria-label="Alle angezeigten Wiedervorlagen auswählen" title="Alle angezeigten auswählen"></th>
+          <th>${WiedervorlagenHandler._sortKopf('name', 'Azubi', ordnung)}</th><th>${WiedervorlagenHandler._sortKopf('betrieb', 'Betrieb', ordnung)}</th><th>${WiedervorlagenHandler._sortKopf('art', 'Art', ordnung)}</th><th>${WiedervorlagenHandler._sortKopf('frist', 'Frist', ordnung)}</th><th>${WiedervorlagenHandler._sortKopf('status', 'Status', ordnung)}</th><th>Aktionen</th>
         </tr></thead><tbody id="wvTableBody">
-          ${wvs.map(w => `<tr data-id="${w.id}" data-status="${w.status}" data-versand="${w.versand_datum ? 1 : 0}">
-            <td><input type="checkbox" class="chk-wv" value="${w.id}" onchange="BulkWV.updateBar()"></td>
-            <td><strong>${esc(w.nachname)}</strong>, ${esc(w.vorname)}</td>
-            <td>${esc(w.ausbildungsstaette)}</td>
+          ${gruppen.map(g => (g.label == null ? '' : WiedervorlagenHandler._gruppenKopf(g)) + g.zeilen.map(w => `<tr data-id="${w.id}" data-status="${w.status}" data-versand="${w.versand_datum ? 1 : 0}" data-gruppe="${esc(g.key)}">
+            <td><input type="checkbox" class="chk-wv" value="${w.id}" onclick="BulkWV.klick(event, this)" onchange="BulkWV.updateBar()" aria-label="Wiedervorlage von ${esc(w.nachname)}, ${esc(w.vorname)} auswählen"></td>
+            <td><strong><span class="wv-sn" data-roh="${esc(w.nachname)}">${esc(w.nachname)}</span></strong>, <span class="wv-sv" data-roh="${esc(w.vorname)}">${esc(w.vorname)}</span>${WiedervorlagenHandler._klasseVon(w) ? `<div class="wv-klasse">Klasse <span class="wv-sk" data-roh="${esc(WiedervorlagenHandler._klasseVon(w))}">${esc(WiedervorlagenHandler._klasseVon(w))}</span></div>` : ''}</td>
+            <td><span class="wv-sb" data-roh="${esc(w.ausbildungsstaette)}">${esc(w.ausbildungsstaette)}</span></td>
             <td data-sort="${w.art}"><small>${wvArtLabel(w.art)}</small></td>
             <td data-sort="${w.frist_datum || '9999'}">${w.frist_datum ? esc(App.wvFristText(w, true)) : `<span title="${App.wvFristArt(w) === 'naechste' ? 'Nachholung bei der nächsten Durchsicht – ohne festes Datum' : 'Kein Termin eingetragen – die Wiedervorlage bleibt offen, wird aber nicht überfällig'}">${App.wvFristText(w)}</span>`}${w.versand_datum ? `<div style="font-size:12px;color:var(--clr-text-light)" title="Versandnachweis">✉︎ ${formatDate(w.versand_datum)}${(w.mahnstufe || 0) > 1 ? ` · ${w.mahnstufe}. Anschreiben` : ''}</div>` : (w.status !== 'erledigt' ? '<div style="font-size:12px;color:var(--clr-amber)" title="Noch kein Anschreiben vermerkt">ohne Versand</div>' : '')}</td>
             <td data-sort="${w.status}">${WiedervorlagenHandler.statusWahlHtml(w)}</td>
@@ -1386,14 +1390,31 @@ const Views = {
                 ].filter(Boolean), 'Weitere Aktionen', 'klein');
               })()}
             </td>
-          </tr>`).join('')}
+          </tr>`).join('')).join('')}
         </tbody></table>` : '<div class="empty-state"><h3>Keine Wiedervorlagen</h3><p>Wiedervorlagen werden automatisch bei mangelhaften Kontrollergebnissen erstellt.</p></div>'}
+        <!-- Sammelleiste: Aktionen für die angehakten Wiedervorlagen -->
+        <div id="bulkBarWV" class="sammel-leiste" style="display:none">
+          <span class="sl-text"><strong><span id="bulkCountWV">0</span></strong> ausgewählt</span>
+          <button class="btn btn-sm btn-primary" onclick="BulkWV.erledigtSelected()">✓ Als erledigt markieren</button>
+          <button class="btn btn-sm btn-secondary" onclick="BulkWV.wiederOeffnenSelected()" title="Erledigte Wiedervorlagen der Auswahl wieder auf offen stellen">↺ Wieder öffnen</button>
+          <button class="btn btn-sm btn-secondary" onclick="BulkWV.extendFrist()" title="Neue Frist für die Auswahl setzen – oder die Frist entfernen (ohne Termin)">Frist ändern</button>
+          <button class="btn btn-sm btn-secondary" onclick="BulkWV.erinnerungSelected()" title="Je Betrieb eine E-Mail mit den offenen Nachweisen – nur für die angehakten Wiedervorlagen">✉︎ Erinnerung an Betriebe</button>
+          <button class="btn btn-sm btn-secondary" onclick="TabellenExport.fuer('wiedervorlagen','xlsx')" title="Die angehakten Wiedervorlagen als Excel-Datei">⬇ Excel</button>
+          <button class="btn btn-sm btn-secondary wv-sl-loeschen" onclick="BulkWV.deleteSelected()">Löschen</button>
+          <button class="btn btn-sm btn-secondary sl-x" onclick="BulkWV.deselectAll()">Auswahl aufheben</button>
+        </div>
       </div>
     </div>`;
     // Apply initial filter
     const filterNeu = document.getElementById('wvFilter');
     if (filterNeu && filterVorher) filterNeu.value = filterVorher;
+    // Häkchen nach Gruppieren/Sortieren wieder setzen (vor dem Filter – er nimmt sie ausgeblendeten Zeilen)
+    if (auswahlVorher && auswahlVorher.length) {
+      const wahl = new Set(auswahlVorher.map(Number));
+      document.querySelectorAll('.chk-wv').forEach(c => { if (wahl.has(parseInt(c.value))) c.checked = true; });
+    }
     WiedervorlagenHandler.filter(filterNeu?.value || 'unerledigt');
+    if (sucheFokus) { const f = document.getElementById('wvSuche'); if (f) { try { f.focus({ preventScroll: true }); f.setSelectionRange(sucheFokus.a, sucheFokus.e); } catch(e) {} } }
   },
 
   // ════════════════════════════════════════════
@@ -2843,6 +2864,7 @@ const Views = {
             <p>• <strong>Automatische Anlage</strong> – Bei einem Durchsichtsergebnis mit Beanstandung (Ergebnis ≠ „In Ordnung") wird automatisch eine Wiedervorlage mit Fristdatum erzeugt</p>
             <p>• <strong>Manuelle Anlage</strong> – Zusätzliche Wiedervorlagen können je Auszubildendem manuell erstellt werden</p>
             <p>• <strong>Statusverlauf:</strong> Offen → Überfällig (nach Ablauf der Frist) → Erledigt</p>
+            <p>• <strong>Liste der Wiedervorlagen – suchen, gruppieren, mehrere auf einmal:</strong> Über der Tabelle steht ein <strong>Suchfeld</strong> (Taste <kbd>/</kbd>): es filtert nach Azubi, Betrieb oder Klasse – mehrere Wörter in beliebiger Reihenfolge, Umlaute und Groß-/Kleinschreibung egal („weiss“ findet „Weiß“) – und markiert die Treffer. Esc leert; findet sich im gewählten Status nichts, führt „in allen suchen“ weiter. <strong>Gruppieren</strong> nach Betrieb, Azubi, Art, Status, Fälligkeit, Durchsicht (Termin), Klasse oder Jahrgang; <strong>Sortieren</strong> über die Auswahl oder per Klick auf den Spaltenkopf (noch ein Klick kehrt um). Beides merkt sich das Tool je Person. <strong>Mehrere bearbeiten:</strong> Häkchen je Zeile (Umschalt+Klick für einen Bereich), am Gruppenkopf für die ganze Gruppe oder im Tabellenkopf für alle angezeigten – unten erscheint die Leiste mit „Als erledigt markieren“, „Wieder öffnen“, „Frist ändern“ (neue Frist oder Frist entfernen; erledigte bleiben unverändert), „Erinnerung an Betriebe“ (je Betrieb eine E-Mail nur mit den angehakten), Excel und Löschen. Die Aktionen treffen nur angezeigte Zeilen: was Filter oder Suche ausblenden, verliert sein Häkchen.</p>
             <p>• <strong>Bögen und E-Mails direkt aus der Durchsicht:</strong> Sie müssen nicht über die Nachbereitung gehen. <em>Übersicht:</em> Azubis anhaken – in der Leiste unten erzeugt <strong>▤ Bögen (PDF)</strong> die Durchsichtsbögen nur der markierten Azubis, <strong>✉︎ E-Mail an Betriebe</strong> öffnet die Liste der E-Mails nur für sie: je Betrieb eine E-Mail mit Ergebnis und Bögen genau der markierten Azubis (die übrigen Azubis desselben Betriebs kommen nicht vor), als Outlook-Entwurf mit Anhang, als ZIP für alle oder zum Öffnen. <em>Einzelansicht:</em> ⋯ → „✉︎ E-Mail an den Betrieb (mit Bogen)“ für den geöffneten Azubi. Das geht auch, bevor der Termin abgeschlossen ist; Azubis ohne Ergebnis bleiben dann draußen. Der Termin gilt dadurch nicht als nachbereitet – das bleibt der ganzen Liste der Nachbereitung vorbehalten.</p>
             <p>• <strong>Erledigt – und der Betrieb bekommt den aktuellen Bogen:</strong> Der Durchsichtsbogen nennt nur noch eine <em>offene</em> Wiedervorlage. Ist sie erledigt, verschwindet „Wiedervorlage bis …“ vom Bogen; lautet das Ergebnis weiter auf Mängel, steht dort stattdessen grün „Erledigt am … – Nachweis erbracht“. Im Dialog „Wiedervorlage erledigen“ ist das Häkchen <em>Danach die E-Mail an den Betrieb vorbereiten</em> vorgewählt: Nach dem Erledigen öffnet sich die Bestätigung an den Betrieb – ohne Frist und ohne das Wort Wiedervorlage. <strong>⬇ Outlook-Entwurf mit Bogen</strong> speichert einen Entwurf mit dem aktuellen Durchsichtsbogen als Anhang (Datei doppelklicken, senden); „In Outlook öffnen“ bleibt als Weg ohne Anhang. Dasselbe Fenster erscheint, wenn Sie ein Heft <em>nachträglich</em> durchsehen (Termin schon abgeschlossen) und auf „In Ordnung“ stellen. Später erreichen Sie es an der erledigten Wiedervorlage über ⋯ → „✉︎ Bestätigung an den Betrieb“. Den Entwurf mit Bogen gibt es jetzt auch für Mängelmitteilung und Erinnerung. Text: Einstellungen → Kontakt → Vorlagen → „Wiedervorlage: Bestätigung nach dem Erledigen“.</p>
             <p>• <strong>Status ändern / versehentlich erledigt:</strong> Die Spalte „Status“ der Liste ist eine Auswahl. „Erledigt“ öffnet den Nachweis-Dialog; bei einer erledigten Wiedervorlage stellt „Wieder öffnen“ sie zurück (ebenso ⋯ → „↺ Wieder öffnen“, der Knopf im Details-Dialog oder für mehrere die Sammelleiste). Dabei lässt sich die Frist neu setzen – ist sie abgelaufen, steht die Wiedervorlage sonst sofort auf „Überfällig“ – und die beim Erledigen als behoben markierten Wochen werden auf Wunsch wieder als offener Mangel geführt. Erledigungsdatum und -bemerkung bleiben als Notiz im Verlauf. Eine eben geänderte Zeile bleibt in der Liste stehen („eben geändert“), bis Sie den Filter wechseln oder die Ansicht verlassen.</p>

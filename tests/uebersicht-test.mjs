@@ -431,7 +431,7 @@ console.log('\n══ Suchfeld der Übersicht: filtern, markieren, springen ═�
   check(/this\._uebSuchText = ''; this\._uebSuchPos = 0; this\._uebSuchSprung = false;/.test(K.slice(K.indexOf('  loadTermin(terminId) {'), K.indexOf('  renderUebersicht() {'))), 'Terminwechsel leert die Suche');
   check(/tr\.classList\.toggle\('ueb-versteckt', !da\)/.test(K) && /gruppe\.classList\.toggle\('ueb-versteckt', aktiv && !gruppeHat\)/.test(K), 'Zeilen ohne Treffer und leere Gruppenköpfe werden ausgeblendet (ohne Neuzeichnen)');
   check(/Kein Treffer in dieser Durchsicht · <a href="#" onclick="event\.preventDefault\(\);KontrolleHandler\.showAddSchueler\(\)">/.test(K), 'ohne Treffer: Hinweis mit „+ Azubi hinzufügen“');
-  check(/getElementById\('kontrolleSearch'\), document\.getElementById\('uebSuche'\)\]\.find\(el => el && el\.offsetParent !== null\)/.test(T), 'Taste / springt in der Übersicht ins Suchfeld');
+  check(/getElementById\('kontrolleSearch'\), document\.getElementById\('uebSuche'\), document\.getElementById\('wvSuche'\)\]\.find\(el => el && el\.offsetParent !== null\)/.test(T), 'Taste / springt in der Übersicht ins Suchfeld');
   check(/\.ueb-tabelle tr\.ueb-versteckt \{ display: none; \}/.test(C) && /\.ueb-suche input\.form-control \{[^}]*font-size: 13px/.test(C) && /\.ueb-suche input\.form-control:focus-visible/.test(C) && /mark\.ueb-mark \{ background: var\(--clr-gelb\); color: var\(--clr-text\)/.test(C), 'Gestaltung: ausgeblendete Zeilen, Schrift ≥ 12 px, sichtbarer Fokus, Markierung in Landesgelb');
   check(/Suchen in der Liste/.test(V), 'Hilfe erklärt die Suche');
   db.run("UPDATE schueler SET nachname='Bauer', vorname='Ben' WHERE id=2");
