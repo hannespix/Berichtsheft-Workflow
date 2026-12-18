@@ -773,27 +773,83 @@ const Workflows = {
   // eine Kette von Zwischendialogen („E-Mail 2 von 10“), und der Hinweis
   // „Text zu lang – in Outlook mit Strg+V einfügen“ ging als flüchtiger Toast
   // hinter dem nächsten Dialog unter.
-  emailBetriebIndividuell(terminId) {
+  // opts.nurIds: nur diese Azubis (Auswahl in der Durchsicht) – die Liste zeigt
+  // dann ihre Betriebe mit genau diesen Azubis, immer mit den Vorlagen NACH der
+  // Durchsicht (Ergebnis und Bogen), auch wenn der Termin noch nicht abgeschlossen ist
+  emailBetriebIndividuell(terminId, opts) {
     const t = this._ctxTermin(terminId);
     if (!t) return;
-    const { betriebe } = this._betriebeDesTermins(terminId, true);
-    const isDone = t.termin.status === 'durchgefuehrt';
+    let { betriebe } = this._betriebeDesTermins(terminId, true);
+    const abgeschlossen = t.termin.status === 'durchgefuehrt';
+    const auswahl = this._betriebAuswahl(terminId, betriebe, opts && opts.nurIds, abgeschlossen);
+    if (auswahl) {
+      if (!auswahl.betriebe.length) return App.toast(auswahl.grund, 'warning', 8000);
+      betriebe = auswahl.betriebe;
+    }
+    const isDone = abgeschlossen || !!auswahl;
     App.closeModal();
-    const alt = this._individualData && this._individualData.terminId === terminId ? this._individualData.status : null;
-    const altAzubi = this._individualData && this._individualData.terminId === terminId ? this._individualData.statusAzubi : null;
+    // Stand und Vorlagenwahl gelten je Termin UND Auswahl (die Zeilennummern hängen an der Liste)
+    const key = auswahl ? auswahl.key : '';
+    const gleich = this._individualData && this._individualData.terminId === terminId && (this._individualData.auswahlKey || '') === key;
+    const alt = gleich ? this._individualData.status : null;
+    const altAzubi = gleich ? this._individualData.statusAzubi : null;
     // Von Hand gewählte Vorlagen bleiben beim erneuten Öffnen desselben Termins
-    const altV = this._individualData && this._individualData.terminId === terminId ? this._individualData : null;
+    const altV = gleich ? this._individualData : null;
     this._individualData = { terminId, betriebe, t, isDone, status: alt || {}, statusAzubi: altAzubi || {}, opts: this._betriebMailOptsLaden(),
       vorlageAlle: (altV && altV.vorlageAlle) || '', vorlage: (altV && altV.vorlage) || {}, vorlageAzubi: (altV && altV.vorlageAzubi) || {},
-      arten: (altV && altV.arten) || { maengel: true, ok: true, nachholung: true } };
+      arten: (altV && altV.arten) || { maengel: true, ok: true, nachholung: true },
+      auswahl: auswahl ? { ids: auswahl.ids, anzahl: auswahl.ids.length } : null, auswahlKey: key };
     const withEmail = betriebe.filter(g => g.email).length;
-    App.openModal('✉︎ E-Mails an ' + betriebe.length + ' Betriebe', `
-      <div style="margin-bottom:8px;font-size:13px"><strong>${withEmail}</strong> Betriebe mit E-Mail${betriebe.length - withEmail ? ` · <span style="color:var(--clr-red)">${betriebe.length - withEmail} ohne E-Mail → Brief</span>` : ''}</div>
+    App.openModal('✉︎ E-Mails an ' + betriebe.length + (betriebe.length === 1 ? ' Betrieb' : ' Betriebe') + (auswahl ? ` – Auswahl: ${auswahl.ids.length} Azubi${auswahl.ids.length === 1 ? '' : 's'}` : ''), `
+      ${auswahl ? `<div class="mail-auswahl-hinweis" id="mailAuswahlHinweis">Nur die <strong>${auswahl.ids.length}</strong> ausgewählten Azubi${auswahl.ids.length === 1 ? '' : 's'}: Text, Tabellen und Bögen nennen niemanden sonst – auch nicht die übrigen Azubis desselben Betriebs.${auswahl.hinweise.length ? ' ' + auswahl.hinweise.map(h => esc(h)).join(' ') : ''}${abgeschlossen ? '' : ' Der Termin ist noch nicht abgeschlossen; er gilt dadurch nicht als nachbereitet.'}</div>` : ''}
+      <div style="margin-bottom:8px;font-size:13px"><strong>${withEmail}</strong> ${betriebe.length === 1 ? 'Betrieb' : 'Betriebe'} mit E-Mail${betriebe.length - withEmail ? ` · <span style="color:var(--clr-red)">${betriebe.length - withEmail} ohne E-Mail → Brief</span>` : ''}</div>
       ${this._betriebMailOptionenHtml()}
       <div id="betriebMailListe" style="max-height:min(460px,44vh);overflow-y:auto">${this._betriebMailListeHtml()}</div>
       <details class="mail-hinweise"><summary>So funktioniert die Liste</summary><div>Je Betrieb wird automatisch die passende Vorlage gewählt: Terminankündigung, Mängelmitteilung, Nachhol-Aufforderung (Azubi abwesend) oder Bestätigung „ohne Beanstandung“ – bei Bedarf lässt sie sich oben für alle oder in der Zeile je Betrieb und je Azubi von Hand wählen. „Öffnen“ startet Outlook mit Empfänger, Betreff und Text; ist der Text zu lang für den Link, liegt er in der Zwischenablage und wird in Outlook mit Strg+V eingefügt – die Zeile sagt es. <strong>„Alle als Outlook-Entwürfe (ZIP)“</strong> erzeugt stattdessen je Betrieb eine .eml-Datei${isDone ? ' mit den Durchsichtsbögen als Anhang' : ''}: entpacken, doppelklicken, in Outlook senden – ohne Längengrenze.${isDone ? ' Beides wird als Versand an den Wiedervorlagen der Azubis vermerkt.' : ''} <strong>Datenschutz:</strong> Niemand steht in Kopie – der Betrieb und jeder Azubi mit E-Mail-Adresse bekommen je einen <strong>eigenen Entwurf</strong> (Azubi: nur das eigene Ergebnis, der eigene Bogen und der Hinweis, dass der Betrieb ebenfalls informiert wurde).</div></details>`,
       `<button class="btn btn-secondary" onclick="App.closeModal()">Schließen</button>
        <span id="betriebMailFuss" class="mail-fuss">${this._betriebMailFussHtml()}</span>`);
+  },
+  // Auswahl der Durchsicht auf die Betriebe des Termins abbilden: je Betrieb
+  // nur die gewählten Azubis. Ausgelassen werden Azubis fremder Ämter (Übergabe
+  // an das zuständige Amt) und – solange der Termin läuft – Azubis ohne Ergebnis,
+  // die weder abwesend sind noch ihr Heft digital nachreichen (es gibt noch
+  // nichts mitzuteilen). Liefert null ohne Auswahl.
+  // „Termin nachbereitet“ gibt es nur aus der ganzen Liste eines abgeschlossenen
+  // Termins – eine Auswahl deckt nicht alle Betriebe ab
+  // Auswahl aus der Durchsicht: was nichts zu wählen lässt, bleibt weg – die
+  // Häkchen „E-Mails für“ bei nur einem Betrieb, die Zeile „Nachholung“, wenn
+  // kein gewählter Azubi abwesend ist oder sein Heft nachreicht
+  _auswahlSchlank(was) {
+    const d = this._individualData;
+    if (!d || !d.auswahl) return false;
+    if (was === 'arten') return d.betriebe.length < 2;
+    return !d.betriebe.some(g => g.azubis.some(a => this._nachholAzubi(a)));
+  },
+  _nachbereitetMoeglich() { const d = this._individualData; return !!(d && d.isDone && !d.auswahl); },
+  _betriebAuswahl(terminId, betriebe, nurIds, abgeschlossen) {
+    if (!Array.isArray(nurIds) || !nurIds.length) return null;
+    const wahl = new Set(nurIds.map(Number).filter(Boolean));
+    let ohneErgebnis = 0;
+    const liste = [];
+    betriebe.forEach(g => {
+      const azubis = g.azubis.filter(a => {
+        if (!wahl.has(Number(a.id))) return false;
+        const offen = !(a.ke && a.ke.ergebnis) && !(a.ke && a.ke.anwesend === 0) && !this._digitalOffen(a);
+        if (offen && !abgeschlossen) { ohneErgebnis++; return false; }
+        return true;
+      });
+      if (azubis.length) liste.push({ ...g, azubis });
+    });
+    const ids = liste.flatMap(g => g.azubis.map(a => Number(a.id)));
+    const imTermin = new Set(betriebe.flatMap(g => g.azubis.map(a => Number(a.id))));
+    const fremd = [...wahl].filter(id => !imTermin.has(id)).length;
+    const hinweise = [];
+    if (ohneErgebnis) hinweise.push(`${ohneErgebnis} ohne Ergebnis ${ohneErgebnis === 1 ? 'ist' : 'sind'} nicht dabei.`);
+    if (fremd) hinweise.push(`${fremd} ${fremd === 1 ? 'gehört' : 'gehören'} zu einem anderen Amt (Übergabe an das zuständige Amt).`);
+    const grund = !ids.length ? (ohneErgebnis && !fremd ? 'Für die Auswahl gibt es noch kein Ergebnis – erst bewerten, dann die E-Mail erzeugen'
+      : fremd && !ohneErgebnis ? 'Die Auswahl gehört zu einem anderen Amt – die Ergebnisse gehen über die Übergabe an das zuständige Amt'
+      : 'Für die Auswahl gibt es nichts mitzuteilen (kein Ergebnis bzw. anderes Amt)') : '';
+    return { betriebe: liste, ids, hinweise, grund, key: [...ids].sort((a, b) => a - b).join(',') };
   },
   // alle = true: ohne die Auswahl der Arten (für den Vermerk „Termin nachbereitet“)
   _betriebMailOffen(alle) {
@@ -854,7 +910,7 @@ const Workflows = {
   },
   // Zahlen und Häkchen der Arten nachführen (auch nach einem Wechsel der Vorlage)
   _mailArtenAuffrischen(fokus) {
-    const box = document.getElementById('mailArten'); if (!box) return;
+    const box = document.getElementById('mailArten'); if (!box || this._auswahlSchlank('arten')) return;
     box.innerHTML = this._mailArtenHtml();
     if (fokus) { try { const el = box.querySelector(fokus); if (el) el.focus({ preventScroll: true }); } catch(e) {} }
   },
@@ -931,7 +987,7 @@ const Workflows = {
       ${d.isDone ? `<label style="display:flex;align-items:center;gap:5px;cursor:pointer" title="Durchsichtsbögen der bewerteten Azubis als PDF an die Entwürfe hängen (⬇ Entwurf und ZIP; Dateiname mit „OK“ bzw. „Maengel“)"><input type="checkbox" ${o.boegen ? 'checked' : ''} onchange="Workflows.betriebMailOption('boegen', this.checked)"> Durchsichtsbögen (PDF) anhängen</label>
       <label style="display:flex;align-items:center;gap:5px;cursor:pointer" title="Checkliste als PDF zum Ankreuzen an den Entwurf des Betriebs hängen: je Azubi die offenen Punkte, dazu die regelmäßigen Prüfpunkte. Nur zur Unterstützung – muss nicht zurückgesendet werden."><input type="checkbox" ${o.checkliste !== false ? 'checked' : ''} onchange="Workflows.betriebMailOption('checkliste', this.checked)"> Checkliste zum Abhaken (PDF)</label>` : ''}
       <label style="display:flex;align-items:center;gap:5px;cursor:pointer" title="Jeder Azubi mit hinterlegter E-Mail-Adresse bekommt einen eigenen Entwurf – nur mit dem eigenen Ergebnis${d.isDone ? ' und dem eigenen Bogen' : ''}. Der Betrieb erhält seine E-Mail ohne Kopie an die Azubis."><input type="checkbox" ${o.azubis !== false ? 'checked' : ''} onchange="Workflows.betriebMailOption('azubis', this.checked)"> Eigene E-Mail je Azubi</label>
-    </div>${d.isDone ? `<div id="mailArten">${this._mailArtenHtml()}</div><div id="nachholOption">${this._nachholOptionHtml(d.terminId)}</div>` : ''}`;
+    </div>${d.isDone ? `<div id="mailArten">${this._auswahlSchlank('arten') ? '' : this._mailArtenHtml()}</div><div id="nachholOption">${this._auswahlSchlank('nachholung') ? '' : this._nachholOptionHtml(d.terminId)}</div>` : ''}`;
   },
   // ── Nachholung für Abwesende: Datum, Form und Ort für die Nachhol-Schreiben ──
   // Eine Zeile unter den Optionen (E-Mail-Arbeitsliste und Dialog „Nachhol-
@@ -1108,8 +1164,8 @@ const Workflows = {
       `Erzeugt am ${new Date().toLocaleString('de-DE')} von ${App.currentUser || ''}`,
     ].join('\r\n'));
     const bytes = zip.generate({ type: 'uint8array', compression: 'DEFLATE' });
-    App.downloadBlob(bytes, App.safeFilename(['E-Mails_Betriebe', d.t.ctx.schule, d.t.termin.geplant_datum], 'zip'), 'application/zip');
-    if (d.isDone && mit.length && !this._betriebMailOffen(true).length) { try { App.terminSchritt(d.terminId, 'nachbereitet'); } catch(e) {} }
+    App.downloadBlob(bytes, App.safeFilename(['E-Mails_Betriebe', d.auswahl ? 'Auswahl' : '', d.t.ctx.schule, d.t.termin.geplant_datum].filter(Boolean), 'zip'), 'application/zip');
+    if (this._nachbereitetMoeglich() && mit.length && !this._betriebMailOffen(true).length) { try { App.terminSchritt(d.terminId, 'nachbereitet'); } catch(e) {} }
     const liste = document.getElementById('betriebMailListe'); if (liste) liste.innerHTML = this._betriebMailListeHtml();
     const fuss = document.getElementById('betriebMailFuss'); if (fuss) fuss.innerHTML = this._betriebMailFussHtml();
     App.toast(`ZIP erzeugt${auswahl ? ` (nur ${auswahl})` : ''}: ${anBetriebe} Entwürfe an Betriebe${anAzubis ? `, ${anAzubis} eigene Entwürfe an Azubis` : ''}${pdfs ? `, ${pdfs} Durchsichtsbögen` : ''} – entpacken, .eml doppelklicken, in Outlook senden`, 'success', 10000);
@@ -1342,7 +1398,7 @@ const Workflows = {
     const erstesMal = !d.status[idx];
     d.status[idx] = { zeit: new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }), entwurf: true };
     if (erstesMal) this._betriebVersandVermerken(e.m, 'Entwurf (.eml) erzeugt');
-    if (d.isDone && !this._betriebMailOffen(true).length) { try { App.terminSchritt(d.terminId, 'nachbereitet'); } catch(err) {} }
+    if (this._nachbereitetMoeglich() && !this._betriebMailOffen(true).length) { try { App.terminSchritt(d.terminId, 'nachbereitet'); } catch(err) {} }
     this._betriebMailZeileAuffrischen(idx);
     const liste = e.anhaenge.length > e.boegen;
     App.toast(`Entwurf für ${e.m.g.name}${e.boegen ? ` mit ${e.boegen} ${e.boegen === 1 ? 'Bogen' : 'Bögen'}` : ''}${liste ? `${e.boegen ? ' und' : ' mit'} Checkliste` : ''} gespeichert – Datei doppelklicken, in Outlook senden`, 'success', 8000);
@@ -1497,7 +1553,7 @@ const Workflows = {
               <button class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:12px" onclick="Workflows._openIndividualEmail(${terminId},${idx})" title="Über den E-Mail-Link: nur der Text, ohne Tabellen und ohne Bögen">✉︎ ${st ? 'Erneut öffnen' : 'Öffnen'}</button>
                <button class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:12px" onclick="Workflows._betriebMailKopieren(${idx})" title="Empfänger, Betreff und Text in die Zwischenablage">▤ Text</button>
                <button class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:12px" onclick="Workflows._betriebMailVorschau(${idx})" title="Text anzeigen">Vorschau</button>`
-            : `<button class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:12px" onclick="Workflows.briefeBearbeiten(${terminId}, { nurKey: Workflows._individualData.betriebe[${idx}].key })" title="Brief nur für diesen Betrieb – in der Vorschau bearbeiten">✎ Brief</button>
+            : `<button class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:12px" onclick="Workflows.briefeBearbeiten(${terminId}, { nurKey: Workflows._individualData.betriebe[${idx}].key, nurIds: Workflows._individualData.auswahl ? Workflows._individualData.auswahl.ids : null })" title="Brief nur für diesen Betrieb – in der Vorschau bearbeiten">✎ Brief</button>
                ${g.betriebId ? `<button class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:12px" onclick="Workflows._betriebEmailNachtragen(${g.betriebId}, ${terminId})" title="E-Mail-Adresse in den Stammdaten nachtragen">✎ E-Mail nachtragen</button>` : ''}`}
         </span>
       </div>
@@ -1576,7 +1632,8 @@ const Workflows = {
     if (!adr) return;
     App.run('UPDATE betriebe SET email=? WHERE id=?', [adr.trim(), betriebId]);
     App.toast('E-Mail-Adresse gespeichert', 'success');
-    this.emailBetriebIndividuell(terminId);
+    const d = this._individualData;
+    this.emailBetriebIndividuell(terminId, d && d.auswahl ? { nurIds: d.auswahl.ids } : null);
   },
   _openIndividualEmail(terminId, betriebIdx) {
     const d = this._individualData;
@@ -1590,7 +1647,7 @@ const Workflows = {
     // beim ersten Öffnen – ein zweites Öffnen ist kein zweites Anschreiben)
     if (erstesMal) this._betriebVersandVermerken(m, '');
     // Alle Betriebe angeschrieben → Nachbereitung des Termins erledigt
-    if (d.isDone && !this._betriebMailOffen(true).length) {
+    if (this._nachbereitetMoeglich() && !this._betriebMailOffen(true).length) {
       try { App.terminSchritt(terminId, 'nachbereitet'); } catch(e) {}
     }
     this._betriebMailZeileAuffrischen(betriebIdx);
@@ -1719,11 +1776,20 @@ const Workflows = {
     const o = opts || {};
     const t = this._ctxTermin(terminId);
     if (!t) return [];
-    const isDone = t.termin.status === 'durchgefuehrt';
+    // nurIds: Auswahl aus der Durchsicht – nur diese Azubis, Ergebnis-Vorlagen
+    // auch vor dem Abschluss; der Entwurf bekommt einen eigenen Schlüssel, damit
+    // er den Brief für den ganzen Betrieb nicht überschreibt
+    const wahl = Array.isArray(o.nurIds) && o.nurIds.length ? new Set(o.nurIds.map(Number)) : null;
+    const isDone = t.termin.status === 'durchgefuehrt' || !!wahl;
     let { betriebe } = this._betriebeDesTermins(terminId, isDone);
     if (o.nurOhneEmail) betriebe = betriebe.filter(g => !g.email);
     if (o.nurKey) betriebe = betriebe.filter(g => String(g.key) === String(o.nurKey));
-    return betriebe.map(g => this._briefModell(g, t, isDone));
+    if (wahl) betriebe = betriebe.map(g => ({ ...g, azubis: g.azubis.filter(a => wahl.has(Number(a.id))) })).filter(g => g.azubis.length);
+    return betriebe.map(g => {
+      const m = this._briefModell(g, t, isDone);
+      if (wahl) { m.betriebKey = m.key; m.nurIds = g.azubis.map(a => Number(a.id)); m.key = m.key + '#' + m.nurIds.join('-'); }
+      return m;
+    });
   },
   // Ein Dokument mit allen Briefen (je Brief eigene Seitenzählung)
   briefPdfBytes(modelle) {

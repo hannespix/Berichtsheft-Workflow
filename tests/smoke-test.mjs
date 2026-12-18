@@ -528,7 +528,7 @@ console.log('\n── E-Mail an die Betriebe: Tabellen und Bögen ──');
   if (r) {
     check(r.namen.length === r.n && !r.fehlend.length && r.eml && r.html, `Entwurf an einen Betrieb: alle ${r.n} Bögen der bewerteten Azubis (echte PDFs), HTML-Tabellen`);
     check(r.checkliste.da && r.checkliste.acro && r.checkliste.kaestchen >= 9 && r.checkliste.leer && r.checkliste.mail, `Checkliste als PDF-Formular angehängt: ${r.checkliste.kaestchen} Kästchen (leer), ${r.checkliste.felder} Felder „erledigt am“, Hinweis „keine Rücksendung“ in der E-Mail`);
-    check(r.namen.every(n => /^BH-Durchsicht_(OK|Maengel)_/.test(n)) && r.namen.filter(n => /^BH-Durchsicht_OK_/.test(n)).length === r.ok, `Dateinamen nennen das Ergebnis (${r.namen[0]})`);
+    check(r.namen.every(n => /^BH-Durchsicht_(OK|Maengel|Erledigt)_/.test(n)) && r.namen.filter(n => /^BH-Durchsicht_OK_/.test(n)).length === r.ok, `Dateinamen nennen das Ergebnis (${r.namen[0]})`);
   } else check(true, 'Betriebs-E-Mail (kein bewerteter Termin – übersprungen)');
   check(errors.length === before, 'Betriebs-E-Mail ohne Konsolenfehler');
 }
@@ -1234,6 +1234,83 @@ console.log('\n══ Wiedervorlage erledigt: Bogen ohne Wiedervorlage, Bestäti
     check(r.zeile, 'Die erledigte Zeile bleibt in der Liste stehen');
   }
   check(errors.length === before, 'Wiedervorlage erledigen und Bestätigung ohne Konsolenfehler');
+}
+
+console.log('\n══ Durchsicht: Bögen und E-Mails nur für die markierten Azubis ══');
+{
+  const before = errors.length;
+  const r = await page.evaluate(async () => {
+    const warte = (ms) => new Promise(r => setTimeout(r, ms));
+    // ein LAUFENDER Termin (geplant) mit Azubis des eigenen Amts, deren Betrieb eine E-Mail hat
+    // (gibt die Demo keinen her, wird ein abgeschlossener im Speicher wieder auf „geplant“ gestellt)
+    const termine = App.query("SELECT id, status FROM kontrolltermine WHERE COALESCE(archiviert_am,'')='' ORDER BY CASE status WHEN 'geplant' THEN 0 ELSE 1 END, geplant_datum DESC");
+    let tid = null, wahl = [];
+    for (const t of termine) {
+      const liste = App.getTerminSchueler(t.id).filter(x => !App.istFremdesAmt(x) && x.betrieb_id && App.betriebEmailText(x.betrieb_id));
+      if (liste.length >= 3) {
+        tid = t.id; wahl = liste.slice(0, 3);
+        if (t.status !== 'geplant') { App.run("UPDATE kontrolltermine SET status='geplant', nachbereitet_am='' WHERE id=?", [t.id]); try { App.invalidateTerminCache(); } catch (e) {} }
+        break;
+      }
+    }
+    if (!tid) return null;
+    App.navigate('kontrolle'); await warte(300);
+    KontrolleHandler.loadTermin(tid); await warte(600);
+    KontrolleHandler._viewMode = 'uebersicht'; KontrolleHandler.renderUebersicht(); await warte(400);
+    const ke = (sid) => App.query('SELECT id FROM kontrollergebnisse WHERE kontrolltermin_id=? AND schueler_id=?', [tid, sid])[0];
+    // zwei bewertet (in Ordnung, Mängel), der dritte bleibt offen – nur im Speicher der Demo
+    App.run("UPDATE kontrollergebnisse SET ergebnis='in_ordnung', anwesend=1 WHERE id=?", [ke(wahl[0].id).id]);
+    App.run("UPDATE kontrollergebnisse SET ergebnis='post_an_rp', anwesend=1 WHERE id=?", [ke(wahl[1].id).id]);
+    App.run("UPDATE kontrollergebnisse SET ergebnis='', anwesend=1, heft_form='' WHERE id=?", [ke(wahl[2].id).id]);
+    KontrolleHandler.renderUebersicht(); await warte(300);
+    wahl.forEach(x => KontrolleHandler.uebWaehlen(x.id, true)); await warte(200);
+    const knoepfe = [...document.querySelectorAll('#uebSammel button')].map(b => b.textContent.trim());
+    // Bögen nur der Auswahl: ein PDF mit genau diesen Azubis
+    let pdfIds = null; const alt = PlanungHandler.exportTerminPDF;
+    PlanungHandler.exportTerminPDF = (t, ids) => { pdfIds = { t, ids: (ids || []).slice() }; };
+    KontrolleHandler.uebBoegenAuswahl();
+    PlanungHandler.exportTerminPDF = alt;
+    document.querySelector('#uebSammel button[onclick="KontrolleHandler.uebMailAuswahl()"]').click(); await warte(500);
+    const d = Workflows._individualData;
+    const titel = (document.querySelector('#modalOverlay h3, #modalOverlay .modal-title, #modalTitle') || {}).textContent || '';
+    const out = {
+      knoepfe, pdfIds, tid, wahl: wahl.map(x => x.id), titel,
+      hinweis: (document.getElementById('mailAuswahlHinweis') || {}).textContent || '',
+      betriebe: d ? d.betriebe.length : -1, azubis: d ? d.betriebe.flatMap(g => g.azubis.map(a => a.id)) : [],
+      zeilen: document.querySelectorAll('#betriebMailListe [id^="betriebMailZeile_"], #betriebMailListe .mail-zeile').length,
+      vorlagen: d ? d.betriebe.map((g, i) => Workflows._betriebVorlageFuer(i)) : [],
+      status: App.scalar('SELECT status FROM kontrolltermine WHERE id=?', [tid]),
+    };
+    // Entwurf des ersten Betriebs: echte Bögen nur der Auswahl
+    const e = d ? Workflows._betriebEntwurf(0) : null;
+    out.boegen = e ? e.boegen : -1; out.erwartet = d ? d.betriebe[0].azubis.filter(a => a.ke && a.ke.ergebnis).length : -2;
+    out.fehlend = e ? e.fehlend.length : -1; out.namen = e ? e.anhaenge.map(a => a.name.slice(0, 22)) : [];
+    out.fremdeNamen = d && e ? App.getTerminSchueler(tid).filter(x => !out.azubis.includes(x.id) && x.betrieb_id === d.betriebe[0].betriebId).some(x => e.m.body.includes(x.nachname + ', ' + x.vorname)) : null;
+    Workflows.betriebEntwurfLaden(0); await warte(300);
+    out.nachbereitet = App.scalar("SELECT COALESCE(nachbereitet_am,'') FROM kontrolltermine WHERE id=?", [tid]);
+    App.closeModal(); await warte(300);
+    // Einzelansicht: ⋯-Menü
+    KontrolleHandler.enterSchüler(KontrolleHandler.currentSchuelerList.findIndex(x => x.id === wahl[0].id)); await warte(600);
+    out.menue = [...document.querySelectorAll('.ke-leiste .aktionen-menue [onclick*="betriebMailFuer"], .ke-leiste [onclick*="betriebMailFuer"]')].map(x => x.textContent.trim());
+    KontrolleHandler.betriebMailFuer([wahl[0].id]); await warte(400);
+    const d1 = Workflows._individualData;
+    out.einzeln = d1 ? { betriebe: d1.betriebe.length, azubis: d1.betriebe.flatMap(g => g.azubis.map(a => a.id)), hinweis: !!document.getElementById('mailAuswahlHinweis') } : null;
+    App.closeModal(); await warte(300);
+    KontrolleHandler.uebAuswahlLeeren && KontrolleHandler.uebAuswahlLeeren();
+    return out;
+  });
+  if (!r) check(false, 'Kein laufender Termin mit drei passenden Azubis in der Demo');
+  else {
+    check(r.knoepfe.includes('▤ Bögen (PDF)') && r.knoepfe.includes('✉︎ E-Mail an Betriebe'), 'Sammelleiste: „▤ Bögen (PDF)“ und „✉︎ E-Mail an Betriebe“');
+    check(r.pdfIds && r.pdfIds.t === r.tid && r.pdfIds.ids.slice().sort().join() === r.wahl.slice().sort().join(), 'Bögen (PDF) gehen nur für die drei markierten Azubis hinaus');
+    check(r.azubis.length === 2 && r.azubis.every(id => r.wahl.slice(0, 2).includes(id)) && /1 ohne Ergebnis ist nicht dabei/.test(r.hinweis), `E-Mail-Liste: die zwei bewerteten Azubis, der offene bleibt draußen (${r.betriebe} Betrieb${r.betriebe === 1 ? '' : 'e'})`);
+    check(r.vorlagen.length === r.betriebe && r.vorlagen.every(v => v === 'betrieb_ok' || v === 'betrieb_maengel'), `Ergebnis-Vorlagen im laufenden Termin (${[...new Set(r.vorlagen)].join(', ')})`);
+    check(r.boegen === r.erwartet && r.boegen >= 1 && r.fehlend === 0 && r.namen.every(n => /^BH-Durchsicht_/.test(n) || /^Checkliste_/.test(n)) && r.fremdeNamen === false, `Entwurf: ${r.boegen} echte${r.boegen === 1 ? 'r Bogen' : ' Bögen'} nur der Auswahl, kein anderer Azubi des Betriebs im Text`);
+    check(r.status === 'geplant' && r.nachbereitet === '', 'Termin bleibt geplant und gilt nicht als nachbereitet');
+    check(r.menue.some(t => /E-Mail an den Betrieb \(mit Bogen\)/.test(t)), 'Einzelansicht: ⋯ → „✉︎ E-Mail an den Betrieb (mit Bogen)“');
+    check(r.einzeln && r.einzeln.betriebe === 1 && r.einzeln.azubis.join() === String(r.wahl[0]) && r.einzeln.hinweis, 'Aus der Einzelansicht: ein Betrieb, genau dieser Azubi');
+  }
+  check(errors.length === before, 'Auswahl-E-Mails aus der Durchsicht ohne Konsolenfehler');
 }
 
 if (errors.length) {

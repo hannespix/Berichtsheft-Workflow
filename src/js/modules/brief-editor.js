@@ -169,7 +169,7 @@ const BriefEditor = {
   async zuruecksetzen() {
     const s = this._stand, m = this.aktuell(); if (!s || !m) return;
     if (m._geaendert && !(await App.confirm('Alle Änderungen an diesem Brief verwerfen und den automatischen Text wiederherstellen?', { titel: 'Brief zurücksetzen', ok: 'Zurücksetzen', gefaehrlich: true }))) return;
-    const neu = Workflows.briefModelle(s.terminId, { nurKey: m.key })[0];
+    const neu = Workflows.briefModelle(s.terminId, { nurKey: m.betriebKey || m.key, nurIds: m.nurIds || null })[0];
     if (neu) this._entwuerfe[s.terminId][m.key] = neu;
     this.zeichnen();
   },
