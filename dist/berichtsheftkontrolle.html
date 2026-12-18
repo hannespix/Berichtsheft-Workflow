@@ -7695,6 +7695,14 @@ body.dark-mode .hp-code.an { color: #1F1D1B; }
 .wv-tabelle .chk-wv, .wv-tabelle #chkAllWV { width: 16px; height: 16px; accent-color: var(--clr-forest); margin: 0; }
 .wv-klasse { font-size: 12px; color: var(--clr-text-light); }
 .sammel-leiste .wv-sl-loeschen { color: var(--clr-red); }
+
+/* Prüfer-Dialog: Signatur mit Vorschau */
+.sig-hilfe { margin-top: 6px; font-size: 12px; color: var(--clr-text-light); }
+.sig-hilfe summary { cursor: pointer; color: var(--clr-text); }
+.sig-hilfe code { background: var(--clr-warm); padding: 1px 4px; border-radius: 3px; font-size: 12px; }
+.sig-vorschau-kopf { margin-top: 10px; font-size: 12px; color: var(--clr-text-light); }
+.sig-vorschau { margin-top: 4px; padding: 12px 14px; background: #ffffff; border: 1px solid var(--clr-sand); border-radius: var(--radius); max-height: 260px; overflow: auto; }
+.sig-vorschau-leer { font-size: 12px; color: #56524E; }
 </style>
 </head>
 <body>
@@ -8302,7 +8310,7 @@ const App = {
   // Programmstand: build.sh setzt hier den Zeitpunkt des Builds ein. Zwei
   // Rechner mit verschiedenen Ständen der HTML-Datei sehen sich sonst nie an –
   // die Kennung steht im Zustandsbild und unter Wartung → Verbindung.
-  BUILD: '2026-12-18 14:56 UTC',
+  BUILD: '2026-12-18 15:07 UTC',
   db: null,
   dbFileHandle: null,
   dbLastModified: null,
@@ -16406,7 +16414,18 @@ const App = {
   // false = keine Reply-To-Zeile. html: zusätzlich eine HTML-Fassung (Tabellen) –
   // dann trägt der Entwurf beide Fassungen (multipart/alternative), Outlook zeigt
   // die HTML-Fassung, die Textfassung bleibt für Programme ohne HTML
-  emlErzeugen({ to, cc, bcc, subject, body, html, anhaenge, replyTo }) {
+  emlErzeugen({ to, cc, bcc, subject, body, html, anhaenge, replyTo, inline }) {
+    // Steht eine gestaltete Signatur im Text und der Aufrufer liefert keine
+    // HTML-Fassung, entsteht sie hier – sonst gingen Verweise und Logo verloren
+    if (!html && typeof Workflows !== 'undefined' && Workflows._mailHtml) {
+      try { const sg = this.signaturIn(body); if (sg && this.signaturGestaltet(sg.roh)) html = Workflows._mailHtml(subject, body, '', []); } catch(e) {}
+    }
+    // Eingebettete Bilder (Content-ID): das Logo der Signatur
+    const bilder = (inline || []).filter(b => b && b.bytes && b.cid);
+    if (html && String(html).includes('cid:' + this.SIGNATUR_LOGO_CID) && !bilder.some(b => b.cid === this.SIGNATUR_LOGO_CID)) {
+      const l = this.signaturLogo();
+      if (l) bilder.push({ cid: this.SIGNATUR_LOGO_CID, name: l.name, bytes: l.bytes, typ: l.typ });
+    }
     // Empfängerlisten gefaltet (eine Adresse je Zeile) – lange Bcc-Listen bleiben unter 78 Zeichen je Zeile
     const liste = (v) => (Array.isArray(v) ? v : String(v || '').split(/[;,]/)).map(x => String(x).trim()).filter(Boolean).join(',\r\n ');
     const antwort = replyTo === false ? '' : (replyTo || this.antwortKopf());
@@ -16427,9 +16446,15 @@ const App = {
     const alt = '----=_bhk_alt_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
     const textTeil = html ? [`Content-Type: multipart/alternative; boundary="${alt}"`, '', '--' + alt, ...nurText, '', '--' + alt,
       'Content-Type: text/html; charset="utf-8"', 'Content-Transfer-Encoding: base64', '', this._b64Zeilen(new TextEncoder().encode(String(html))), '', '--' + alt + '--'] : nurText;
+    // Mit eingebetteten Bildern: Outlooks Aufbau multipart/related um die beiden
+    // Fassungen – nur so steht das Bild im Text statt in der Anhangsleiste
+    const rel = '----=_bhk_rel_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+    const koerper = html && bilder.length ? [`Content-Type: multipart/related; type="multipart/alternative"; boundary="${rel}"`, '', '--' + rel, ...textTeil,
+      ...bilder.flatMap(b => ['', '--' + rel, `Content-Type: ${b.typ || 'image/png'}; name="${b.name || 'bild.png'}"`, 'Content-Transfer-Encoding: base64', `Content-ID: <${b.cid}>`, `Content-Disposition: inline; filename="${b.name || 'bild.png'}"`, '', this._b64Zeilen(b.bytes)]),
+      '', '--' + rel + '--'] : textTeil;
     const teile = (anhaenge || []).filter(a => a && a.bytes && a.name);
-    if (!teile.length) return kopf.concat(textTeil).join('\r\n') + '\r\n';
-    const zeilen = kopf.concat([`Content-Type: multipart/mixed; boundary="${grenze}"`, '', 'This is a multi-part message in MIME format.', '', '--' + grenze], textTeil);
+    if (!teile.length) return kopf.concat(koerper).join('\r\n') + '\r\n';
+    const zeilen = kopf.concat([`Content-Type: multipart/mixed; boundary="${grenze}"`, '', 'This is a multi-part message in MIME format.', '', '--' + grenze], koerper);
     teile.forEach(a => {
       // Endung bleibt (PDF, Word); ohne Endung gilt PDF
       const endung = (a.name.match(/\.(pdf|docx|xlsx|txt)$/i) || [null, 'pdf'])[1].toLowerCase();
@@ -19665,19 +19690,143 @@ Mit freundlichen Grüßen
     'Hannes Pix': `Mit freundlichen Grüßen
 Hannes Pix
 
-Hannes Pix Ausbildungsberatung Gartenbau 🌻
+[Logo]
+---
+**Hannes Pix** Ausbildungsberatung Gartenbau 🌻
 Referat 31 - Recht und Verwaltung, Bildung
 Bertoldstraße 43
 79098 Freiburg
 
 Telefon: (+49) 761 208-1356
 E-Mail: hannes.pix@rpf.bwl.de oder Abteilung3@rpf.bwl.de
-Internet: www.rp-freiburg.de
-
+Internet: [www.rp-freiburg.de](https://www.rp-freiburg.de)
+---
 Das Regierungspräsidium in den sozialen Netzwerken:
-Facebook | Instagram | X
-
-Informationen zum Schutz personenbezogener Daten finden Sie auf unserer Internetseite oder postalisch auf Anfrage.`,
+[Facebook](https://www.facebook.com/RegierungspraesidiumFreiburg/) | [Instagram](https://www.instagram.com/regierungspraesidium_freiburg/) | [X](https://x.com/RPFreiburg)
+---
+klein: Informationen zum Schutz personenbezogener Daten finden Sie [auf unserer Internetseite](https://rp.baden-wuerttemberg.de/fileadmin/RP-Internet/_DocumentLibraries/DSE/A-01.pdf) oder postalisch auf Anfrage.`,
+  },
+  // ── Signatur: Text mit leichter Auszeichnung → Text- und HTML-Fassung ──
+  // Im Prüfer-Dialog steht die Signatur als Text. Vier Zeichen machen daraus
+  // in den Outlook-Entwürfen eine gestaltete Signatur:
+  //   [Text](https://…)  Verweis        **Text**  fett
+  //   ---                Trennlinie     [Logo]    Landeslogo (eingebettetes Bild)
+  //   klein: Text        kleine Schrift (Datenschutzhinweis)
+  // E-Mail-Adressen, www-Adressen und die Nummer hinter „Telefon:“ werden von
+  // selbst zu Verweisen. Die Textfassung (E-Mail-Link, Kopieren, Text-Teil des
+  // Entwurfs) zeigt nur die Wörter.
+  SIGNATUR_LOGO_CID: 'bhk-logo@rpf',
+  SIGNATUR_LINK: /\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:|tel:)[^\s)]+)\)/g,
+  signaturText(roh) {
+    return String(roh || '').replace(/\r\n/g, '\n').split('\n')
+      .filter(z => !/^\s*\[logo\]\s*$/i.test(z))
+      .map(z => /^\s*-{3,}\s*$/.test(z) ? '' : z.replace(/^\s*klein:\s*/i, '').replace(this.SIGNATUR_LINK, '$1').replace(/\*\*([^*\n]+)\*\*/g, '$1'))
+      .join('\n').replace(/\n{3,}/g, '\n\n').replace(/\s+$/, '');
+  },
+  // Trägt die Signatur Auszeichnung oder etwas, das zum Verweis wird?
+  signaturGestaltet(roh) {
+    const t = String(roh || '');
+    return /^\s*\[logo\]\s*$/im.test(t) || /^\s*-{3,}\s*$/m.test(t) || /^\s*klein:/im.test(t) || /\*\*[^*\n]+\*\*/.test(t) || new RegExp(this.SIGNATUR_LINK.source).test(t);
+  },
+  _sigH(x) { return String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); },
+  // Eine Zeile: Verweise, fett, E-Mail- und www-Adressen (alles andere maskiert)
+  _sigZeile(z, farbe) {
+    const h = this._sigH;
+    const link = (ziel, text) => `<a href="${h(ziel)}" style="color:${farbe};text-decoration:underline">${text}</a>`;
+    const re = /\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:|tel:)[^\s)]+)\)|\*\*([^*\n]+)\*\*|([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})|((?:https?:\/\/|www\.)[^\s<>()|]*[^\s<>()|.,;:!?])/g;
+    // „Telefon: (+49) 761 208-1356“ → Nummer als tel-Verweis
+    const tel = z.match(/^(\s*(?:Telefon|Tel\.?|Mobil|Handy)\s*:\s*)(\(?\+?\d[\d\s()\/.-]{4,}\d)\s*$/i);
+    if (tel) {
+      let nr = tel[2].replace(/[^\d+]/g, '');
+      if (!nr.startsWith('+')) nr = /^\(?\s*\+/.test(tel[2]) ? '+' + nr : nr.startsWith('00') ? '+' + nr.slice(2) : nr.startsWith('0') ? '+49' + nr.slice(1) : nr;
+      return h(tel[1]) + link('tel:' + nr, h(tel[2]));
+    }
+    let out = '', pos = 0, m;
+    while ((m = re.exec(z))) {
+      out += h(z.slice(pos, m.index));
+      if (m[1]) out += link(m[2], h(m[1]));
+      else if (m[3]) out += `<strong>${h(m[3])}</strong>`;
+      else if (m[4]) out += link('mailto:' + m[4], h(m[4]));
+      else out += link(/^www\./i.test(m[5]) ? 'https://' + m[5] : m[5], h(m[5]));
+      pos = re.lastIndex;
+    }
+    return out + h(z.slice(pos));
+  },
+  // HTML-Fassung für den Entwurf (nur Inline-Stile, Tabellen für Linien – Outlook
+  // setzt mit der Word-Engine). opts.logo: 'cid' = eingebettetes Bild des Entwurfs,
+  // eine data-URL für die Vorschau, sonst kein Logo.
+  signaturHtml(roh, opts) {
+    const o = opts || {};
+    const F = { text: '#2A2623', leise: '#56524E' };
+    const schrift = 'font-family:Arial,Helvetica,sans-serif';
+    const teile = [];
+    let absatz = [], klein = false;
+    const fertig = () => {
+      if (!absatz.length) return;
+      teile.push(`<p style="margin:0 0 12px 0;${schrift};font-size:${klein ? '12px' : '13px'};line-height:1.4;color:${klein ? F.leise : F.text}">${absatz.join('<br>')}</p>`);
+      absatz = []; klein = false;
+    };
+    String(roh || '').replace(/\r\n/g, '\n').replace(/\s+$/, '').split('\n').forEach(z => {
+      if (/^\s*\[logo\]\s*$/i.test(z)) {
+        fertig();
+        const logo = o.logo ? this.signaturLogo() : null;
+        if (logo) teile.push(`<p style="margin:0 0 10px 0"><img src="${o.logo === 'cid' ? 'cid:' + this.SIGNATUR_LOGO_CID : this._sigH(o.logo === true ? logo.dataUrl : o.logo)}" width="${logo.breite}" height="${logo.hoehe}" alt="Baden-Württemberg – Regierungspräsidium Freiburg" style="display:block;border:0;width:${logo.breite}px;height:${logo.hoehe}px"></p>`);
+        return;
+      }
+      if (/^\s*-{3,}\s*$/.test(z)) {
+        fertig();
+        teile.push(`<table role="presentation" width="355" cellpadding="0" cellspacing="0" border="0" style="width:355px;max-width:100%;margin:0 0 4px 0;mso-table-lspace:0;mso-table-rspace:0"><tr><td height="6" style="border-top:1px solid ${F.text};height:6px;line-height:6px;mso-line-height-rule:exactly">&nbsp;</td></tr></table>`);
+        return;
+      }
+      if (!z.trim()) { fertig(); return; }
+      const k = /^\s*klein:\s*/i.test(z);
+      if (absatz.length && k !== klein) fertig();
+      klein = k;
+      absatz.push(this._sigZeile(k ? z.replace(/^\s*klein:\s*/i, '') : z, k ? F.leise : F.text));
+    });
+    fertig();
+    return teile.join('');
+  },
+  // Landeslogo für die Signatur (aus der Kopfzeile der App): PNG, doppelte
+  // Auflösung für 212 px Breite. Ohne Oberfläche bzw. ohne Logo: null.
+  signaturLogo() {
+    if (this._sigLogo !== undefined) return this._sigLogo;
+    try {
+      const img = typeof document !== 'undefined' && document.querySelector ? document.querySelector('img.topbar-logo--pos') : null;
+      if (!img || !img.src || !img.naturalWidth) { if (img && img.src && !img.complete) return null; this._sigLogo = null; return null; }
+      const breite = 212, hoehe = Math.round(breite * img.naturalHeight / img.naturalWidth);
+      const c = document.createElement('canvas'); c.width = breite * 2; c.height = hoehe * 2;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      const dataUrl = c.toDataURL('image/png');
+      const roh = atob(dataUrl.split(',')[1]);
+      const bytes = new Uint8Array(roh.length);
+      for (let i = 0; i < roh.length; i++) bytes[i] = roh.charCodeAt(i);
+      this._sigLogo = { dataUrl, bytes, breite, hoehe, name: 'rpf-logo.png', typ: 'image/png' };
+    } catch(e) { this._sigLogo = null; }
+    return this._sigLogo;
+  },
+  // Welche hinterlegte Signatur steht in diesem E-Mail-Text? → { roh, text, von, bis }
+  // (gesucht wird die Textfassung, wie mitSignatur sie einsetzt; die längste gewinnt)
+  signaturIn(text) {
+    const t = String(text || '').replace(/\r\n/g, '\n');
+    if (!t) return null;
+    let treffer = null;
+    try {
+      this.query("SELECT signatur FROM pruefer WHERE COALESCE(signatur,'')!=''").forEach(r => {
+        const txt = this.signaturText(r.signatur);
+        if (!txt) return;
+        const von = t.lastIndexOf(txt);
+        if (von >= 0 && (!treffer || txt.length > treffer.text.length)) treffer = { roh: String(r.signatur).replace(/\r\n/g, '\n'), text: txt, von, bis: von + txt.length };
+      });
+    } catch(e) {}
+    return treffer;
+  },
+  // Vorschau im Tool: das eingebettete Logo des Entwurfs als data-URL zeigen
+  signaturVorschau(html) {
+    const l = this.signaturLogo();
+    return String(html || '').split('cid:' + this.SIGNATUR_LOGO_CID).join(l ? l.dataUrl : '');
   },
   // Signatur zu einem Namen oder einer Prüferliste („Zilz, Pix“): die
   // angemeldete Person zuerst, wenn sie dazugehört – sie versendet die E-Mail
@@ -19694,7 +19843,9 @@ Informationen zum Schutz personenbezogener Daten finden Sie auf unserer Internet
   // durch die Signatur ersetzen; was danach noch kommt („Anlage: …“), rückt
   // vor die Signatur. Ohne hinterlegte Signatur bleibt der Text unverändert.
   mitSignatur(body, name) {
-    const sig = this.signaturVon(name);
+    // Textfassung der Signatur (ohne Auszeichnung); die HTML-Fassung des
+    // Entwurfs findet sie daran wieder (signaturIn) und setzt Verweise und Logo
+    const sig = this.signaturText(this.signaturVon(name));
     if (!sig) return body;
     const zeilen = String(body || '').replace(/\r\n/g, '\n').split('\n');
     let g = -1;
@@ -20315,6 +20466,17 @@ Informationen zum Schutz personenbezogener Daten finden Sie auf unserer Internet
           this.db.run("INSERT OR REPLACE INTO einstellungen (schluessel,wert) VALUES ('signatur_vorgabe_v1','1')");
         }
       } catch(e) { console.warn('Signatur-Vorgabe:', e); }
+      // Gestaltete Signatur (Verweise, Logo, Linien): wer noch genau die
+      // Textfassung der Vorgabe trägt, bekommt die neue – eigene Texte bleiben
+      try {
+        if (!this.scalar("SELECT wert FROM einstellungen WHERE schluessel='signatur_vorgabe_v2'")) {
+          Object.entries(this.SIGNATUR_VORGABEN).forEach(([name, sig]) => {
+            const alt = this.scalar('SELECT signatur FROM pruefer WHERE name=?', [name]);
+            if (alt && alt !== sig && this.signaturText(alt) === this.signaturText(sig) && !this.signaturGestaltet(alt)) this.db.run('UPDATE pruefer SET signatur=? WHERE name=?', [sig, name]);
+          });
+          this.db.run("INSERT OR REPLACE INTO einstellungen (schluessel,wert) VALUES ('signatur_vorgabe_v2','1')");
+        }
+      } catch(e) { console.warn('Signatur-Vorgabe (gestaltet):', e); }
       // „nur bei Zusatzvereinbarung“ fallen aus den Standard-Textbausteinen und
       // aus gespeicherten Vorlagen heraus (einmalig, nur der alte Wortlaut)
       try {
@@ -24064,6 +24226,7 @@ const Views = {
               <h4 class="help-untertitel">E-Mails an die Betriebe nach der Kontrolle</h4>
               <p>Über „Betriebe anschreiben“ (Termin-Menü oder Abschluss-Assistent) → „✉︎ Individuelle E-Mails“ öffnet sich <strong>eine Liste aller Betriebe des Termins</strong>: je Betrieb die passende Vorlage (Mängelmitteilung, Nachhol-Aufforderung bei Abwesenheit, Bestätigung ohne Beanstandung), die Azubis mit Ergebnis und darunter, <strong>was nachzuholen ist</strong> – dieselben Sätze wie in der Bemerkung und auf dem Bogen („Fehlende Tagesberichte nachholen (2 Wochen: AJ 2: KW 40, 41)“, „Individueller Ausbildungsplan (1.1) fehlt …“).</p>
               <p>• <strong>Optionen</strong> über der Liste, je Person gemerkt: <em>Ansprechpartner namentlich ansprechen</em> (Standard aus – „Sehr geehrte Damen und Herren“ reicht meist), <em>Signatur</em> (Standard: die angemeldete Person; jeder andere Prüfer wählbar; oder „keine“ – dann endet der Text vor der Grußformel und Outlook hängt beim Senden die eigene Signatur an) und <em>Durchsichtsbögen anhängen</em>. Die Vorschau in der Liste zeigt sofort den geänderten Text.</p>
+              <p>• <strong>Signatur mit Verweisen, Logo und Linien:</strong> Im Signaturtext machen fünf Zeichen aus dem Text eine gestaltete Signatur: <code>[Text](https://…)</code> wird ein Verweis, <code>**Text**</code> fett, eine Zeile <code>---</code> eine Trennlinie, eine Zeile <code>[Logo]</code> das Landeslogo, <code>klein: Text</code> kleine Schrift (Datenschutzhinweis). E-Mail-Adressen, www-Adressen und die Nummer hinter „Telefon:“ werden von selbst zu Verweisen. Der Prüfer-Dialog zeigt darunter, wie die Signatur im Entwurf aussieht. Gestaltet erscheint sie in allen <strong>Outlook-Entwürfen</strong> (⬇ Entwurf, ZIP, Rundmail, Wiedervorlage, Brief-Editor) – das Logo steckt als Bild im Entwurf, es wird nichts aus dem Netz geladen. „In Outlook öffnen“ (E-Mail-Link) und „Text kopieren“ können nur Text übergeben; dort stehen die Wörter ohne Verweise.</p>
               <p>• <strong>E-Mail-Signatur:</strong> Unter Stammdaten → Prüfer → „Bearbeiten“ lässt sich je Person eine eigene E-Mail-Signatur hinterlegen (reiner Text, am besten mit Grußformel). Sie ersetzt in allen E-Mail-Entwürfen – an Betriebe, Azubis, Schulen und Ämter – den Schluss der Vorlage (Grußformel, Name, Adresse), sobald diese Person unterschreibt; die Auswahl <em>Signatur</em> kennzeichnet solche Personen mit „eigene Signatur“. Ohne hinterlegte Signatur bleibt der Schluss der Vorlage. Briefe tragen weiter Absender und Unterschrift des Briefbogens.</p>
               <p>• <strong>Art der E-Mails wählen:</strong> Nach der Durchsicht stehen über der Liste vier Häkchen – <em>Alle</em>, <em>Mängel</em>, <em>In Ordnung</em>, <em>Nachholung</em> –, jeweils mit der Zahl der Betriebe. Nur die angehakten Arten stehen in der Liste; „Nächste öffnen“ und „Alle als Outlook-Entwürfe (ZIP)“ nehmen ebenfalls nur sie (die LIESMICH-Datei im ZIP nennt die Auswahl). So lassen sich zum Beispiel zuerst die Mängelmitteilungen und die Nachhol-Aufforderungen versenden und die Bestätigungen „ohne Beanstandung“ später. Die Art folgt der Vorlage der E-Mail; ein Betrieb mit einem am Kontrolltag abwesenden Azubi zählt zusätzlich zur <em>Nachholung</em>, auch wenn seine E-Mail zugleich Ergebnisse anderer Azubis nennt. Eigene E-Mails der Azubis richten sich nach ihrem eigenen Ergebnis. Als „nachbereitet“ gilt der Termin erst, wenn alle Betriebe angeschrieben sind – nicht nur die der Auswahl.</p>
               <p>• <strong>Nachholung für Abwesende – Datum, Form und Ort:</strong> Nach der Durchsicht steht unter den Optionen die Zeile <em>Nachholung</em>. Dort tragen Sie ein, was in den Nachhol-Aufforderungen stehen soll: das <strong>Datum</strong>, die <strong>Form</strong> der Nachreichung (per E-Mail als PDF, per Post, persönlich – mehrere sind möglich) und für die persönliche Vorlage auf Wunsch <strong>Ort und Uhrzeit</strong> (wer dort etwas einträgt, bekommt „persönlich“ mit angehakt). Ist nur „persönlich“ angehakt, gilt das Datum als Nachholtermin („Der Nachholtermin ist am Dienstag, 12.01.2027 …“), sonst als Frist („bis spätestens …“). Unter der Zeile steht der Satz so, wie er in der E-Mail erscheint. Haben Sie über „Nachholtermin anlegen“ schon einen Termin angelegt, sind Datum und Ort von dort übernommen; umgekehrt legt „als Nachholtermin anlegen“ den Termin aus dem eingetragenen Datum an. Die Angaben gelten je Termin für alle Kollegen – in der E-Mail an den Betrieb, in der eigenen E-Mail an den Azubi, im Brief und in der Liste „Was ist noch zu erledigen?“; die offenen Wiedervorlagen der Abwesenden bekommen dasselbe Datum. Wer die Vorlage „Nachhol-Aufforderung“ selbst angepasst hat, fügt dort den Platzhalter <code>{nachreich_satz}</code> ein (der bisherige Satz wurde automatisch ersetzt; <code>{frist}</code> nennt weiter nur das Datum).</p>
@@ -25893,11 +26056,27 @@ const StammdatenTab = {
       <div class="form-group"><label>E-Mail</label><input class="form-control" id="mPrEmail" value="${esc(p.email || '')}"></div>
       <div class="form-group"><label>Telefon <span style="font-weight:400;color:var(--clr-text-light)">(steht im Briefkopf der PDF-Briefe an Betriebe)</span></label><input class="form-control" id="mPrTelefon" value="${esc(p.telefon || '')}" placeholder="0761 208-1234"></div>
       <div class="form-group"><label for="mPrSignatur">E-Mail-Signatur <span style="font-weight:400;color:var(--clr-text-light)">(ersetzt in E-Mail-Entwürfen Grußformel und Absenderblock)</span></label>
-        <textarea class="form-control" id="mPrSignatur" rows="9" placeholder="Mit freundlichen Grüßen&#10;Vorname Nachname&#10;&#10;Funktion&#10;Referat …&#10;Telefon: …&#10;E-Mail: …">${esc(p.signatur || '')}</textarea>
-        <div style="font-size:12px;color:var(--clr-text-light);margin-top:2px">Reiner Text, so wie er unter der E-Mail stehen soll – am besten mit Grußformel. Leer = Schluss der Vorlage (Grußformel, Name, Adresse des RP). Gilt, wenn diese Person unterschreibt (E-Mails an Betriebe, Azubis, Schulen, Ämter); Briefe bleiben beim Briefbogen.</div>
+        <textarea class="form-control" id="mPrSignatur" rows="11" spellcheck="false" oninput="StammdatenTab.signaturVorschau()" placeholder="Mit freundlichen Grüßen&#10;Vorname Nachname&#10;&#10;[Logo]&#10;---&#10;**Vorname Nachname** Funktion&#10;Referat …&#10;Telefon: …&#10;E-Mail: …&#10;Internet: [www.rp-freiburg.de](https://www.rp-freiburg.de)">${esc(p.signatur || '')}</textarea>
+        <div style="font-size:12px;color:var(--clr-text-light);margin-top:2px">Text, so wie er unter der E-Mail stehen soll – am besten mit Grußformel. Leer = Schluss der Vorlage (Grußformel, Name, Adresse des RP). Gilt, wenn diese Person unterschreibt (E-Mails an Betriebe, Azubis, Schulen, Ämter); Briefe bleiben beim Briefbogen.</div>
+        <details class="sig-hilfe"><summary>Verweise, Logo und Linien einfügen</summary><div>
+          <code>[Text](https://…)</code> Verweis · <code>**Text**</code> fett · <code>---</code> Trennlinie · <code>[Logo]</code> Landeslogo · <code>klein: Text</code> kleine Schrift.<br>
+          E-Mail-Adressen, www-Adressen und die Nummer hinter „Telefon:“ werden von selbst zu Verweisen. Gestaltet erscheint die Signatur in den <strong>Outlook-Entwürfen</strong> (⬇ Entwurf, ZIP); „In Outlook öffnen“ und „Text kopieren“ übergeben nur die Wörter.
+        </div></details>
+        <div class="sig-vorschau-kopf">So steht sie im Outlook-Entwurf:</div>
+        <div id="mPrSignaturVorschau" class="sig-vorschau" aria-live="polite">${StammdatenTab._signaturVorschauHtml(p.signatur || '')}</div>
       </div>
     `, `<button class="btn btn-secondary" onclick="App.closeModal()">Abbrechen</button>
         <button class="btn btn-primary" onclick="StammdatenTab.savePruefer()">Speichern</button>`);
+  },
+  // Vorschau der Signatur im Prüfer-Dialog (HTML-Fassung der Entwürfe, Logo als data-URL)
+  _signaturVorschauHtml(roh) {
+    const t = String(roh || '').trim();
+    if (!t) return '<span class="sig-vorschau-leer">Keine Signatur – es gilt der Schluss der Vorlage.</span>';
+    try { return App.signaturHtml(t, { logo: true }); } catch(e) { return esc(t); }
+  },
+  signaturVorschau() {
+    const feld = document.getElementById('mPrSignatur'), ziel = document.getElementById('mPrSignaturVorschau');
+    if (feld && ziel) ziel.innerHTML = this._signaturVorschauHtml(feld.value);
   },
   editPruefer(id) {
     const p = App.query('SELECT * FROM pruefer WHERE id=?', [id])[0];
@@ -37754,10 +37933,15 @@ const Workflows = {
   _mailHtml(betreff, text, tabellen, anlagen) {
     const F = this.MAIL_FARBEN, M = this.MAIL_MARKE;
     const absatz = (t) => { t = t.replace(/^\n+|\s+$/g, ''); return t ? `<p style="margin:0 0 12px 0">${this._h(t).replace(/\n/g, '<br>')}</p>` : ''; };
-    const teile = String(text || '').split(/\n{2,}/).map(p => {
+    const block = (t) => String(t || '').split(/\n{2,}/).map(p => {
       if (!p.includes(M)) return absatz(p);
       return p.split(M).map((t, i) => (i ? tabellen : '') + absatz(t)).join('');
     }).join('');
+    // Signatur des Prüfers: im Text steht ihre Textfassung – hier kommt die
+    // gestaltete (Verweise, fett, Linien, Logo als eingebettetes Bild)
+    const sig = App.signaturIn ? App.signaturIn(text) : null;
+    const t0 = String(text || '').replace(/\r\n/g, '\n');
+    const teile = sig ? block(t0.slice(0, sig.von)) + App.signaturHtml(sig.roh, { logo: 'cid' }) + block(t0.slice(sig.bis)) : block(text);
     const anl = (anlagen || []).length ? this._mailUeberschrift(`Anlagen (${anlagen.length})`)
       + `<p style="margin:0 0 12px 0;font-size:13px">${anlagen.map(n => '&#128206; ' + this._h(n)).join('<br>')}</p>` : '';
     return `<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${this._h(betreff)}</title></head>`
@@ -38793,7 +38977,7 @@ const Workflows = {
     const m = this._betriebMailInhalt(idx); if (!m) return;
     // So sieht der Entwurf in Outlook aus (HTML-Fassung mit Tabellen); der
     // E-Mail-Link („Öffnen“) kann nur die Textfassung übergeben
-    const inhalt = (m.html.match(/<body[^>]*>([\s\S]*)<\/body>/) || [null, ''])[1];
+    const inhalt = App.signaturVorschau((m.html.match(/<body[^>]*>([\s\S]*)<\/body>/) || [null, ''])[1]);
     const d = this._individualData, g = m.g;
     const bogen = this._bogenQuelle();
     const n = g.azubis.filter(a => bogen.erwartet(a)).length;
