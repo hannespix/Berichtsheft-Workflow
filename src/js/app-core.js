@@ -8422,7 +8422,18 @@ const App = {
   // false = keine Reply-To-Zeile. html: zusätzlich eine HTML-Fassung (Tabellen) –
   // dann trägt der Entwurf beide Fassungen (multipart/alternative), Outlook zeigt
   // die HTML-Fassung, die Textfassung bleibt für Programme ohne HTML
-  emlErzeugen({ to, cc, bcc, subject, body, html, anhaenge, replyTo }) {
+  emlErzeugen({ to, cc, bcc, subject, body, html, anhaenge, replyTo, inline }) {
+    // Steht eine gestaltete Signatur im Text und der Aufrufer liefert keine
+    // HTML-Fassung, entsteht sie hier – sonst gingen Verweise und Logo verloren
+    if (!html && typeof Workflows !== 'undefined' && Workflows._mailHtml) {
+      try { const sg = this.signaturIn(body); if (sg && this.signaturGestaltet(sg.roh)) html = Workflows._mailHtml(subject, body, '', []); } catch(e) {}
+    }
+    // Eingebettete Bilder (Content-ID): das Logo der Signatur
+    const bilder = (inline || []).filter(b => b && b.bytes && b.cid);
+    if (html && String(html).includes('cid:' + this.SIGNATUR_LOGO_CID) && !bilder.some(b => b.cid === this.SIGNATUR_LOGO_CID)) {
+      const l = this.signaturLogo();
+      if (l) bilder.push({ cid: this.SIGNATUR_LOGO_CID, name: l.name, bytes: l.bytes, typ: l.typ });
+    }
     // Empfängerlisten gefaltet (eine Adresse je Zeile) – lange Bcc-Listen bleiben unter 78 Zeichen je Zeile
     const liste = (v) => (Array.isArray(v) ? v : String(v || '').split(/[;,]/)).map(x => String(x).trim()).filter(Boolean).join(',\r\n ');
     const antwort = replyTo === false ? '' : (replyTo || this.antwortKopf());
@@ -8443,9 +8454,15 @@ const App = {
     const alt = '----=_bhk_alt_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
     const textTeil = html ? [`Content-Type: multipart/alternative; boundary="${alt}"`, '', '--' + alt, ...nurText, '', '--' + alt,
       'Content-Type: text/html; charset="utf-8"', 'Content-Transfer-Encoding: base64', '', this._b64Zeilen(new TextEncoder().encode(String(html))), '', '--' + alt + '--'] : nurText;
+    // Mit eingebetteten Bildern: Outlooks Aufbau multipart/related um die beiden
+    // Fassungen – nur so steht das Bild im Text statt in der Anhangsleiste
+    const rel = '----=_bhk_rel_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+    const koerper = html && bilder.length ? [`Content-Type: multipart/related; type="multipart/alternative"; boundary="${rel}"`, '', '--' + rel, ...textTeil,
+      ...bilder.flatMap(b => ['', '--' + rel, `Content-Type: ${b.typ || 'image/png'}; name="${b.name || 'bild.png'}"`, 'Content-Transfer-Encoding: base64', `Content-ID: <${b.cid}>`, `Content-Disposition: inline; filename="${b.name || 'bild.png'}"`, '', this._b64Zeilen(b.bytes)]),
+      '', '--' + rel + '--'] : textTeil;
     const teile = (anhaenge || []).filter(a => a && a.bytes && a.name);
-    if (!teile.length) return kopf.concat(textTeil).join('\r\n') + '\r\n';
-    const zeilen = kopf.concat([`Content-Type: multipart/mixed; boundary="${grenze}"`, '', 'This is a multi-part message in MIME format.', '', '--' + grenze], textTeil);
+    if (!teile.length) return kopf.concat(koerper).join('\r\n') + '\r\n';
+    const zeilen = kopf.concat([`Content-Type: multipart/mixed; boundary="${grenze}"`, '', 'This is a multi-part message in MIME format.', '', '--' + grenze], koerper);
     teile.forEach(a => {
       // Endung bleibt (PDF, Word); ohne Endung gilt PDF
       const endung = (a.name.match(/\.(pdf|docx|xlsx|txt)$/i) || [null, 'pdf'])[1].toLowerCase();
@@ -11681,19 +11698,143 @@ Mit freundlichen Grüßen
     'Hannes Pix': `Mit freundlichen Grüßen
 Hannes Pix
 
-Hannes Pix Ausbildungsberatung Gartenbau 🌻
+[Logo]
+---
+**Hannes Pix** Ausbildungsberatung Gartenbau 🌻
 Referat 31 - Recht und Verwaltung, Bildung
 Bertoldstraße 43
 79098 Freiburg
 
 Telefon: (+49) 761 208-1356
 E-Mail: hannes.pix@rpf.bwl.de oder Abteilung3@rpf.bwl.de
-Internet: www.rp-freiburg.de
-
+Internet: [www.rp-freiburg.de](https://www.rp-freiburg.de)
+---
 Das Regierungspräsidium in den sozialen Netzwerken:
-Facebook | Instagram | X
-
-Informationen zum Schutz personenbezogener Daten finden Sie auf unserer Internetseite oder postalisch auf Anfrage.`,
+[Facebook](https://www.facebook.com/RegierungspraesidiumFreiburg/) | [Instagram](https://www.instagram.com/regierungspraesidium_freiburg/) | [X](https://x.com/RPFreiburg)
+---
+klein: Informationen zum Schutz personenbezogener Daten finden Sie [auf unserer Internetseite](https://rp.baden-wuerttemberg.de/fileadmin/RP-Internet/_DocumentLibraries/DSE/A-01.pdf) oder postalisch auf Anfrage.`,
+  },
+  // ── Signatur: Text mit leichter Auszeichnung → Text- und HTML-Fassung ──
+  // Im Prüfer-Dialog steht die Signatur als Text. Vier Zeichen machen daraus
+  // in den Outlook-Entwürfen eine gestaltete Signatur:
+  //   [Text](https://…)  Verweis        **Text**  fett
+  //   ---                Trennlinie     [Logo]    Landeslogo (eingebettetes Bild)
+  //   klein: Text        kleine Schrift (Datenschutzhinweis)
+  // E-Mail-Adressen, www-Adressen und die Nummer hinter „Telefon:“ werden von
+  // selbst zu Verweisen. Die Textfassung (E-Mail-Link, Kopieren, Text-Teil des
+  // Entwurfs) zeigt nur die Wörter.
+  SIGNATUR_LOGO_CID: 'bhk-logo@rpf',
+  SIGNATUR_LINK: /\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:|tel:)[^\s)]+)\)/g,
+  signaturText(roh) {
+    return String(roh || '').replace(/\r\n/g, '\n').split('\n')
+      .filter(z => !/^\s*\[logo\]\s*$/i.test(z))
+      .map(z => /^\s*-{3,}\s*$/.test(z) ? '' : z.replace(/^\s*klein:\s*/i, '').replace(this.SIGNATUR_LINK, '$1').replace(/\*\*([^*\n]+)\*\*/g, '$1'))
+      .join('\n').replace(/\n{3,}/g, '\n\n').replace(/\s+$/, '');
+  },
+  // Trägt die Signatur Auszeichnung oder etwas, das zum Verweis wird?
+  signaturGestaltet(roh) {
+    const t = String(roh || '');
+    return /^\s*\[logo\]\s*$/im.test(t) || /^\s*-{3,}\s*$/m.test(t) || /^\s*klein:/im.test(t) || /\*\*[^*\n]+\*\*/.test(t) || new RegExp(this.SIGNATUR_LINK.source).test(t);
+  },
+  _sigH(x) { return String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); },
+  // Eine Zeile: Verweise, fett, E-Mail- und www-Adressen (alles andere maskiert)
+  _sigZeile(z, farbe) {
+    const h = this._sigH;
+    const link = (ziel, text) => `<a href="${h(ziel)}" style="color:${farbe};text-decoration:underline">${text}</a>`;
+    const re = /\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:|tel:)[^\s)]+)\)|\*\*([^*\n]+)\*\*|([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})|((?:https?:\/\/|www\.)[^\s<>()|]*[^\s<>()|.,;:!?])/g;
+    // „Telefon: (+49) 761 208-1356“ → Nummer als tel-Verweis
+    const tel = z.match(/^(\s*(?:Telefon|Tel\.?|Mobil|Handy)\s*:\s*)(\(?\+?\d[\d\s()\/.-]{4,}\d)\s*$/i);
+    if (tel) {
+      let nr = tel[2].replace(/[^\d+]/g, '');
+      if (!nr.startsWith('+')) nr = /^\(?\s*\+/.test(tel[2]) ? '+' + nr : nr.startsWith('00') ? '+' + nr.slice(2) : nr.startsWith('0') ? '+49' + nr.slice(1) : nr;
+      return h(tel[1]) + link('tel:' + nr, h(tel[2]));
+    }
+    let out = '', pos = 0, m;
+    while ((m = re.exec(z))) {
+      out += h(z.slice(pos, m.index));
+      if (m[1]) out += link(m[2], h(m[1]));
+      else if (m[3]) out += `<strong>${h(m[3])}</strong>`;
+      else if (m[4]) out += link('mailto:' + m[4], h(m[4]));
+      else out += link(/^www\./i.test(m[5]) ? 'https://' + m[5] : m[5], h(m[5]));
+      pos = re.lastIndex;
+    }
+    return out + h(z.slice(pos));
+  },
+  // HTML-Fassung für den Entwurf (nur Inline-Stile, Tabellen für Linien – Outlook
+  // setzt mit der Word-Engine). opts.logo: 'cid' = eingebettetes Bild des Entwurfs,
+  // eine data-URL für die Vorschau, sonst kein Logo.
+  signaturHtml(roh, opts) {
+    const o = opts || {};
+    const F = { text: '#2A2623', leise: '#56524E' };
+    const schrift = 'font-family:Arial,Helvetica,sans-serif';
+    const teile = [];
+    let absatz = [], klein = false;
+    const fertig = () => {
+      if (!absatz.length) return;
+      teile.push(`<p style="margin:0 0 12px 0;${schrift};font-size:${klein ? '12px' : '13px'};line-height:1.4;color:${klein ? F.leise : F.text}">${absatz.join('<br>')}</p>`);
+      absatz = []; klein = false;
+    };
+    String(roh || '').replace(/\r\n/g, '\n').replace(/\s+$/, '').split('\n').forEach(z => {
+      if (/^\s*\[logo\]\s*$/i.test(z)) {
+        fertig();
+        const logo = o.logo ? this.signaturLogo() : null;
+        if (logo) teile.push(`<p style="margin:0 0 10px 0"><img src="${o.logo === 'cid' ? 'cid:' + this.SIGNATUR_LOGO_CID : this._sigH(o.logo === true ? logo.dataUrl : o.logo)}" width="${logo.breite}" height="${logo.hoehe}" alt="Baden-Württemberg – Regierungspräsidium Freiburg" style="display:block;border:0;width:${logo.breite}px;height:${logo.hoehe}px"></p>`);
+        return;
+      }
+      if (/^\s*-{3,}\s*$/.test(z)) {
+        fertig();
+        teile.push(`<table role="presentation" width="355" cellpadding="0" cellspacing="0" border="0" style="width:355px;max-width:100%;margin:0 0 4px 0;mso-table-lspace:0;mso-table-rspace:0"><tr><td height="6" style="border-top:1px solid ${F.text};height:6px;line-height:6px;mso-line-height-rule:exactly">&nbsp;</td></tr></table>`);
+        return;
+      }
+      if (!z.trim()) { fertig(); return; }
+      const k = /^\s*klein:\s*/i.test(z);
+      if (absatz.length && k !== klein) fertig();
+      klein = k;
+      absatz.push(this._sigZeile(k ? z.replace(/^\s*klein:\s*/i, '') : z, k ? F.leise : F.text));
+    });
+    fertig();
+    return teile.join('');
+  },
+  // Landeslogo für die Signatur (aus der Kopfzeile der App): PNG, doppelte
+  // Auflösung für 212 px Breite. Ohne Oberfläche bzw. ohne Logo: null.
+  signaturLogo() {
+    if (this._sigLogo !== undefined) return this._sigLogo;
+    try {
+      const img = typeof document !== 'undefined' && document.querySelector ? document.querySelector('img.topbar-logo--pos') : null;
+      if (!img || !img.src || !img.naturalWidth) { if (img && img.src && !img.complete) return null; this._sigLogo = null; return null; }
+      const breite = 212, hoehe = Math.round(breite * img.naturalHeight / img.naturalWidth);
+      const c = document.createElement('canvas'); c.width = breite * 2; c.height = hoehe * 2;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      const dataUrl = c.toDataURL('image/png');
+      const roh = atob(dataUrl.split(',')[1]);
+      const bytes = new Uint8Array(roh.length);
+      for (let i = 0; i < roh.length; i++) bytes[i] = roh.charCodeAt(i);
+      this._sigLogo = { dataUrl, bytes, breite, hoehe, name: 'rpf-logo.png', typ: 'image/png' };
+    } catch(e) { this._sigLogo = null; }
+    return this._sigLogo;
+  },
+  // Welche hinterlegte Signatur steht in diesem E-Mail-Text? → { roh, text, von, bis }
+  // (gesucht wird die Textfassung, wie mitSignatur sie einsetzt; die längste gewinnt)
+  signaturIn(text) {
+    const t = String(text || '').replace(/\r\n/g, '\n');
+    if (!t) return null;
+    let treffer = null;
+    try {
+      this.query("SELECT signatur FROM pruefer WHERE COALESCE(signatur,'')!=''").forEach(r => {
+        const txt = this.signaturText(r.signatur);
+        if (!txt) return;
+        const von = t.lastIndexOf(txt);
+        if (von >= 0 && (!treffer || txt.length > treffer.text.length)) treffer = { roh: String(r.signatur).replace(/\r\n/g, '\n'), text: txt, von, bis: von + txt.length };
+      });
+    } catch(e) {}
+    return treffer;
+  },
+  // Vorschau im Tool: das eingebettete Logo des Entwurfs als data-URL zeigen
+  signaturVorschau(html) {
+    const l = this.signaturLogo();
+    return String(html || '').split('cid:' + this.SIGNATUR_LOGO_CID).join(l ? l.dataUrl : '');
   },
   // Signatur zu einem Namen oder einer Prüferliste („Zilz, Pix“): die
   // angemeldete Person zuerst, wenn sie dazugehört – sie versendet die E-Mail
@@ -11710,7 +11851,9 @@ Informationen zum Schutz personenbezogener Daten finden Sie auf unserer Internet
   // durch die Signatur ersetzen; was danach noch kommt („Anlage: …“), rückt
   // vor die Signatur. Ohne hinterlegte Signatur bleibt der Text unverändert.
   mitSignatur(body, name) {
-    const sig = this.signaturVon(name);
+    // Textfassung der Signatur (ohne Auszeichnung); die HTML-Fassung des
+    // Entwurfs findet sie daran wieder (signaturIn) und setzt Verweise und Logo
+    const sig = this.signaturText(this.signaturVon(name));
     if (!sig) return body;
     const zeilen = String(body || '').replace(/\r\n/g, '\n').split('\n');
     let g = -1;
@@ -12331,6 +12474,17 @@ Informationen zum Schutz personenbezogener Daten finden Sie auf unserer Internet
           this.db.run("INSERT OR REPLACE INTO einstellungen (schluessel,wert) VALUES ('signatur_vorgabe_v1','1')");
         }
       } catch(e) { console.warn('Signatur-Vorgabe:', e); }
+      // Gestaltete Signatur (Verweise, Logo, Linien): wer noch genau die
+      // Textfassung der Vorgabe trägt, bekommt die neue – eigene Texte bleiben
+      try {
+        if (!this.scalar("SELECT wert FROM einstellungen WHERE schluessel='signatur_vorgabe_v2'")) {
+          Object.entries(this.SIGNATUR_VORGABEN).forEach(([name, sig]) => {
+            const alt = this.scalar('SELECT signatur FROM pruefer WHERE name=?', [name]);
+            if (alt && alt !== sig && this.signaturText(alt) === this.signaturText(sig) && !this.signaturGestaltet(alt)) this.db.run('UPDATE pruefer SET signatur=? WHERE name=?', [sig, name]);
+          });
+          this.db.run("INSERT OR REPLACE INTO einstellungen (schluessel,wert) VALUES ('signatur_vorgabe_v2','1')");
+        }
+      } catch(e) { console.warn('Signatur-Vorgabe (gestaltet):', e); }
       // „nur bei Zusatzvereinbarung“ fallen aus den Standard-Textbausteinen und
       // aus gespeicherten Vorlagen heraus (einmalig, nur der alte Wortlaut)
       try {

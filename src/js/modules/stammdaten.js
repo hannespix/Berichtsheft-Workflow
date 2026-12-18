@@ -1174,11 +1174,27 @@ const StammdatenTab = {
       <div class="form-group"><label>E-Mail</label><input class="form-control" id="mPrEmail" value="${esc(p.email || '')}"></div>
       <div class="form-group"><label>Telefon <span style="font-weight:400;color:var(--clr-text-light)">(steht im Briefkopf der PDF-Briefe an Betriebe)</span></label><input class="form-control" id="mPrTelefon" value="${esc(p.telefon || '')}" placeholder="0761 208-1234"></div>
       <div class="form-group"><label for="mPrSignatur">E-Mail-Signatur <span style="font-weight:400;color:var(--clr-text-light)">(ersetzt in E-Mail-Entwürfen Grußformel und Absenderblock)</span></label>
-        <textarea class="form-control" id="mPrSignatur" rows="9" placeholder="Mit freundlichen Grüßen&#10;Vorname Nachname&#10;&#10;Funktion&#10;Referat …&#10;Telefon: …&#10;E-Mail: …">${esc(p.signatur || '')}</textarea>
-        <div style="font-size:12px;color:var(--clr-text-light);margin-top:2px">Reiner Text, so wie er unter der E-Mail stehen soll – am besten mit Grußformel. Leer = Schluss der Vorlage (Grußformel, Name, Adresse des RP). Gilt, wenn diese Person unterschreibt (E-Mails an Betriebe, Azubis, Schulen, Ämter); Briefe bleiben beim Briefbogen.</div>
+        <textarea class="form-control" id="mPrSignatur" rows="11" spellcheck="false" oninput="StammdatenTab.signaturVorschau()" placeholder="Mit freundlichen Grüßen&#10;Vorname Nachname&#10;&#10;[Logo]&#10;---&#10;**Vorname Nachname** Funktion&#10;Referat …&#10;Telefon: …&#10;E-Mail: …&#10;Internet: [www.rp-freiburg.de](https://www.rp-freiburg.de)">${esc(p.signatur || '')}</textarea>
+        <div style="font-size:12px;color:var(--clr-text-light);margin-top:2px">Text, so wie er unter der E-Mail stehen soll – am besten mit Grußformel. Leer = Schluss der Vorlage (Grußformel, Name, Adresse des RP). Gilt, wenn diese Person unterschreibt (E-Mails an Betriebe, Azubis, Schulen, Ämter); Briefe bleiben beim Briefbogen.</div>
+        <details class="sig-hilfe"><summary>Verweise, Logo und Linien einfügen</summary><div>
+          <code>[Text](https://…)</code> Verweis · <code>**Text**</code> fett · <code>---</code> Trennlinie · <code>[Logo]</code> Landeslogo · <code>klein: Text</code> kleine Schrift.<br>
+          E-Mail-Adressen, www-Adressen und die Nummer hinter „Telefon:“ werden von selbst zu Verweisen. Gestaltet erscheint die Signatur in den <strong>Outlook-Entwürfen</strong> (⬇ Entwurf, ZIP); „In Outlook öffnen“ und „Text kopieren“ übergeben nur die Wörter.
+        </div></details>
+        <div class="sig-vorschau-kopf">So steht sie im Outlook-Entwurf:</div>
+        <div id="mPrSignaturVorschau" class="sig-vorschau" aria-live="polite">${StammdatenTab._signaturVorschauHtml(p.signatur || '')}</div>
       </div>
     `, `<button class="btn btn-secondary" onclick="App.closeModal()">Abbrechen</button>
         <button class="btn btn-primary" onclick="StammdatenTab.savePruefer()">Speichern</button>`);
+  },
+  // Vorschau der Signatur im Prüfer-Dialog (HTML-Fassung der Entwürfe, Logo als data-URL)
+  _signaturVorschauHtml(roh) {
+    const t = String(roh || '').trim();
+    if (!t) return '<span class="sig-vorschau-leer">Keine Signatur – es gilt der Schluss der Vorlage.</span>';
+    try { return App.signaturHtml(t, { logo: true }); } catch(e) { return esc(t); }
+  },
+  signaturVorschau() {
+    const feld = document.getElementById('mPrSignatur'), ziel = document.getElementById('mPrSignaturVorschau');
+    if (feld && ziel) ziel.innerHTML = this._signaturVorschauHtml(feld.value);
   },
   editPruefer(id) {
     const p = App.query('SELECT * FROM pruefer WHERE id=?', [id])[0];

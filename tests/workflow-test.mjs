@@ -685,7 +685,9 @@ console.log('\n══ Outlook-Entwürfe (.eml) mit Durchsichtsbögen als ZIP ═
     db.run("UPDATE pruefer SET signatur='' WHERE name='Hannes Pix'"); db.run("DELETE FROM einstellungen WHERE schluessel='signatur_vorgabe_v1'");
     App.migrateDB();
     const vorgabe = App.scalar("SELECT signatur FROM pruefer WHERE name='Hannes Pix'") || '';
-    check(/^Mit freundlichen Grüßen\nHannes Pix\n\nHannes Pix Ausbildungsberatung Gartenbau 🌻\nReferat 31 - Recht und Verwaltung, Bildung\nBertoldstraße 43\n79098 Freiburg\n\nTelefon: \(\+49\) 761 208-1356\n/.test(vorgabe) && /postalisch auf Anfrage\.$/.test(vorgabe) && !/\]\(https?:/.test(vorgabe), 'Vorgabe: hinterlegte Signatur wird einmalig eingetragen (ohne Markdown-Reste)');
+    // Die Vorgabe trägt Auszeichnung (Verweise, Logo, Linien) – die Textfassung für die E-Mail nicht
+    const vorgabeText = App.signaturText(vorgabe);
+    check(/^Mit freundlichen Grüßen\nHannes Pix\n\nHannes Pix Ausbildungsberatung Gartenbau 🌻\nReferat 31 - Recht und Verwaltung, Bildung\nBertoldstraße 43\n79098 Freiburg\n\nTelefon: \(\+49\) 761 208-1356\n/.test(vorgabeText) && /postalisch auf Anfrage\.$/.test(vorgabeText) && !/\]\(https?:|\*\*|\[Logo\]|^---$|klein:/m.test(vorgabeText) && /\[Logo\]/.test(vorgabe), 'Vorgabe: hinterlegte Signatur wird einmalig eingetragen (Textfassung ohne Auszeichnung)');
     db.run("UPDATE pruefer SET signatur='' WHERE name='Hannes Pix'");
     App.migrateDB();
     check((App.scalar("SELECT signatur FROM pruefer WHERE name='Hannes Pix'") || '') === '', 'Geleerte Signatur kommt nicht von selbst zurück');

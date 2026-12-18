@@ -570,10 +570,15 @@ const Workflows = {
   _mailHtml(betreff, text, tabellen, anlagen) {
     const F = this.MAIL_FARBEN, M = this.MAIL_MARKE;
     const absatz = (t) => { t = t.replace(/^\n+|\s+$/g, ''); return t ? `<p style="margin:0 0 12px 0">${this._h(t).replace(/\n/g, '<br>')}</p>` : ''; };
-    const teile = String(text || '').split(/\n{2,}/).map(p => {
+    const block = (t) => String(t || '').split(/\n{2,}/).map(p => {
       if (!p.includes(M)) return absatz(p);
       return p.split(M).map((t, i) => (i ? tabellen : '') + absatz(t)).join('');
     }).join('');
+    // Signatur des Prüfers: im Text steht ihre Textfassung – hier kommt die
+    // gestaltete (Verweise, fett, Linien, Logo als eingebettetes Bild)
+    const sig = App.signaturIn ? App.signaturIn(text) : null;
+    const t0 = String(text || '').replace(/\r\n/g, '\n');
+    const teile = sig ? block(t0.slice(0, sig.von)) + App.signaturHtml(sig.roh, { logo: 'cid' }) + block(t0.slice(sig.bis)) : block(text);
     const anl = (anlagen || []).length ? this._mailUeberschrift(`Anlagen (${anlagen.length})`)
       + `<p style="margin:0 0 12px 0;font-size:13px">${anlagen.map(n => '&#128206; ' + this._h(n)).join('<br>')}</p>` : '';
     return `<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${this._h(betreff)}</title></head>`
@@ -1609,7 +1614,7 @@ const Workflows = {
     const m = this._betriebMailInhalt(idx); if (!m) return;
     // So sieht der Entwurf in Outlook aus (HTML-Fassung mit Tabellen); der
     // E-Mail-Link („Öffnen“) kann nur die Textfassung übergeben
-    const inhalt = (m.html.match(/<body[^>]*>([\s\S]*)<\/body>/) || [null, ''])[1];
+    const inhalt = App.signaturVorschau((m.html.match(/<body[^>]*>([\s\S]*)<\/body>/) || [null, ''])[1]);
     const d = this._individualData, g = m.g;
     const bogen = this._bogenQuelle();
     const n = g.azubis.filter(a => bogen.erwartet(a)).length;

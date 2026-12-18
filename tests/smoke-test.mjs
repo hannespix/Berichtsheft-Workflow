@@ -1381,6 +1381,54 @@ console.log('\n══ Wiedervorlagen: Namensfilter, Gruppieren, Sammelleiste ═
   check(errors.length === before, 'Wiedervorlagen-Liste ohne Konsolenfehler');
 }
 
+console.log('\n══ Signatur als HTML: Verweise, Logo, Linien ══');
+{
+  const before = errors.length;
+  const r = await page.evaluate(async () => {
+    const warte = (ms) => new Promise(r => setTimeout(r, ms));
+    // erfundene Signatur mit allen Auszeichnungen für eine aktive Person (nur im Speicher der Demo)
+    const p = App.query('SELECT id, name, signatur FROM pruefer WHERE aktiv=1 ORDER BY id LIMIT 1')[0];
+    const sig = 'Mit freundlichen Grüßen\nTest Person\n\n[Logo]\n---\n**Test Person** Ausbildungsberatung\n\nTelefon: 0761 208-0000\nE-Mail: test@example.org\nInternet: [www.example.org](https://www.example.org)\n---\nklein: Datenschutz [auf unserer Internetseite](https://example.org/dse.pdf).';
+    App.run('UPDATE pruefer SET signatur=? WHERE id=?', [sig, p.id]);
+    const userAlt = App.currentUser; App.switchUser(p.name); await warte(200);
+    const t = App.query("SELECT kt.id, COUNT(*) n FROM kontrolltermine kt JOIN kontrollergebnisse ke ON ke.kontrolltermin_id=kt.id WHERE kt.status='durchgefuehrt' GROUP BY kt.id ORDER BY n DESC LIMIT 1")[0];
+    App.navigate('planung'); await warte(300);
+    Workflows.emailBetriebIndividuell(t.id); await warte(500);
+    Workflows.betriebMailOption('signatur', 'ich'); await warte(200);
+    const d = Workflows._individualData, idx = d.betriebe.findIndex(g => g.email);
+    const e = idx >= 0 ? Workflows._betriebEntwurf(idx) : null;
+    const logo = App.signaturLogo();
+    if (idx >= 0) { Workflows._betriebMailVorschau(idx); await warte(250); }
+    const out = e ? {
+      logo: logo ? { b: logo.breite, h: logo.hoehe, kb: Math.round(logo.bytes.length / 1024), png: logo.bytes[0] === 137 && logo.bytes[1] === 80 } : null,
+      text: e.m.body, html: e.m.html, related: /multipart\/related; type="multipart\/alternative"/.test(e.eml), cid: /Content-ID: <bhk-logo@rpf>/.test(e.eml),
+      inline: /Content-Disposition: inline; filename="rpf-logo\.png"/.test(e.eml), mixed: e.eml.indexOf('multipart/mixed') < e.eml.indexOf('multipart/related'),
+      vorschauBild: !!document.querySelector('#betriebMailVorschau_' + idx + ' img[src^="data:image/png"]'),
+    } : null;
+    App.closeModal(); await warte(300);
+    // Prüfer-Dialog: Vorschau läuft beim Tippen mit
+    App.navigate('stammdaten'); await warte(300);
+    StammdatenTab.editPruefer(p.id); await warte(400);
+    const feld = document.getElementById('mPrSignatur'), vor = document.getElementById('mPrSignaturVorschau');
+    const dialog = { feld: !!feld, bild: !!(vor && vor.querySelector('img')), links: vor ? vor.querySelectorAll('a').length : 0 };
+    if (feld) { feld.value = 'Nur **fett** und [Link](https://example.org)'; feld.dispatchEvent(new Event('input', { bubbles: true })); await warte(150); dialog.nachTippen = vor.innerHTML; }
+    App.closeModal(); await warte(300);
+    App.run('UPDATE pruefer SET signatur=? WHERE id=?', [p.signatur || '', p.id]);
+    if (userAlt) App.switchUser(userAlt);
+    return { ...out, dialog, da: !!out };
+  });
+  if (!r || !r.da) check(false, 'Kein Betrieb mit E-Mail in der Demo');
+  else {
+    check(r.logo && r.logo.png && r.logo.b === 212 && r.logo.h > 30 && r.logo.h < 80 && r.logo.kb < 120, `Logo aus der App als PNG (${r.logo && r.logo.b}×${r.logo && r.logo.h} px, ${r.logo && r.logo.kb} KB)`);
+    check(/Internet: www\.example\.org\n\nDatenschutz auf unserer Internetseite\.\n/.test(r.text) && !/\[Logo\]|\]\(https|\*\*|klein:/.test(r.text), 'Textfassung der E-Mail ohne Auszeichnung');
+    check(/<a href="https:\/\/www\.example\.org"/.test(r.html) && /<a href="mailto:test@example\.org"/.test(r.html) && /<a href="tel:\+497612080000"/.test(r.html) && /<strong>Test Person<\/strong>/.test(r.html) && /<img src="cid:bhk-logo@rpf"/.test(r.html), 'HTML-Fassung: Verweise, tel/mailto von selbst, fett, Logo');
+    check(r.related && r.cid && r.inline && r.mixed, 'Entwurf: Logo eingebettet (mixed → related → alternative, Content-ID, inline)');
+    check(r.vorschauBild, 'Vorschau der Arbeitsliste zeigt das Logo');
+    check(r.dialog.feld && r.dialog.bild && r.dialog.links >= 3 && /<strong>fett<\/strong> und <a href="https:\/\/example\.org"/.test(r.dialog.nachTippen || ''), 'Prüfer-Dialog: Vorschau mit Logo und Links, läuft beim Tippen mit');
+  }
+  check(errors.length === before, 'Signatur ohne Konsolenfehler');
+}
+
 if (errors.length) {
   console.log('\n──── Konsolenfehler ────');
   [...new Set(errors)].forEach(e => console.log('  ' + e));
