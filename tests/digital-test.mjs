@@ -220,7 +220,7 @@ console.log('\n══ E-Mails und Briefe: „Berichtsheft digital nachreichen“
   check(/Berichtsheft digital nachreichen \(Conrad, Cora\)/.test(r.betreff) && /bis spätestens 04\.12\.2026 als PDF per E-Mail an /.test(r.body) && !/\{[a-z_]+\}/.test(r.body), 'Betriebs-Vorlage: Frist, PDF, Adresse – keine offenen Platzhalter');
   const ra = WF._mailVorlage('azubi_digital_nachreichen', { ...ctx, azubi_anrede: 'Guten Tag Cora Conrad,', betrieb_hinweis: 'Ihr Ausbildungsbetrieb wurde informiert.' });
   check(/^Guten Tag Cora Conrad,/.test(ra.body) && /Sie reichen es digital nach/.test(ra.body) && /04\.12\.2026/.test(ra.body) && !/\{[a-z_]+\}/.test(ra.body), 'Azubi-Vorlage: eigene Anrede, nur eigene Angaben');
-  check(/m\.typ !== 'betrieb_maengel' && m\.typ !== 'nachholung' && m\.typ !== 'digital_nachreichen'/.test(W) && /typ === 'digital_nachreichen' \? 'Bitte um digitale Vorlage'/.test(W), 'Versandnachweis an der Wiedervorlage auch für die Bitte um die PDF');
+  check(/\['betrieb_maengel', 'betrieb_ok', 'nachholung', 'digital_nachreichen'\]\.includes\(m\.typ\)/.test(W) && /typ === 'digital_nachreichen' \? 'Bitte um digitale Vorlage'/.test(W), 'Versandnachweis an der Wiedervorlage auch für die Bitte um die PDF');
   modale.length = 0;
   WF.emailNachholung(10, [3, 4], '2026-12-04', 'digital_nachreichen');
   const m = modale[modale.length - 1];

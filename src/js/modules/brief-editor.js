@@ -22,7 +22,7 @@ const BriefEditor = {
     const frisch = Workflows.briefModelle(terminId, o);
     if (!frisch.length) return App.toast('Keine passenden Betriebe für einen Brief', 'warning');
     const ablage = this._entwuerfe[terminId] || (this._entwuerfe[terminId] = {});
-    frisch.forEach(m => { if (!ablage[m.key]) ablage[m.key] = m; });
+    frisch.forEach(m => { ablage[m.key] = this.entwurf(terminId, m); });
     this._stand = {
       terminId, keys: frisch.map(m => m.key), aktiv: 0,
       opts: { anhang: App.uGet('brief_anhang', 'pdf'), boegen: App.uGet('brief_boegen', '1') !== '0' },
@@ -31,6 +31,13 @@ const BriefEditor = {
     App.openModal('✎ Briefe an Betriebe', '<div id="bzInhalt"></div>', '<span id="bzFuss"></span>');
     const mc = document.getElementById('modalContent'); if (mc) mc.classList.add('modal-brief');
     this.zeichnen();
+  },
+  // Nur ein wirklich bearbeiteter Brief bleibt stehen – und nur für dieselbe Art
+  // Schreiben. Vorher galt jeder einmal angezeigte Brief als Entwurf: nach
+  // weiteren Eingaben oder dem Abschluss ging der alte Stand hinaus.
+  entwurf(terminId, frisch) {
+    const alt = (this._entwuerfe[terminId] || {})[frisch.key];
+    return alt && alt._geaendert && alt.typ === frisch.typ ? alt : frisch;
   },
   modelle() {
     const s = this._stand; if (!s) return [];

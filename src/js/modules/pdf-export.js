@@ -104,10 +104,19 @@ const PDFExport = {
       doc.text('NAME', LM + 3, y + 3);
       doc.text('SCHULE / KLASSE', LM + PW * 0.55 + 3, y + 3);
       doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(...COL_INK);
-      doc.text(`${s.nachname}, ${s.vorname}`, LM + 3, y + 7);
+      // Lange Namen erst kleiner, dann gekürzt – sie liefen sonst in die Nachbarspalte
+      const passend = (text, x, yy, breite, groesse) => {
+        let t = App.pdfZeichen ? App.pdfZeichen(String(text || '')) : String(text || ''), g = groesse;
+        doc.setFontSize(g);
+        while (g > 6 && doc.getTextWidth(t) > breite) doc.setFontSize(g -= 0.5);
+        if (doc.getTextWidth(t) > breite) { while (t.length > 1 && doc.getTextWidth(t + '…') > breite) t = t.slice(0, -1); t += '…'; }
+        doc.text(t, x, yy); doc.setFontSize(groesse);
+      };
+      const spL = PW * 0.55 - 6, spR = PW * 0.45 - 6;
+      passend(`${s.nachname}, ${s.vorname}`, LM + 3, y + 7, spL, 10);
       doc.setFontSize(8);
       const si = schuelerInfo[s.id] || { schule: termin.schule || '', klasse: termin.klassenbezeichnung || '', lfk: false };
-      doc.text(`${(si.schule||'').substring(0,35)}${si.lfk ? ' (LFK)' : ''} – ${(si.klasse||'').substring(0,30)}`, LM + PW * 0.55 + 3, y + 7);
+      passend([`${si.schule || ''}${si.lfk ? ' (LFK)' : ''}`.trim(), si.klasse].filter(Boolean).join(' – '), LM + PW * 0.55 + 3, y + 7, spR, 8);
       // Row 2
       doc.setFont('helvetica', 'normal'); doc.setFontSize(7); doc.setTextColor(...COL_GRAY);
       doc.text('AUSBILDUNGSSTÄTTE', LM + 3, y + 11);
@@ -115,8 +124,8 @@ const PDFExport = {
       doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...COL_INK);
       const betrieb = s.betrieb_id ? App.query('SELECT * FROM betriebe WHERE id=?', [s.betrieb_id])[0] : null;
       const betriebName = betrieb ? ((betrieb.zusatzbezeichnung ? betrieb.zusatzbezeichnung + ' ' : '') + betrieb.name + (betrieb.ort ? ', ' + betrieb.ort : '')) : (s.ausbildungsstaette || '');
-      doc.text(betriebName.substring(0, 60), LM + 3, y + 15);
-      doc.text(`${termin.pruefer || '–'}`, LM + PW * 0.55 + 3, y + 15);
+      passend(betriebName, LM + 3, y + 15, spL, 8);
+      passend(termin.pruefer || '–', LM + PW * 0.55 + 3, y + 15, spR, 8);
       y += 19;
 
       // ══════════════════════════════════════

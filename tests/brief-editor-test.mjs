@@ -138,7 +138,7 @@ console.log('\n══ Bearbeiten im Editor ══');
   BriefEditor.oeffnen(900);
   check(BriefEditor.aktuell().betreff === 'Neuer Betreff – geändert', 'Erneutes Öffnen: Änderungen bleiben (bis zum Neuladen)');
   const W = read('src/js/modules/workflows.js');
-  check(/if \(entwuerfe\) modelle = modelle\.map\(m => entwuerfe\[m\.key\] \|\| m\)/.test(W), 'Auch das Gesamtpaket (exportSeriendruckPDF) nimmt die bearbeiteten Briefe');
+  check(/modelle = modelle\.map\(m => BriefEditor\.entwurf\(terminId, m\)\)/.test(W) && BriefEditor.entwurf(900, { key: BriefEditor.aktuell().key, typ: BriefEditor.aktuell().typ }) === BriefEditor.aktuell(), 'Auch das Gesamtpaket (exportSeriendruckPDF) nimmt die bearbeiteten Briefe');
   // Zurücksetzen holt den automatischen Stand
   App.confirm = async () => true;
   await BriefEditor.zuruecksetzen();
