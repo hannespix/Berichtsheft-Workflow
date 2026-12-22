@@ -85,8 +85,9 @@ console.log('══ Neuer Name ══');
 
 console.log('══ Start-Ablauf und Aufräumen ══');
 {
-  const showApp = APP_SRC.split('  showApp() {')[1].split('\n  },')[0];
-  check(/this\.anmeldung\(\)/.test(showApp) && /!this\.demoMode/.test(showApp.split('this.anmeldung()')[0].slice(-200)), 'showApp öffnet die Anmeldung, im Demo-Modus nicht');
+  const showApp = APP_SRC.split('  _ansichtStarten() {')[1].split('\n  },')[0]; // seit der Startschranke
+  check(/this\.anmeldung\(\)/.test(showApp) && /!this\.demoMode/.test(showApp.split('this.anmeldung()')[0].slice(-200)), 'Der Start öffnet die Anmeldung, im Demo-Modus nicht');
+  check(/_startSchranke\(\(\) => this\._ansichtStarten\(\)\)/.test(APP_SRC.split('  showApp() {')[1].split('\n  },')[0]), 'Anmeldung und Ansicht erst nach der Startschranke');
   check(showApp.indexOf("localStorage.getItem('bhk_current_user')") < showApp.indexOf('this.anmeldung()'), 'Gemerkte Person wird vor der Anmeldung geladen (Vorauswahl)');
   check(!/_praesenzTakt|kollegenAn|onlineNutzer\(|Chat\.|Melden\./.test(APP_SRC), 'Kern ohne Präsenz, Chat und Meldungen');
   check(!fs.existsSync(path.join(ROOT, 'src/js/modules/chat.js')) && !fs.existsSync(path.join(ROOT, 'src/js/modules/melden.js')), 'Module chat.js und melden.js entfernt');
