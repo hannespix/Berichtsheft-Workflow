@@ -58,9 +58,12 @@ const BulkWV = {
     const datum = document.getElementById('mBulkWVDatum').value;
     if (!datum) return App.toast('Bitte ein Erledigt-Datum angeben', 'warning');
     const bem = document.getElementById('mBulkWVBem').value.trim();
-    ids.forEach(id => App.run("UPDATE wiedervorlagen SET status='erledigt', erledigt_datum=?, erledigt_bemerkung=?, geaendert_am=datetime('now','localtime') WHERE id=?", [datum, bem, id]));
+    // Schon erledigte behalten ihr Datum und ihren Nachweis
+    const ph = ids.map(() => '?').join(',');
+    const offen = App.query(`SELECT id FROM wiedervorlagen WHERE id IN (${ph}) AND status != 'erledigt'`, ids).map(r => r.id);
+    offen.forEach(id => App.run("UPDATE wiedervorlagen SET status='erledigt', erledigt_datum=?, erledigt_bemerkung=?, geaendert_am=datetime('now','localtime') WHERE id=?", [datum, bem, id]));
     App.closeModal();
-    App.toast(`${ids.length} Wiedervorlagen erledigt`, 'success');
+    App.toast(`${offen.length} Wiedervorlage${offen.length === 1 ? '' : 'n'} erledigt${ids.length > offen.length ? ` · ${ids.length - offen.length} waren es schon und bleiben unverändert` : ''}`, 'success');
     ids.forEach(id => WiedervorlagenHandler._soeben.add(Number(id)));
     Views.wiedervorlagen();
   },

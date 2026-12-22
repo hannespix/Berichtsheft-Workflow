@@ -71,11 +71,16 @@ const KWNav = {
     return [];
   },
 
+  // Eine Änderung im Raster als EIN Rückgängig-Schritt (App.undoSchritt) –
+  // samt „geprüft bis hier“, Behoben-Historie und automatischer Bemerkung
+  _schritt(label, cells, fn) {
+    const ziele = cells.map(c => c.dataset ? { keId: +c.dataset.ke, sid: +c.dataset.sid } : { keId: +c.keId, sid: +c.sid });
+    return App.undoSchritt(label, ziele, fn, () => KontrolleHandler._nachUndo());
+  },
+
   _bulkToggleCode(cells, code) {
     if (!cells.length) return;
     const addToAll = !cells.every(c => (c.dataset.codes || '').split(',').includes(code));
-    // Vorher- UND Nachher-Zustand JETZT einfrieren (nicht erst im Redo-Closure lesen —
-    // nach Re-Render sind die Zell-Referenzen detached mit veralteten dataset-Werten)
     const undoData = cells.map(c => {
       const oldCodes = c.dataset.codes || '';
       let codes = oldCodes.split(',').filter(Boolean);
@@ -84,15 +89,11 @@ const KWNav = {
       return { keId: +c.dataset.ke, aj: +c.dataset.aj, kw: +c.dataset.kw, sid: +c.dataset.sid,
                oldCodes, newCodes: codes.join(','), fehltage: +c.dataset.fehltage || 0 };
     });
-    cells.forEach((c, i) => {
+    this._schritt(`${cells.length} KWs ${addToAll ? '+' : '−'}${code}`, cells, () => cells.forEach((c, i) => {
       const d = undoData[i];
       this.persistCodes(d.keId, d.aj, d.kw, d.newCodes, d.fehltage, d.sid);
       this.updateCellVisual(c, d.newCodes, d.fehltage);
-    });
-    UndoManager.push(`${cells.length} KWs ${addToAll ? '+' : '−'}${code}`,
-      () => { undoData.forEach(d => this.persistCodes(d.keId, d.aj, d.kw, d.oldCodes, d.fehltage, d.sid)); KontrolleHandler.renderSchueler(); },
-      () => { undoData.forEach(d => this.persistCodes(d.keId, d.aj, d.kw, d.newCodes, d.fehltage, d.sid)); KontrolleHandler.renderSchueler(); }
-    );
+    }));
     this.showFeedback(cells[0], `${cells.length}× ${addToAll ? '+' : '−'}${code}`);
   },
 
@@ -104,44 +105,28 @@ const KWNav = {
       return { keId: +c.dataset.ke, aj: +c.dataset.aj, kw: +c.dataset.kw, sid: +c.dataset.sid,
                oldCodes: c.dataset.codes || '', oldFehl: +c.dataset.fehltage || 0, newCodes: codes.join(',') };
     });
-    cells.forEach((c, i) => {
+    this._schritt(`${cells.length} KWs H:${val}`, cells, () => cells.forEach((c, i) => {
       const d = undoData[i];
       this.persistCodes(d.keId, d.aj, d.kw, d.newCodes, val, d.sid);
       this.updateCellVisual(c, d.newCodes, val);
-    });
-    UndoManager.push(`${cells.length} KWs H:${val}`,
-      () => { undoData.forEach(d => this.persistCodes(d.keId, d.aj, d.kw, d.oldCodes, d.oldFehl, d.sid)); KontrolleHandler.renderSchueler(); },
-      () => { undoData.forEach(d => this.persistCodes(d.keId, d.aj, d.kw, d.newCodes, val, d.sid)); KontrolleHandler.renderSchueler(); }
-    );
+    }));
     this.showFeedback(cells[0], `${cells.length}× H:${val}`);
   },
 
   _bulkClear(cells) {
     // Ein aggregierter Undo-Eintrag statt N einzelne
-    const undoData = cells.map(c => ({ keId: +c.dataset.ke, aj: +c.dataset.aj, kw: +c.dataset.kw, sid: +c.dataset.sid,
-      oldCodes: c.dataset.codes || '', oldFehl: +c.dataset.fehltage || 0 }));
-    cells.forEach(c => this.clearCell(c, true)); // skipUndo=true
-    UndoManager.push(`${cells.length} KWs geleert`,
-      () => { undoData.forEach(d => this.persistCodes(d.keId, d.aj, d.kw, d.oldCodes, d.oldFehl, d.sid)); KontrolleHandler.renderSchueler(); },
-      () => { undoData.forEach(d => this.persistCodes(d.keId, d.aj, d.kw, '', 0, d.sid)); KontrolleHandler.renderSchueler(); }
-    );
+    this._schritt(`${cells.length} KWs geleert`, cells, () => cells.forEach(c => this.clearCell(c, true))); // skipUndo=true
     this.showFeedback(cells[0], `${cells.length}× gelöscht`);
   },
 
   _bulkOk(cells) {
-    const undoData = cells.map(c => ({ keId: +c.dataset.ke, aj: +c.dataset.aj, kw: +c.dataset.kw, sid: +c.dataset.sid,
-      oldCodes: c.dataset.codes || '', oldFehl: +c.dataset.fehltage || 0 }));
-    cells.forEach(c => {
+    this._schritt(`${cells.length} KWs ✓ OK`, cells, () => cells.forEach(c => {
       // keepGeprueft=true: geprueft=1 setzen statt Zeile löschen
       this.persistCodes(+c.dataset.ke, +c.dataset.aj, +c.dataset.kw, '', 0, +c.dataset.sid, true);
       this.updateCellVisual(c, '', 0);
       c.classList.add('kw-ok', 'kw-session');
       c.classList.remove('kw-issue');
-    });
-    UndoManager.push(`${cells.length} KWs ✓ OK`,
-      () => { undoData.forEach(d => this.persistCodes(d.keId, d.aj, d.kw, d.oldCodes, d.oldFehl, d.sid)); KontrolleHandler.renderSchueler(); },
-      () => { undoData.forEach(d => this.persistCodes(d.keId, d.aj, d.kw, '', 0, d.sid, true)); KontrolleHandler.renderSchueler(); }
-    );
+    }));
     this.showFeedback(cells[0], `${cells.length}× ✓ OK`);
   },
 
@@ -151,16 +136,10 @@ const KWNav = {
     const aj = parseInt(cell.dataset.aj);
     const kw = parseInt(cell.dataset.kw);
     const sid = parseInt(cell.dataset.sid);
-    const oldCodes = cell.dataset.codes || '';
-    const oldFehl = parseInt(cell.dataset.fehltage) || 0;
-    if (oldCodes !== codesStr || oldFehl !== fehltage || keepGeprueft) {
-      UndoManager.push(`KW ${kw} ${label}${this._azubiKurz(sid)}`,
-        () => { this.persistCodes(keId, aj, kw, oldCodes, oldFehl, sid); KontrolleHandler.renderSchueler(); },
-        () => { this.persistCodes(keId, aj, kw, codesStr, fehltage, sid, !!keepGeprueft); KontrolleHandler.renderSchueler(); }
-      );
-    }
-    this.persistCodes(keId, aj, kw, codesStr, fehltage, sid, !!keepGeprueft);
-    this.updateCellVisual(cell, codesStr, fehltage);
+    this._schritt(`KW ${kw} ${label}${this._azubiKurz(sid)}`, [cell], () => {
+      this.persistCodes(keId, aj, kw, codesStr, fehltage, sid, !!keepGeprueft);
+      this.updateCellVisual(cell, codesStr, fehltage);
+    });
   },
 
   // Get all navigable cells in order
@@ -217,14 +196,10 @@ const KWNav = {
 
     const codesStr = currentCodes.join(',');
 
-    // Push undo
-    UndoManager.push(`KW ${kw} ${action}${this._azubiKurz(sid)}`,
-      () => { this.persistCodes(keId, aj, kw, oldCodes, fehltage, sid); KontrolleHandler.renderSchueler(); },
-      () => { this.persistCodes(keId, aj, kw, codesStr, fehltage, sid); KontrolleHandler.renderSchueler(); }
-    );
-
-    this.persistCodes(keId, aj, kw, codesStr, fehltage, sid);
-    this.updateCellVisual(cell, codesStr, fehltage);
+    this._schritt(`KW ${kw} ${action}${this._azubiKurz(sid)}`, [cell], () => {
+      this.persistCodes(keId, aj, kw, codesStr, fehltage, sid);
+      this.updateCellVisual(cell, codesStr, fehltage);
+    });
     this.showFeedback(cell, action);
   },
 
@@ -317,20 +292,7 @@ const KWNav = {
     const keId = parseInt(cell.dataset.ke);
     const aj = parseInt(cell.dataset.aj);
     const kw = parseInt(cell.dataset.kw);
-    const oldCodes = cell.dataset.codes || '';
-    const oldFehltage = parseInt(cell.dataset.fehltage) || 0;
-
-    // Push undo (restore old state)
-    if (!skipUndo && (oldCodes || oldFehltage)) {
-      // behobene_codes des Vorzustands mit einfrieren – sonst bleibt nach dem
-      // Undo derselbe Code gleichzeitig als "offen" UND "behoben" stehen.
-      const vorBehoben = (App.query('SELECT behobene_codes FROM kw_status WHERE schueler_id=? AND ausbildungsjahr=? AND kalenderwoche=?',
-        [sid, aj, kw])[0]?.behobene_codes) || '';
-      UndoManager.push(`KW ${kw} geleert`,
-        () => { this.persistCodes(keId, aj, kw, oldCodes, oldFehltage, sid, false, vorBehoben); KontrolleHandler.renderSchueler(); },
-        () => { this.persistCodes(keId, aj, kw, '', 0, sid); KontrolleHandler.renderSchueler(); }
-      );
-    }
+    if (!skipUndo) { this._schritt(`KW ${kw} geleert`, [cell], () => this.clearCell(cell, true)); return; }
 
     // Clear in kw_status: move current codes to behobene
     const existing = App.query('SELECT * FROM kw_status WHERE schueler_id=? AND ausbildungsjahr=? AND kalenderwoche=?', [sid, aj, kw]);
@@ -339,6 +301,12 @@ const KWNav = {
       const prevBehoben = existing[0].behobene_codes ? existing[0].behobene_codes.split(',').filter(Boolean) : [];
       const merged = [...new Set([...prevBehoben, ...oldCodes.split(',').filter(Boolean)])].join(',');
       App.run('UPDATE kw_status SET maengel_codes="", behobene_codes=?, fehltage=0, behoben_bei=? WHERE id=?', [merged, keId, existing[0].id]);
+      // Die Zeile „… nachholen (KW …)“ in der Bemerkung mitführen – sie ging
+      // sonst mit dem Bogen an den Betrieb, obwohl der Mangel weg ist
+      try { KontrolleHandler.autoHinweiseCodesNachziehen(keId, sid, oldCodes.split(',').filter(Boolean)); } catch(e) {}
+    } else if (existing.length && (existing[0].behobene_codes || existing[0].bemerkung)) {
+      // Historie (behoben) und Vermerk der Woche nicht mitlöschen
+      App.run('UPDATE kw_status SET fehltage=0 WHERE id=?', [existing[0].id]);
     } else if (existing.length) {
       App.run('DELETE FROM kw_status WHERE id=?', [existing[0].id]);
     }
@@ -355,28 +323,15 @@ const KWNav = {
   // behobenOverride: setzt behobene_codes exakt auf diesen Wert (für Undo, das
   // den eingefrorenen Vorzustand wiederherstellt). Ohne Angabe werden entfernte
   // Mängel automatisch als "behoben" protokolliert.
-  // ── Zustand einer Woche für Undo/Redo (Modal, Sonstiges, „Keine
-  //    Beanstandungen") – die Inline-Tasten haben ihr eigenes Undo ──
+  // Zustand einer Woche (Sonstiges-Dialog, Berichtsheft-PDF)
   kwZustand(sid, aj, kw) {
     const r = App.query('SELECT * FROM kw_status WHERE schueler_id=? AND ausbildungsjahr=? AND kalenderwoche=?', [sid, aj, kw])[0];
     return r ? { codes: r.maengel_codes || '', fehltage: r.fehltage || 0, behoben: r.behobene_codes || '', geprueft: !!r.geprueft, bemerkung: r.bemerkung || '' }
              : { codes: '', fehltage: 0, behoben: '', geprueft: false, bemerkung: '' };
   },
-  kwZustandSetzen(keId, aj, kw, sid, z) {
-    this.persistCodes(keId, aj, kw, z.codes, z.fehltage, sid, z.geprueft, z.behoben);
-    const da = App.scalar('SELECT COUNT(*) FROM kw_status WHERE schueler_id=? AND ausbildungsjahr=? AND kalenderwoche=?', [sid, aj, kw]);
-    if (da) App.run('UPDATE kw_status SET bemerkung=? WHERE schueler_id=? AND ausbildungsjahr=? AND kalenderwoche=?', [z.bemerkung || '', sid, aj, kw]);
-    else if (z.bemerkung) App.run('INSERT INTO kw_status (schueler_id,ausbildungsjahr,kalenderwoche,bemerkung,geprueft,erstellt_bei) VALUES (?,?,?,?,?,?) ON CONFLICT(schueler_id,ausbildungsjahr,kalenderwoche) DO UPDATE SET bemerkung=excluded.bemerkung',
-      [sid, aj, kw, z.bemerkung, z.geprueft ? 1 : 0, keId]);
-  },
   _azubiKurz(sid) {
     const r = sid ? App.query('SELECT nachname FROM schueler WHERE id=?', [sid])[0] : null;
     return r ? ` – ${r.nachname}` : '';
-  },
-  pushKWUndo(label, keId, aj, kw, sid, vorher, nachher) {
-    UndoManager.push(label + this._azubiKurz(sid),
-      () => { this.kwZustandSetzen(keId, aj, kw, sid, vorher); KontrolleHandler.renderSchueler(); },
-      () => { this.kwZustandSetzen(keId, aj, kw, sid, nachher); KontrolleHandler.renderSchueler(); });
   },
 
   persistCodes(keId, aj, kw, codesStr, fehltage, sidOpt, keepGeprueft, behobenOverride) {
@@ -430,6 +385,7 @@ const KWNav = {
       const neueCodes = (codesStr || '').split(',').filter(Boolean);
       const betroffen = [...new Set([...alteCodes, ...neueCodes])].filter(c => alteCodes.includes(c) !== neueCodes.includes(c));
       if (betroffen.length) { try { KontrolleHandler.autoHinweiseCodesNachziehen(keId, sid, betroffen); } catch(e) {} }
+      if (betroffen.length) { try { KontrolleHandler._zulassungNachziehen(keId, sid); } catch(e) {} }
     }
     // Anzeige „geprüft bis …“ im Azubi-Kopf nachführen
     try { if (KontrolleHandler._geprueftChipAuffrischen) KontrolleHandler._geprueftChipAuffrischen(); } catch(e) {}
@@ -605,15 +561,8 @@ const KWNav = {
     const ziele = merk && merk.length > 1 && merk[0].keId === keId && merk[0].aj === aj && merk[0].kw === kw
       ? merk.map(z => ({ keId: z.keId, aj: z.aj, kw: z.kw, sid: z.sid })) : [{ keId, aj, kw, sid }];
     this._sonstigesZiele = null;
-    const vorher = ziele.map(z => this.kwZustand(z.sid, z.aj, z.kw));
+    this._schritt(`${ziele.length === 1 ? `KW ${kw}` : `${ziele.length} KWs`} Sonstiges${this._azubiKurz(sid)}`, ziele, () => {
     ziele.forEach(z => this._sonstigesAnwenden(z, checked, bem));
-    const nachher = ziele.map(z => this.kwZustand(z.sid, z.aj, z.kw));
-
-    if (ziele.length === 1) this.pushKWUndo(`KW ${kw} Sonstiges`, keId, aj, kw, sid, vorher[0], nachher[0]);
-    else UndoManager.push(`${ziele.length} KWs Sonstiges${this._azubiKurz(sid)}`,
-      () => { ziele.forEach((z, i) => this.kwZustandSetzen(z.keId, z.aj, z.kw, z.sid, vorher[i])); KontrolleHandler.renderSchueler(); },
-      () => { ziele.forEach((z, i) => this.kwZustandSetzen(z.keId, z.aj, z.kw, z.sid, nachher[i])); KontrolleHandler.renderSchueler(); });
-
     // Einmal in die Bemerkung des Ergebnisses – bei mehreren Wochen mit der
     // Wochenliste als Vorsatz („[AJ2/KW40–45] …“) statt je Woche eine Zeile
     if (bem) {
@@ -631,6 +580,7 @@ const KWNav = {
         }
       }
     }
+    });
 
     App.closeModal();
     const cell = document.querySelector(`.kw-cell[data-ke="${keId}"][data-aj="${aj}"][data-kw="${kw}"]`);
@@ -719,6 +669,9 @@ const KWNav = {
     if (typeof KontrolleHandler !== 'undefined' && KontrolleHandler.currentLock) return; // Kollegen-Sperre gilt auch für die Tastatur
     // Don't capture if popover input is focused
     if (this.activePopover && document.activeElement.tagName === 'INPUT') return;
+    // Strg/Alt-Kombinationen gehören dem Browser und den Kürzeln: Strg+C trug
+    // sonst Code C ein, Strg+F Code F – samt „geprüft bis hier“ für alle Wochen davor
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
 
     const key = e.key.toUpperCase();
 
