@@ -197,7 +197,7 @@ console.log('\n══ Andere Datenbank im selben Ordner (Feldfall: 8 vs. 16 Prot
   check(alt._fremdeDatenbanken.length === 0 && m2.length === 0, 'Alte fremde Protokolle (> 7 Tage) lösen keine Warnung aus');
   // Toast-Dauer: Standard 4 s, wählbar
   const V = fs.readFileSync(path.join(ROOT, 'src/js/modules/views.js'), 'utf8');
-  check(/toast\(msg, type = 'info', dauerMs = 4000\)/.test(fs.readFileSync(path.join(ROOT, 'src/js/app-core.js'), 'utf8')) && /Andere Datenbank im selben Ordner/.test(V) && /App\._fremdeDatenbanken/.test(V), 'Toast mit Dauer; Wartung → Verbindung zeigt den Hinweis');
+  check(/toast\(msg, type = 'info', dauerMs = 4000/.test(fs.readFileSync(path.join(ROOT, 'src/js/app-core.js'), 'utf8')) && /Andere Datenbank im selben Ordner/.test(V) && /App\._fremdeDatenbanken/.test(V), 'Toast mit Dauer; Wartung → Verbindung zeigt den Hinweis');
 }
 
 console.log('\n══ Verdrahtung ══');

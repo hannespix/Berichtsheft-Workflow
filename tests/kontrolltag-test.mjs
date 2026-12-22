@@ -388,7 +388,7 @@ console.log('\n══ 1.1 / 1.5 „geführt / nicht geführt“ mit Hinweis in d
   check(KH.pflichtteileOK({ ...voll, p_1_1_gefuehrt: 'ja', p_1_5_gefuehrt: 'ja' }, 2) === true, '„geführt“ ändert nichts am erfüllten Stand');
   check(KH.pflichtteileOK({ ...voll, bescheinigungen_anzahl: 1 }, 2) === false, 'Zu wenig ÜBA → nicht erfüllt');
   const KSRC = read('src/js/modules/kontrolle.js');
-  check((KSRC.match(/this\.zulassungsBefund\(s, ke\)/g) || []).length === 3 && (KSRC.match(/this\.pflichtteileOK\(ke, reqUBA\)/g) || []).length === 1 && !/p_1_5_bescheinigungen === 'ja' && \(ke\.bescheinigungen_anzahl\|\|0\) >= reqUBA/.test(KSRC), 'Übersicht und Druck nutzen denselben Befund (keine zweite Formel)');
+  check((KSRC.match(/this\.zulassungsBefund\(s, ke\)/g) || []).length === 4 && (KSRC.match(/this\.pflichtteileOK\(ke, reqUBA\)/g) || []).length === 1 && !/p_1_5_bescheinigungen === 'ja' && \(ke\.bescheinigungen_anzahl\|\|0\) >= reqUBA/.test(KSRC), 'Übersicht und Druck nutzen denselben Befund (keine zweite Formel)');
   check(/data-field="\$\{name\}"/.test(K_SRC) && /gefuehrtOptHtml\('p_1_1_gefuehrt'/.test(K_SRC) && /id="keZusammenstellung"/.test(K_SRC) && /KontrolleHandler\.zusammenstellungSetzen\(this\.value\)/.test(K_SRC), 'Beide Auswahlfelder stehen in der Eingabemaske (1.5 als eine Auswahl „Zusammenstellung“)');
   KH.currentIndex = 0;
 }

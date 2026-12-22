@@ -14,22 +14,36 @@ const KontrolleHandler = {
   },
 
   // Zentrale Navigation: Kontrolle öffnen und direkt zu einem bestimmten Azubi springen
+  // (derselbe Weg wie „Öffnen“ auf der Azubi-Seite: zielAzubiOeffnen stellt auf
+  // die Einzelansicht um. Vorher blieb _viewMode auf „uebersicht“ – „In Ordnung“
+  // kündigte den Rücksprung an und blieb stehen, ⇧1–6 wirkten nicht, und der
+  // nächste Abgleich zeichnete die Übersicht über die laufende Durchsicht.)
   goToKontrolle(terminId, schuelerId) {
     App.closeModal();
     App.navigate('kontrolle');
     setTimeout(() => {
+      if (schuelerId) this._zielAzubi = { terminId: Number(terminId), schuelerId: Number(schuelerId) };
       this.startKontrolle(terminId);
-      if (schuelerId) {
-        setTimeout(() => {
-          const idx = this.currentSchuelerList.findIndex(s => s.id === schuelerId);
-          if (idx >= 0) {
-            this.goTo(idx);
-          } else {
-            App.toast('Auszubildender nicht im Termin gefunden', 'warning');
-          }
-        }, 200);
-      }
+      if (!schuelerId) return;
+      setTimeout(() => {
+        if (!this.zielAzubiOeffnen() && !this._wartetAufPruefer && this.currentTerminId === Number(terminId) && !this.currentSchuelerList.some(s => s.id === Number(schuelerId))) App.toast('Auszubildender nicht im Termin gefunden', 'warning');
+      }, 200);
     }, 200);
+  },
+  // Nach Rückgängig/Wiederholen die Ansicht zeichnen, in der man gerade ist
+  _nachUndo() {
+    if (App.currentView === 'kontrolle' && this._viewMode === 'uebersicht' && this.currentTerminId && typeof this.renderUebersicht === 'function') this.renderUebersicht();
+    else this.renderSchueler();
+  },
+  // Azubis, die ein Kollege gerade geöffnet hat, aus einer Sammelaktion nehmen
+  _ohneGesperrte(ids) {
+    const frei = ids.filter(id => !this.isLockedByOther(id));
+    const weg = ids.filter(id => !frei.includes(id));
+    if (weg.length) {
+      const namen = weg.slice(0, 4).map(id => { const s = this.currentSchuelerList.find(x => x.id === id); return `${s ? s.nachname : 'Azubi'} (${this.isLockedByOther(id)})`; }).join(', ');
+      App.toast(`${weg.length} ausgelassen – wird gerade bearbeitet: ${namen}${weg.length > 4 ? ' …' : ''}`, 'warning', 7000);
+    }
+    return frei;
   },
 
   loadTermin(terminId) {
@@ -910,14 +924,17 @@ const KontrolleHandler = {
   async uebOkAuswahl() {
     if (!this._pruefeAbgeschlossen(() => this.uebOkAuswahl())) return;
     const tid = this.currentTerminId;
-    const ids = this._uebAuswahlIds().filter(sid => {
+    let ids = this._uebAuswahlIds().filter(sid => {
       const ke = App.query('SELECT ergebnis, anwesend FROM kontrollergebnisse WHERE kontrolltermin_id=? AND schueler_id=?', [tid, sid])[0];
       return ke && (!ke.ergebnis || ke.ergebnis === '') && ke.anwesend !== 0;
     });
+    const gewaehlt = ids.length;
+    ids = this._ohneGesperrte(ids);
+    if (gewaehlt && !ids.length) return;
     if (!ids.length) return App.toast('In der Auswahl ist kein anwesender Azubi ohne Ergebnis', 'info');
     if (!(await App.confirm(`${ids.length} ausgewählte Azubi${ids.length === 1 ? '' : 's'} ohne Ergebnis als „In Ordnung" markieren?\n\nDabei werden je Azubi die Pflichtteile auf „ja" gesetzt, alle Kalenderwochen bis zur Vorwoche des Kontrolltags als geprüft markiert und offene Wiedervorlagen erledigt. Mängel bitte in der Einzelansicht erfassen.`, { titel: 'Auswahl: In Ordnung', ok: 'Als In Ordnung markieren' }))) return;
     const r = this._markOK(ids);
-    App.toast(`${r.count} Azubi${r.count === 1 ? '' : 's'} als „In Ordnung" markiert${r.wv ? ` · ${r.wv} Wiedervorlage(n) erledigt` : ''}`, 'success');
+    App.toast(`${r.count} Azubi${r.count === 1 ? '' : 's'} als „In Ordnung" markiert${r.wv ? ` · ${r.wv} Wiedervorlage(n) erledigt` : ''}`, 'success', 8000, this.RUECKGAENGIG);
     this.renderUebersicht();
   },
 
@@ -1427,33 +1444,46 @@ const KontrolleHandler = {
   },
 
   // Einen Azubi direkt aus der Übersicht als "In Ordnung" markieren
+  RUECKGAENGIG: { label: 'Rückgängig', tun: () => UndoManager.undo() },
   quickMarkOK(schuelerId) {
     if (!this._pruefeAbgeschlossen(() => this.quickMarkOK(schuelerId))) return;
+    if (!this._ohneGesperrte([schuelerId]).length) return;
     const r = this._markOK([schuelerId]);
     const s = this.currentSchuelerList.find(x => x.id === schuelerId);
-    App.toast(`${s ? s.nachname : 'Azubi'}: In Ordnung${r.wv ? ` · ${r.wv} Wiedervorlage(n) erledigt` : ''}`, 'success');
+    App.toast(`${s ? s.nachname : 'Azubi'}: In Ordnung${r.wv ? ` · ${r.wv} Wiedervorlage(n) erledigt` : ''}`, 'success', 8000, this.RUECKGAENGIG);
     this.renderUebersicht();
   },
   // Alle anwesenden Azubis ohne Ergebnis auf "In Ordnung"
   async markOffeneOK() {
     if (!this._pruefeAbgeschlossen(() => this.markOffeneOK())) return;
     const tid = this.currentTerminId;
-    const ids = this.currentSchuelerList.filter(s => {
+    let ids = this.currentSchuelerList.filter(s => {
       const ke = App.query('SELECT ergebnis, anwesend FROM kontrollergebnisse WHERE kontrolltermin_id=? AND schueler_id=?', [tid, s.id])[0];
       return ke && (!ke.ergebnis || ke.ergebnis === '') && ke.anwesend !== 0;
     }).map(s => s.id);
+    const offen = ids.length;
+    ids = this._ohneGesperrte(ids);
+    if (offen && !ids.length) return;
     if (!ids.length) return App.toast('Keine offenen anwesenden Azubis', 'info');
     const wvOffen = App.scalar(`SELECT COUNT(*) FROM wiedervorlagen WHERE schueler_id IN (${ids.join(',')}) AND status IN ('offen','ueberfaellig')`) || 0;
     if (!(await App.confirm(`${ids.length} anwesende Azubis ohne Ergebnis als „In Ordnung" markieren?\n\nDabei werden je Azubi die 5 Pflichtteile auf „ja" gesetzt, alle Kalenderwochen bis zur Vorwoche des Kontrolltags als geprüft markiert${wvOffen ? ` und ${wvOffen} offene Wiedervorlage(n) geschlossen (auch aus früheren Terminen)` : ''}.\nMängel oder Bemerkungen bitte vorher in der Einzelansicht erfassen.`, { titel: 'Offene als „In Ordnung“', ok: 'Markieren' }))) return;
     const r = this._markOK(ids);
-    App.toast(`${r.count} Azubis als „In Ordnung" markiert${r.wv ? ` · ${r.wv} Wiedervorlage(n) erledigt` : ''}`, 'success');
+    App.toast(`${r.count} Azubis als „In Ordnung" markiert${r.wv ? ` · ${r.wv} Wiedervorlage(n) erledigt` : ''}`, 'success', 8000, this.RUECKGAENGIG);
     this.renderUebersicht();
   },
   // Gemeinsame Kernlogik von quickMarkOK / markOffeneOK / bulkMarkOK
   // (1.2 = Zusatzvereinbarung wird NICHT automatisch gesetzt – das ist eine
   // Tatsachenfeststellung, kein „in Ordnung“)
   PFLICHT_AUTO_JA: ['p_1_1_ausbildungsplan','p_1_1_gefuehrt','p_1_1_unterschrift','p_1_4_auszubildende','p_1_5_bescheinigungen','p_1_5_gefuehrt','f_1_6_ausbildungsbetrieb'],
+  // Ein Rückgängig-Schritt für alle: Ergebnis, Pflichtteile, geprüfte Wochen
+  // und erledigte Wiedervorlagen (bisher gab es aus der Übersicht keinen Rückweg)
   _markOK(ids) {
+    const tid = this.currentTerminId;
+    const ziele = ids.map(sid => ({ sid, keId: App.scalar('SELECT id FROM kontrollergebnisse WHERE kontrolltermin_id=? AND schueler_id=?', [tid, sid]) })).filter(z => z.keId);
+    const s = ids.length === 1 ? this.currentSchuelerList.find(x => x.id === ids[0]) : null;
+    return App.undoSchritt(s ? `In Ordnung bei ${s.nachname}` : `${ids.length} Azubis „In Ordnung“`, ziele, () => this._markOKKern(ids), () => this._nachUndo());
+  },
+  _markOKKern(ids) {
     const tid = this.currentTerminId;
     const pflichtFields = ['p_1_1_ausbildungsplan','p_1_4_auszubildende','p_1_5_bescheinigungen','f_1_6_ausbildungsbetrieb'];
     let count = 0, wv = 0;
@@ -1479,7 +1509,8 @@ const KontrolleHandler = {
         // bleiben unangetastet, nur fehlende Wochen werden ergänzt)
         this._markiereGeprueftBisVorwoche(ke.id, sid);
         this._heftEingegangen(ke);
-        const offene = App.query("SELECT id FROM wiedervorlagen WHERE schueler_id=? AND status IN ('offen','ueberfaellig')", [sid]);
+        // Das Beratungsgespräch mit dem Betrieb (§ 76) hängt nicht am Berichtsheft
+        const offene = App.query("SELECT id FROM wiedervorlagen WHERE schueler_id=? AND status IN ('offen','ueberfaellig') AND COALESCE(art,'') != 'beratung_betrieb'", [sid]);
         offene.forEach(w => App.run("UPDATE wiedervorlagen SET status='erledigt', erledigt_datum=?, erledigt_bemerkung='Automatisch erledigt – Berichtsheft bei erneuter Durchsicht in Ordnung' WHERE id=?", [todayStr(), w.id]));
         wv += offene.length;
         count++;
@@ -2915,20 +2946,13 @@ const KontrolleHandler = {
     if (field === 'heft_notiz') { value = App.heftNotizNormal(value); const nf = document.getElementById('keHeftNotiz'); if (nf) nf.value = value; }
     // Ein Ergebnis heißt: das Heft lag vor – „wird digital nachgereicht“ wird zu „digital“
     const heftEingang = field === 'ergebnis' && !!value && ke.heft_form === 'digital_offen';
-    const oldVal = ke[field] || '';
     const keId = ke.id;
     const pruefer = this.activePruefer || '';
 
     // Push undo entry
     const fieldLabels = {heft_form:'Vorlage des Hefts',heft_notiz:'Notiz',ergebnis:'Ergebnis',bemerkung:'Bemerkung',p_1_1_ausbildungsplan:'Ausbildungsplan',p_1_1_gefuehrt:'Ausbildungsplan geführt',p_1_1_unterschrift:'Ausbildungsplan unterschrieben',p_1_5_gefuehrt:'Zusammenstellung geführt',p_1_4_auszubildende:'Auszubildende',p_1_5_bescheinigungen:'Bescheinigungen',f_1_2_vertragliche_regelungen:'Vertragliches',f_1_6_ausbildungsbetrieb:'Betrieb/Skizze',sachberichte_anzahl:'Erfahrungsberichte',anwesend:'Anwesend'};
-    // Nebenwirkungen von "In Ordnung" (Pflichtteile → ja, Wiedervorlagen →
-    // erledigt) VOR der Änderung einfrieren, damit Undo sie mit zurücknimmt
-    const pflichtVorher = {};
-    let wvVorher = [];
-    if (field === 'ergebnis' && value === 'in_ordnung') {
-      this.PFLICHT_AUTO_JA.forEach(pf => { pflichtVorher[pf] = ke[pf] || ''; });
-      wvVorher = App.query("SELECT id, status FROM wiedervorlagen WHERE schueler_id=? AND status IN ('offen','ueberfaellig')", [s.id]);
-    }
+    const inOrdnung = field === 'ergebnis' && value === 'in_ordnung';
+    const wvOffenVorher = inOrdnung ? App.query("SELECT id FROM wiedervorlagen WHERE schueler_id=? AND status IN ('offen','ueberfaellig') AND COALESCE(art,'') != 'beratung_betrieb'", [s.id]).length : 0;
     // Automatische Hinweise in der Bemerkung: fehlende oder nicht geführte
     // Pflichtteile schreiben/entfernen ihren Satz; ein Mängel-Ergebnis zieht
     // die Zeilen zu allen offenen Mängel-Codes nach (was nachzuholen ist)
@@ -2940,29 +2964,12 @@ const KontrolleHandler = {
     if (this.AUTO_HINWEIS_FELDER.includes(field)) bemNeu = App.bemerkungMitAutoZeilen(bemVorher, App.autoHinweisePflicht({ ...ke, [field]: value }, App.hinweisFamilie(field)));
     else if (field === 'ergebnis' && value && value !== 'in_ordnung') bemNeu = App.bemerkungMitAutoZeilen(bemVorher, this._autoHinweiseCodes(s.id, Object.keys(App.HINWEISE_CODES)));
     const bemGeaendert = bemNeu !== bemVorher;
-    const nebenwirkungen = (Object.keys(pflichtVorher).length ? ' + Pflichtteile' : '') + (wvVorher.length ? ` + ${wvVorher.length} WV` : '') + (bemGeaendert ? ' + Bemerkung' : '');
-    const wvEigeneVorher = field === 'ergebnis' ? App.query('SELECT * FROM wiedervorlagen WHERE kontrollergebnis_id=?', [keId]) : null;
-    const prueferVorher = ke.pruefer || '';
-    UndoManager.push(
-      `${fieldLabels[field]||field}${nebenwirkungen} bei ${s.nachname}`,
-      () => {
-        App.run(`UPDATE kontrollergebnisse SET ${field}=?, geaendert_am=datetime('now','localtime'), geaendert_von=? WHERE id=?`, [oldVal, pruefer, keId]);
-        if (field === 'ergebnis') App.run('UPDATE kontrollergebnisse SET pruefer=? WHERE id=?', [prueferVorher, keId]);
-        Object.entries(pflichtVorher).forEach(([pf, v]) => App.run(`UPDATE kontrollergebnisse SET ${pf}=? WHERE id=?`, [v, keId]));
-        wvVorher.forEach(w => App.run("UPDATE wiedervorlagen SET status=?, erledigt_datum='', erledigt_bemerkung='' WHERE id=?", [w.status, w.id]));
-        if (wvEigeneVorher) this._wvZuruecksetzen(keId, wvEigeneVorher);
-        if (bemGeaendert) App.run('UPDATE kontrollergebnisse SET bemerkung=? WHERE id=?', [bemVorher, keId]);
-        if (heftEingang) App.run("UPDATE kontrollergebnisse SET heft_form='digital_offen' WHERE id=?", [keId]);
-        this.renderSchueler();
-      },
-      () => {
-        App.run(`UPDATE kontrollergebnisse SET ${field}=?, geaendert_am=datetime('now','localtime'), geaendert_von=? WHERE id=?`, [value, pruefer, keId]);
-        if (bemGeaendert) App.run('UPDATE kontrollergebnisse SET bemerkung=? WHERE id=?', [bemNeu, keId]);
-        if (heftEingang) App.run("UPDATE kontrollergebnisse SET heft_form='digital' WHERE id=?", [keId]);
-        this.renderSchueler();
-      }
-    );
-
+    const nebenwirkungen = (inOrdnung ? ' + Pflichtteile' : '') + (wvOffenVorher ? ` + ${wvOffenVorher} WV` : '') + (bemGeaendert ? ' + Bemerkung' : '');
+    // Alles, was diese Eingabe nach sich zieht, ist EIN Rückgängig-Schritt
+    App.undoSchritt(`${fieldLabels[field]||field}${nebenwirkungen} bei ${s.nachname}`, [{ keId, sid: s.id }],
+      () => this._saveFieldKern({ field, value, s, ke, keId, pruefer, heftEingang, bemNeu, bemGeaendert }), () => this._nachUndo());
+  },
+  _saveFieldKern({ field, value, s, ke, keId, pruefer, heftEingang, bemNeu, bemGeaendert }) {
     App.run(`UPDATE kontrollergebnisse SET ${field}=?, geaendert_am=datetime('now','localtime'), geaendert_von=? WHERE id=?`, [value, pruefer, keId]);
     if (heftEingang) {
       this._heftEingegangen(ke);
@@ -3022,6 +3029,12 @@ const KontrolleHandler = {
         if (inp && wvId) inp.value = App.scalar('SELECT frist_datum FROM wiedervorlagen WHERE id=?', [wvId]) || '';
         // ✕ „Termin entfernen“ erst jetzt nachführen – das Datum steht erst seit dieser Zeile im Feld
         this._wvLeerenAnzeigen();
+      } else if (!value && ke.ergebnis && ke.ergebnis !== 'in_ordnung') {
+        // Ergebnis zurückgesetzt: die dazu automatisch angelegte Wiedervorlage
+        // geht mit – außer sie wurde schon verschickt oder trägt Notizen
+        App.query(`SELECT w.id FROM wiedervorlagen w WHERE w.kontrollergebnis_id=? AND w.status IN ('offen','ueberfaellig') AND w.art=?
+          AND COALESCE(w.versand_datum,'')='' AND COALESCE(w.mahnstufe,0)=0 AND NOT EXISTS (SELECT 1 FROM wiedervorlage_notizen n WHERE n.wiedervorlage_id=w.id)`, [keId, ke.ergebnis])
+          .forEach(w => App.run('DELETE FROM wiedervorlagen WHERE id=?', [w.id]));
       }
       // Quick-Nav-Kachel dieses Azubis sofort grün/grau färben
       const btn = document.querySelector(`#quickNavGrid button:nth-child(${this.currentIndex + 1})`);
@@ -3034,6 +3047,9 @@ const KontrolleHandler = {
         const tidAuto = this.currentTerminId;
         setTimeout(() => {
           if (!(App.currentView === 'kontrolle' && this._viewMode === 'einzeln' && this.currentTerminId === tidAuto)) return;
+          // Inzwischen weitergeblättert oder das Ergebnis zurückgenommen: nicht wegspringen
+          const jetzt = this.currentSchuelerList[this.currentIndex];
+          if (!jetzt || jetzt.id !== s.id || App.scalar('SELECT ergebnis FROM kontrollergebnisse WHERE id=?', [keId]) !== 'in_ordnung') return;
           if (weiter === 'naechster') { if (this.currentTerminId === tidAuto) this.nextOffen(); return; }
           this.saveAndRelease();
           this._viewMode = 'uebersicht';
@@ -3043,7 +3059,7 @@ const KontrolleHandler = {
 
       // Auto-erledige offene Wiedervorlagen wenn "in Ordnung"
       if (value === 'in_ordnung') {
-        const openWVs = App.query("SELECT id, kontrollergebnis_id, art FROM wiedervorlagen WHERE schueler_id=? AND status IN ('offen','ueberfaellig')", [s.id]);
+        const openWVs = App.query("SELECT id, kontrollergebnis_id, art FROM wiedervorlagen WHERE schueler_id=? AND status IN ('offen','ueberfaellig') AND COALESCE(art,'') != 'beratung_betrieb'", [s.id]);
         if (openWVs.length) {
           const today = todayStr();
           openWVs.forEach(wv => {
@@ -3053,7 +3069,24 @@ const KontrolleHandler = {
           this._mailNachNachtrag(keId, openWVs);
         }
       }
+      this._zulassungNachziehen(keId, s.id); // erst jetzt: „In Ordnung“ hat offene Wiedervorlagen erledigt
     }
+  },
+
+  // „Zul.“ (Berichtsheft-Voraussetzung erfüllt) folgt dem Befund auch zurück:
+  // automatisch gesetzt bei „In Ordnung“, blieb das Häkchen bisher stehen, wenn
+  // danach Mängel eingetragen wurden – und stand so auf dem Bogen. Nur bei einer
+  // Änderung am Azubi; eine begründete Einzelfallentscheidung bleibt.
+  _zulassungNachziehen(keId, sid) {
+    const ke = App.query('SELECT * FROM kontrollergebnisse WHERE id=?', [keId])[0];
+    if (!ke || ke.zulassung_ap !== 1 || ke.pruefungsausschuss === 1 || String(ke.bemerkung || '').includes(this.ZULASSUNG_TROTZ_PREFIX)) return false;
+    const s = App.query('SELECT * FROM schueler WHERE id=?', [sid])[0];
+    if (!s) return false;
+    const befund = this.zulassungsBefund(s, ke);
+    if (befund.ok) return false;
+    App.run('UPDATE kontrollergebnisse SET zulassung_ap=0 WHERE id=?', [keId]);
+    App.toast(`Häkchen „Berichtsheft-Voraussetzung erfüllt“ zurückgenommen – ${(befund.gruende || []).join(' · ') || 'Voraussetzung fehlt'}`, 'warning', 7000);
+    return true;
   },
 
   // Nachträgliche Durchsicht: der Termin ist schon abgeschlossen (die E-Mails
@@ -3176,18 +3209,6 @@ const KontrolleHandler = {
       [keId, sid, ergebnis, this._wvDefaultFuer(ergebnis)]);
     return App.scalar('SELECT id FROM wiedervorlagen WHERE kontrollergebnis_id=? ORDER BY id DESC LIMIT 1', [keId]);
   },
-  // Undo eines Ergebniswechsels: WV dieses Ergebnisses auf den alten Stand,
-  // eine erst durch den Wechsel angelegte wieder entfernen
-  _wvZuruecksetzen(keId, vorher) {
-    const alt = new Map(vorher.map(w => [w.id, w]));
-    App.query('SELECT id FROM wiedervorlagen WHERE kontrollergebnis_id=?', [keId]).forEach(w => {
-      const v = alt.get(w.id);
-      if (!v) { App.run('DELETE FROM wiedervorlage_notizen WHERE wiedervorlage_id=?', [w.id]); App.run('DELETE FROM wiedervorlagen WHERE id=?', [w.id]); }
-      else App.run('UPDATE wiedervorlagen SET art=?, frist_datum=?, status=?, erledigt_datum=?, erledigt_bemerkung=? WHERE id=?',
-        [v.art, v.frist_datum, v.status, v.erledigt_datum || '', v.erledigt_bemerkung || '', w.id]);
-    });
-  },
-
   // Termin der Wiedervorlage setzen – oder leeren: leer = ohne Termin
   // (die Wiedervorlage bleibt offen, wird aber nie überfällig)
   saveWV(keId, datum) {
@@ -3291,12 +3312,9 @@ const KontrolleHandler = {
     const sid = this._kwModalSid(keId);
     return sid ? [{ keId, aj, kw, sid }] : [];
   },
-  // Undo für eine Woche (wie bisher) oder gesammelt für alle Wochen des Fensters
-  _kwModalUndo(kurz, ziele, vorher, nachher) {
-    if (ziele.length === 1) return KWNav.pushKWUndo(`KW ${ziele[0].kw} ${kurz}`, ziele[0].keId, ziele[0].aj, ziele[0].kw, ziele[0].sid, vorher[0], nachher[0]);
-    UndoManager.push(`${ziele.length} KWs ${kurz}${KWNav._azubiKurz(ziele[0].sid)}`,
-      () => { ziele.forEach((z, i) => KWNav.kwZustandSetzen(z.keId, z.aj, z.kw, z.sid, vorher[i])); this.renderSchueler(); },
-      () => { ziele.forEach((z, i) => KWNav.kwZustandSetzen(z.keId, z.aj, z.kw, z.sid, nachher[i])); this.renderSchueler(); });
+  // Alle Wochen des Fensters als ein Rückgängig-Schritt
+  _kwModalSchritt(kurz, ziele, fn) {
+    return App.undoSchritt(`${ziele.length === 1 ? `KW ${ziele[0].kw}` : `${ziele.length} KWs`} ${kurz}${KWNav._azubiKurz(ziele[0].sid)}`, ziele, fn, () => this._nachUndo());
   },
   _kwModalEnde(aj, kw) {
     const mehrere = (this._kwModalContext?.ziele?.length || 0) > 1;
@@ -3312,9 +3330,7 @@ const KontrolleHandler = {
   saveKWOk(keId, aj, kw) {
     const ziele = this._kwModalZiele(keId, aj, kw);
     if (ziele.length) {
-      const vorher = ziele.map(z => KWNav.kwZustand(z.sid, z.aj, z.kw));
-      ziele.forEach(z => KWNav.persistCodes(z.keId, z.aj, z.kw, '', 0, z.sid, true));
-      this._kwModalUndo('✓ OK', ziele, vorher, ziele.map(z => KWNav.kwZustand(z.sid, z.aj, z.kw)));
+      this._kwModalSchritt('✓ OK', ziele, () => ziele.forEach(z => KWNav.persistCodes(z.keId, z.aj, z.kw, '', 0, z.sid, true)));
     }
     this._kwModalEnde(aj, kw);
   },
@@ -3331,7 +3347,7 @@ const KontrolleHandler = {
 
     const ziele = this._kwModalZiele(keId, aj, kw);
     if (!ziele.length) return this._kwModalEnde(aj, kw);
-    const vorher = ziele.map(z => KWNav.kwZustand(z.sid, z.aj, z.kw));
+    this._kwModalSchritt(codesStr ? codesStr.replace(/,/g, ' ') : 'Modal', ziele, () => {
     ziele.forEach(z => {
       KWNav.persistCodes(z.keId, z.aj, z.kw, codesStr, fehltage, z.sid);
       // Save bemerkung
@@ -3343,8 +3359,6 @@ const KontrolleHandler = {
           [z.sid, z.aj, z.kw, bem, z.keId]);
       }
     });
-    // Undo/Redo (das Anhängen an die Gesamt-Bemerkung bleibt bestehen)
-    this._kwModalUndo(codesStr ? codesStr.replace(/,/g, ' ') : 'Modal', ziele, vorher, ziele.map(z => KWNav.kwZustand(z.sid, z.aj, z.kw)));
     // Einmal in die Bemerkung des Ergebnisses – bei mehreren Wochen mit dem Bereich als Vorsatz
     if (bem) {
       const ke = App.query('SELECT bemerkung FROM kontrollergebnisse WHERE id=?', [keId])[0];
@@ -3357,6 +3371,7 @@ const KontrolleHandler = {
         }
       }
     }
+    });
 
     this._kwModalEnde(aj, kw);
   },
@@ -3364,9 +3379,7 @@ const KontrolleHandler = {
   clearKW(keId, aj, kw) {
     const ziele = this._kwModalZiele(keId, aj, kw);
     if (ziele.length) {
-      const vorher = ziele.map(z => KWNav.kwZustand(z.sid, z.aj, z.kw));
-      ziele.forEach(z => KWNav.persistCodes(z.keId, z.aj, z.kw, '', 0, z.sid));
-      this._kwModalUndo('geleert', ziele, vorher, ziele.map(z => KWNav.kwZustand(z.sid, z.aj, z.kw)));
+      this._kwModalSchritt('geleert', ziele, () => ziele.forEach(z => KWNav.persistCodes(z.keId, z.aj, z.kw, '', 0, z.sid)));
     }
     this._kwModalEnde(aj, kw);
   },
@@ -3862,11 +3875,12 @@ const KontrolleHandler = {
       this._searchHighlightIdx = -1;
       return;
     }
-    const q = query.toLowerCase();
+    // tolerant wie jede Namenssuche: Umlaute, ß, Groß/Klein, mehrere Wörter
+    const woerter = App.suchWoerter(query), q = query.toLowerCase();
     const results = [];
     this.currentSchuelerList.forEach((sc, i) => {
-      const matchName = sc.nachname.toLowerCase().includes(q) || sc.vorname.toLowerCase().includes(q);
-      const matchBetrieb = (sc.ausbildungsstaette||'').toLowerCase().includes(q);
+      const matchName = App.suchPasst(App.suchText(sc.nachname, sc.vorname), woerter);
+      const matchBetrieb = App.suchPasst(App.suchText(sc.ausbildungsstaette), woerter);
       const btn = document.querySelectorAll('#quickNavGrid button')[i];
       if (btn) btn.style.display = (matchName || matchBetrieb) ? '' : 'none';
       if (matchName || matchBetrieb) results.push({ idx: i, sc, matchName, matchBetrieb });
@@ -3970,8 +3984,10 @@ const KontrolleHandler = {
 
   // ── Ausgewählte als "In Ordnung" markieren ──
   async bulkMarkOK() {
-    const ids = [...document.querySelectorAll('.chk-ok:checked')].map(c => parseInt(c.value));
+    let ids = [...document.querySelectorAll('.chk-ok:checked')].map(c => parseInt(c.value));
     if (!ids.length) return App.toast('Bitte Azubi auswählen', 'warning');
+    ids = this._ohneGesperrte(ids);
+    if (!ids.length) return;
     if (!this._pruefeAbgeschlossen(() => this.bulkMarkOK())) return;
     const wvOffen = App.scalar(`SELECT COUNT(*) FROM wiedervorlagen WHERE schueler_id IN (${ids.join(',')}) AND status IN ('offen','ueberfaellig')`) || 0;
     if (!(await App.confirm(`${ids.length} Auszubildende als „In Ordnung" markieren?\n\nDabei werden je Azubi die 5 Pflichtteile auf „ja" gesetzt${wvOffen ? ` und ${wvOffen} offene Wiedervorlage(n) geschlossen (auch aus früheren Terminen)` : ''}.`, { titel: 'Als „In Ordnung“ markieren', ok: 'Markieren' }))) return;
@@ -4201,17 +4217,39 @@ const KontrolleHandler = {
     const doAemter = document.getElementById('wizAemter')?.checked;
     const doNachholMail = document.getElementById('wizNachholungMail')?.checked && nachholIds.length;
     const anzWV = document.querySelectorAll('.wv-auto:checked').length;
-    let delay = doPDF ? 1000 : 300;
-    if (doEmail) { setTimeout(() => Workflows.emailSchule(tid), delay); delay += 700; }
-    if (doBetriebe) { setTimeout(() => Workflows.seriendruckBetriebe(tid), delay); delay += 700; }
-    if (doAemter) { setTimeout(() => PlanungHandler.fremdeAemter(tid), delay); delay += 700; }
-    if (doNachholMail) { const frist = document.getElementById('wizNachholungFrist')?.value; setTimeout(() => Workflows.emailNachholung(tid, nachholIds, frist), delay); }
+    const nachholFrist = document.getElementById('wizNachholungFrist')?.value;
+    this._folgeDialoge([
+      doEmail && ['Ergebnisse an die Schule', () => Workflows.emailSchule(tid)],
+      doBetriebe && ['Betriebe anschreiben', () => Workflows.seriendruckBetriebe(tid)],
+      doAemter && ['Fremde Ämter', () => PlanungHandler.fremdeAemter(tid)],
+      doNachholMail && ['Nachhol-Aufforderung', () => Workflows.emailNachholung(tid, nachholIds, nachholFrist)],
+    ].filter(Boolean), tid, doPDF ? 1000 : 300);
 
     App.hideLoading();
     App.toast(`Kontrolle abgeschlossen – Archiv-Bögen erstellt, ${anzWV} Wiedervorlage(n)${nachholIds.length ? `, ${nachholIds.length} Nachholung(en) für Abwesende` : ''}${digitalWV ? `, ${digitalWV} Berichtsheft(e) werden digital nachgereicht` : ''}`, 'success');
     // Zurück in die Übersicht (mit Abschluss-Banner), nicht auf einen beliebigen Azubi
     this._viewMode = 'uebersicht';
     this.renderUebersicht();
+  },
+
+  // Nachbereitung Schritt für Schritt: das nächste Fenster öffnet sich erst,
+  // wenn das vorige geschlossen ist. Vorher liefen alle auf Zeit – „Betriebe
+  // anschreiben“ wurde nach 0,7 s vom nächsten Fenster verdrängt und ging unter.
+  async _folgeDialoge(liste, tid, wartezeit) {
+    const warte = ms => new Promise(r => setTimeout(r, ms));
+    const offen = () => ['modalOverlay', 'dlgOverlay'].some(id => { const el = document.getElementById(id); return el && el.classList.contains('active'); });
+    await warte(wartezeit);
+    for (let i = 0; i < liste.length; i++) {
+      while (offen()) await warte(300);
+      // Termin oder Ansicht verlassen: nicht mehr hineinplatzen, sondern sagen, was fehlt
+      if (App.currentView !== 'kontrolle' || this.currentTerminId !== tid) {
+        App.toast(`Nachbereitung noch offen: ${liste.slice(i).map(x => x[0]).join(' · ')} – auf der Termin-Seite unter „Nachbereitung“`, 'warning', 12000);
+        return;
+      }
+      if (liste.length > 1) App.toast(`Nachbereitung ${i + 1} von ${liste.length}: ${liste[i][0]}`, 'info');
+      try { await liste[i][1](); } catch(e) { console.warn('Nachbereitung:', liste[i][0], e); }
+      await warte(500);
+    }
   },
 
   async reopenKontrolle() {

@@ -279,6 +279,7 @@ const WiedervorlagenHandler = {
     const liste = this._wochenZurueck(w);
     liste.forEach(z => App.run('UPDATE kw_status SET maengel_codes=?, behobene_codes=? WHERE id=?',
       [[...new Set([...z.m, ...z.zur])].sort().join(','), z.b.filter(c => !z.zur.includes(c)).join(','), z.row.id]));
+    this._hinweiseNachziehen(w, liste.flatMap(z => z.zur));
     return liste.length;
   },
 
@@ -428,6 +429,7 @@ const WiedervorlagenHandler = {
     const dateien = 0; // Datei-Anhänge an Wiedervorlagen gibt es nicht mehr (Akte ohne Datei-Upload)
     App.run(`UPDATE wiedervorlagen SET status='erledigt', erledigt_datum=?, erledigt_bemerkung=?, geaendert_am=datetime('now','localtime') WHERE id=?`, [datum, bem, id]);
     this._behobenMerken(id, gemerkt);
+    this._hinweiseNachziehen(w, gemerkt.map(g => g[2]));
     App.closeModal();
     this._soeben.add(Number(id));
     try { Views.wiedervorlagen(); } catch(e) {}
@@ -436,6 +438,18 @@ const WiedervorlagenHandler = {
     // Direkt weiter zur Bestätigung an den Betrieb (Bogen im Anhang des Entwurfs)
     if (p.mail && w.art !== 'beratung_betrieb' && typeof Workflows !== 'undefined') { try { Workflows.emailBetriebWV(id); } catch(e) { console.warn('E-Mail nach dem Erledigen:', e); } }
     return { behoben, dateien, bem };
+  },
+  // „… nachholen (KW …)“ in der Bemerkung der Durchsicht mitführen, wenn Wochen
+  // hier als behoben markiert oder zurückgeholt werden – die Bestätigung an den
+  // Betrieb hängt genau diesen Bogen an. Betrifft das Ergebnis der Wiedervorlage
+  // und die jüngste bewertete Durchsicht (deren Bogen verschickt wird).
+  _hinweiseNachziehen(w, codes) {
+    try {
+      const c = [...new Set((codes || []).flatMap(x => String(x || '').split(',')).filter(Boolean))];
+      if (!w || !c.length || typeof KontrolleHandler === 'undefined' || !KontrolleHandler.autoHinweiseCodesNachziehen) return;
+      const juengste = App.scalar(`SELECT ke.id FROM kontrollergebnisse ke JOIN kontrolltermine kt ON ke.kontrolltermin_id=kt.id WHERE ke.schueler_id=? AND ke.ergebnis != '' ORDER BY kt.geplant_datum DESC, ke.id DESC LIMIT 1`, [w.schueler_id]);
+      [...new Set([w.kontrollergebnis_id, juengste].filter(Boolean))].forEach(id => KontrolleHandler.autoHinweiseCodesNachziehen(id, w.schueler_id, c));
+    } catch(e) { console.warn('Hinweise nachziehen:', e); }
   },
   // Alle offenen Mängel eines Azubis als behoben protokollieren (Nachweis ohne
   // erneute Durchsicht) – Historie bleibt in behobene_codes erhalten
@@ -581,6 +595,7 @@ const WiedervorlagenHandler = {
     App.run('UPDATE kw_status SET maengel_codes=?, behobene_codes=? WHERE id=?',
       [newCodes.join(','), [...new Set(behoben)].join(','), kwStatusId]);
     this._behobenMerken(wvId, [[row.ausbildungsjahr, row.kalenderwoche, code]]);
+    this._hinweiseNachziehen(App.query('SELECT * FROM wiedervorlagen WHERE id=?', [wvId])[0], [code]);
     App.toast(`Code ${code} als behoben markiert`, 'success');
     this.details(wvId); // Refresh
     this.checkAutoErledigt(wvId);
@@ -594,6 +609,7 @@ const WiedervorlagenHandler = {
     const merged = [...new Set([...behoben, ...codes])].join(',');
     App.run('UPDATE kw_status SET maengel_codes="", behobene_codes=? WHERE id=?', [merged, kwStatusId]);
     this._behobenMerken(wvId, [[row.ausbildungsjahr, row.kalenderwoche, codes.join(',')]]);
+    this._hinweiseNachziehen(App.query('SELECT * FROM wiedervorlagen WHERE id=?', [wvId])[0], codes);
     App.toast(`KW ${row.kalenderwoche} komplett behoben`, 'success');
     this.details(wvId);
     this.checkAutoErledigt(wvId);
@@ -608,6 +624,7 @@ const WiedervorlagenHandler = {
       App.run('UPDATE kw_status SET maengel_codes="", behobene_codes=? WHERE id=?', [merged, row.id]);
     });
     this._behobenMerken(wvId, rows.map(row => [row.ausbildungsjahr, row.kalenderwoche, row.maengel_codes]));
+    this._hinweiseNachziehen(App.query('SELECT * FROM wiedervorlagen WHERE id=?', [wvId])[0], rows.map(row => row.maengel_codes));
     App.toast(`Alle ${rows.length} Mängel als behoben markiert`, 'success');
     this.details(wvId);
     this.checkAutoErledigt(wvId);

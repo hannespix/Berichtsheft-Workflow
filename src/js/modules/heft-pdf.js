@@ -858,8 +858,7 @@ const HeftPdf = {
       else je.set(key, { aj: z.zelle.aj, kw: z.zelle.kw, codes, fehltage: z.fehltage || 0, vermerk });
     });
     const ziele = [...je.values()].map(x => ({ keId: v.keId, aj: x.aj, kw: x.kw, sid: v.sid }));
-    const vorher = ziele.map(z => KWNav.kwZustand(z.sid, z.aj, z.kw));
-    [...je.values()].forEach(x => {
+    const uebernehmen = () => { [...je.values()].forEach(x => {
       if (x.fehltage > 0 && !x.codes.includes('H')) { x.codes.push('H'); x.codes.sort(); }
       KWNav.persistCodes(v.keId, x.aj, x.kw, x.codes.join(','), x.fehltage, v.sid, true);
       // Vermerk an der Woche nur setzen oder räumen, wenn dort nichts von Hand steht
@@ -867,8 +866,8 @@ const HeftPdf = {
       const bem = alt ? (alt.bemerkung || '') : '';
       if (alt && (!bem || /^PDF: /.test(bem)) && bem !== x.vermerk) App.run('UPDATE kw_status SET bemerkung=? WHERE schueler_id=? AND ausbildungsjahr=? AND kalenderwoche=?', [x.vermerk, v.sid, x.aj, x.kw]);
     });
-    const nachher = ziele.map(z => KWNav.kwZustand(z.sid, z.aj, z.kw));
-    if (ziele.length) K._kwModalUndo('aus PDF geprüft', ziele, vorher, nachher);
+    };
+    if (ziele.length) K._kwModalSchritt('aus PDF geprüft', ziele, uebernehmen);
     // Das Heft lag digital vor; Zählfelder und interne Notiz
     if (App.heftForm(ke.heft_form) !== 'digital') App.setHeftForm(v.terminId, [v.sid], 'digital', K.activePruefer || '');
     if (!ke.heft_notiz) App.setHeftNotiz(v.terminId, v.sid, `PDF${v.heft.datum ? ' vom ' + this._de(this._ausIso(v.heft.datum)) : ''} automatisch geprüft`);

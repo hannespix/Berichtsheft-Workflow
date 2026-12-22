@@ -238,9 +238,12 @@ const NacherfassungHandler = {
     return terminId;
   },
 
+  // „AF“, „a, f“ oder „A F“ → „A,F“ (ein Wort „AF“ galt sonst als EIN unbekannter Code)
+  _codes(text) { return [...new Set(String(text || '').toUpperCase().match(/[A-I]/g) || [])].sort().join(','); },
   // Einen Azubi nacherfassen (DOM-frei, testbar).
   // row: { ergebnis, codes, bemerkung, wvDate, fehltageGesamt (Zahl|null), bisKW (Zahl|0) }
   erfasseAzubi(terminId, s, row, datum, pruefer) {
+    row = { ...row, codes: this._codes(row.codes) };
     // 1) Kontrollergebnis – mit Übernahme aus der letzten abgeschlossenen
     //    Durchsicht (Durchsichtsnummer, Pflichtteile), wie in der Live-Kontrolle
     const prev = App.query(`SELECT ke.* FROM kontrollergebnisse ke JOIN kontrolltermine kt ON ke.kontrolltermin_id=kt.id
@@ -279,6 +282,10 @@ const NacherfassungHandler = {
     if (row.ergebnis !== 'in_ordnung' && row.wvDate) {
       if (eigeneWV) App.run("UPDATE wiedervorlagen SET art=?, frist_datum=?, status='offen', erledigt_datum='', erledigt_bemerkung='' WHERE id=?", [row.ergebnis, row.wvDate, eigeneWV.id]);
       else App.run("INSERT INTO wiedervorlagen (schueler_id, kontrollergebnis_id, art, frist_datum, status) VALUES (?,?,?,?,'offen')", [s.id, keId, row.ergebnis, row.wvDate]);
+    } else if (row.ergebnis !== 'in_ordnung') {
+      // Mängel ohne Datum: eine vorhandene Wiedervorlage bleibt offen und gilt ohne
+      // Termin (vorher wurde sie als „In Ordnung“ erledigt); angelegt wird keine
+      if (eigeneWV && eigeneWV.status !== 'erledigt') App.run("UPDATE wiedervorlagen SET art=?, frist_datum='', status='offen' WHERE id=?", [row.ergebnis, eigeneWV.id]);
     } else if (eigeneWV && eigeneWV.status !== 'erledigt') {
       App.run("UPDATE wiedervorlagen SET status='erledigt', erledigt_datum=?, erledigt_bemerkung='Ergebnis nachträglich auf „In Ordnung\" gesetzt' WHERE id=?", [datum, eigeneWV.id]);
     }
@@ -290,7 +297,11 @@ const NacherfassungHandler = {
     if (row.bisKW) ziel = App.ajKwFuerStichtag(s.id, datum, row.bisKW);
     else if (row.codes) ziel = App.ajKwFuerStichtag(s.id, datum, this._kwVorschlag(datum));
     if (ziel) {
-      KWNav.persistCodes(keId, ziel.aj, ziel.kw, row.codes || '', 0, s.id, true);
+      // Was in dieser Woche schon steht (Mängel, Fehltage), bleibt und wird nur
+      // ergänzt – vorher löschte „geprüft bis KW 8“ die Einträge der KW 8
+      const da = KWNav.kwZustand(s.id, ziel.aj, ziel.kw);
+      const codes = [...new Set([...da.codes.split(','), ...String(row.codes || '').split(',')].filter(Boolean))].sort().join(',');
+      KWNav.persistCodes(keId, ziel.aj, ziel.kw, codes, da.fehltage, s.id, true);
     }
     // Rückdatierte Mängel: gibt es bereits eine JÜNGERE Durchsicht mit
     // „In Ordnung", sind sie behoben – sonst stünden sie als offen im Raster
@@ -326,8 +337,12 @@ const NacherfassungHandler = {
       const pflicht = { p_1_1: ke.p_1_1_ausbildungsplan, p_1_4: ke.p_1_4_auszubildende, p_1_5: ke.p_1_5_bescheinigungen,
         besch_anz: ke.bescheinigungen_anzahl, f_1_2: ke.f_1_2_vertragliche_regelungen, f_1_6: ke.f_1_6_ausbildungsbetrieb,
         g_1_1: ke.p_1_1_gefuehrt || '', g_1_5: ke.p_1_5_gefuehrt || '', u_1_1: ke.p_1_1_unterschrift || '', heft: ke.heft_form || '' };
-      const snapDa = App.scalar('SELECT COUNT(*) FROM durchsicht_snapshots WHERE kontrollergebnis_id=?', [keId]);
-      if (!snapDa) {
+      const snapDa = App.scalar('SELECT id FROM durchsicht_snapshots WHERE kontrollergebnis_id=? ORDER BY id DESC LIMIT 1', [keId]);
+      if (snapDa) {
+        // Korrektur einer Nacherfassung: der Archiv-Bogen behielt sonst das alte Ergebnis
+        App.run('UPDATE durchsicht_snapshots SET snapshot_datum=?, kw_daten_json=?, geprueft_kws_json=?, pflichtteile_json=?, ergebnis=?, bemerkung=?, pruefer=? WHERE id=?',
+          [datum, App.snapshotKompakt(kwRows), ke.geprueft_kws || '{}', JSON.stringify(pflicht), ke.ergebnis || '', ke.bemerkung || '', pruefer, snapDa]);
+      } else {
         App.run(`INSERT INTO durchsicht_snapshots (kontrollergebnis_id, schueler_id, snapshot_datum, kw_daten_json, geprueft_kws_json, pflichtteile_json, ergebnis, bemerkung, pruefer) VALUES (?,?,?,?,?,?,?,?,?)`,
           [keId, s.id, datum, App.snapshotKompakt(kwRows), ke.geprueft_kws || '{}', JSON.stringify(pflicht), ke.ergebnis || '', ke.bemerkung || '', pruefer]);
       }
@@ -349,7 +364,7 @@ const NacherfassungHandler = {
       const i = parseInt(sel.dataset.idx, 10);
       const s = this._rows[i];
       if (!s) return;
-      const codes = (document.querySelector(`.ne-codes[data-idx="${i}"]`)?.value || '').toUpperCase().replace(/[^A-I,]/g, '');
+      const codes = (document.querySelector(`.ne-codes[data-idx="${i}"]`)?.value || '');
       const bem = document.querySelector(`.ne-bem[data-idx="${i}"]`)?.value || '';
       const wvDate = document.querySelector(`.ne-wv[data-idx="${i}"]`)?.value || '';
       const fehlRaw = document.querySelector(`.ne-fehl[data-idx="${i}"]`)?.value;

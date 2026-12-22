@@ -4238,6 +4238,113 @@ const App = {
     return true;
   },
 
+  // ── Rückgängig aus Vorher/Nachher-Bild (Raster, Ergebnis, Sammelaktionen) ──
+  // Eine Eingabe in der Durchsicht ändert oft mehr als ein Feld: „geprüft bis
+  // hier“ füllt alle Wochen davor, „In Ordnung“ setzt Pflichtteile, Wochen und
+  // Wiedervorlagen. Jeder Weg baute sein Rückgängig selbst und vergaß etwas
+  // (ein versehentliches F galt danach als „behoben“, die grünen Wochen
+  // blieben stehen, Wiederholen legte keine Wiedervorlage an). Jetzt wird vor
+  // und nach der Änderung ein Bild der betroffenen Zeilen genommen; Rückgängig
+  // und Wiederholen schreiben genau die Unterschiede zurück. Was ein Kollege
+  // inzwischen geändert hat, bleibt stehen (Vergleich je Spalte).
+  // ziele: [{ keId, sid }], fn: die Änderung selbst, danach: neu zeichnen
+  UNDO_OHNE: new Set(['id', 'geaendert_am', 'geaendert_von', 'erstellt_am', 'fehltage_gesamt']),
+  _undoBild(ziele) {
+    const b = new Map();
+    const setze = (key, r) => b.set(key, r);
+    [...new Set(ziele.map(z => Number(z.sid)).filter(Boolean))].forEach(sid => {
+      this.query('SELECT * FROM kw_status WHERE schueler_id=?', [sid]).forEach(r => setze(`kw_status|${sid}|${r.ausbildungsjahr}|${r.kalenderwoche}`, r));
+      this.query('SELECT * FROM wiedervorlagen WHERE schueler_id=?', [sid]).forEach(r => setze(`wiedervorlagen|${r.id}`, r));
+    });
+    [...new Set(ziele.map(z => Number(z.keId)).filter(Boolean))].forEach(id => {
+      const ke = this.query('SELECT * FROM kontrollergebnisse WHERE id=?', [id])[0];
+      if (ke) setze(`kontrollergebnisse|${id}`, ke);
+      this.query('SELECT * FROM kw_maengel WHERE kontrollergebnis_id=?', [id]).forEach(r => setze(`kw_maengel|${id}|${r.ausbildungsjahr}|${r.kalenderwoche}`, r));
+    });
+    return b;
+  },
+  _undoUnterschiede(vor, nach) {
+    const liste = [], gleich = (a, b) => (a ?? '') === (b ?? '');
+    new Set([...vor.keys(), ...nach.keys()]).forEach(key => {
+      const alt = vor.get(key) || null, neu = nach.get(key) || null;
+      const spalten = Object.keys(alt || neu).filter(c => !this.UNDO_OHNE.has(c) && (!alt || !neu || !gleich(alt[c], neu[c])));
+      if (alt && neu && !spalten.length) return;
+      if (!alt && key.startsWith('kontrollergebnisse|')) return; // Bögen legt das Rückgängig nicht an und nicht weg
+      liste.push({ key, alt, neu, spalten });
+    });
+    return liste;
+  },
+  // geprueft_kws: nur die Wochen dieses Schritts herausnehmen bzw. wieder aufnehmen
+  _undoWochenliste(ist, von, zu) {
+    const lies = (t) => { try { return JSON.parse(t || '{}') || {}; } catch(e) { return {}; } };
+    const I = lies(ist), V = lies(von), Z = lies(zu), pos = kw => kw >= 36 ? kw - 36 : kw + 18;
+    new Set([...Object.keys(I), ...Object.keys(V), ...Object.keys(Z)]).forEach(aj => {
+      const v = V[aj] || [], z = Z[aj] || [];
+      const neu = [...new Set([...(I[aj] || []).filter(k => !v.includes(k) || z.includes(k)), ...z.filter(k => !v.includes(k))])];
+      if (neu.length) I[aj] = neu.sort((a, b) => pos(a) - pos(b)); else delete I[aj];
+    });
+    return JSON.stringify(I);
+  },
+  _undoAnwenden(liste, von, nach, ziele) {
+    const gleich = (a, b) => (a ?? '') === (b ?? '');
+    const codes = new Map(); // sid → geänderte Mängel-Codes
+    let bemOffen = false;
+    const rang = d => d.key.startsWith('kontrollergebnisse|') ? 1 : 0;
+    [...liste].sort((a, b) => rang(a) - rang(b)).forEach(d => {
+      const teile = d.key.split('|'), tab = teile[0], ziel = d[nach], start = d[von];
+      const wo = tab === 'kw_status' ? 'schueler_id=? AND ausbildungsjahr=? AND kalenderwoche=?'
+        : tab === 'kw_maengel' ? 'kontrollergebnis_id=? AND ausbildungsjahr=? AND kalenderwoche=?' : 'id=?';
+      const wp = teile.slice(1).map(Number);
+      const ist = this.query(`SELECT * FROM ${tab} WHERE ${wo}`, wp)[0] || null;
+      if (tab === 'kw_status') {
+        const c = new Set([...(d.alt?.maengel_codes || '').split(','), ...(d.neu?.maengel_codes || '').split(',')].filter(Boolean));
+        if (!codes.has(wp[0])) codes.set(wp[0], new Set());
+        c.forEach(x => codes.get(wp[0]).add(x));
+      }
+      if (!ziel) {
+        if (!ist || !d.spalten.every(c => gleich(ist[c], start[c]))) return; // inzwischen geändert → stehen lassen
+        if (tab === 'wiedervorlagen') this.run('DELETE FROM wiedervorlage_notizen WHERE wiedervorlage_id=?', wp);
+        this.run(`DELETE FROM ${tab} WHERE ${wo}`, wp);
+        return;
+      }
+      if (!ist) {
+        const sp = Object.keys(ziel).filter(c => c !== 'geaendert_am' && (c !== 'id' || tab === 'wiedervorlagen'));
+        const konflikt = tab === 'kw_status' ? 'schueler_id,ausbildungsjahr,kalenderwoche' : tab === 'kw_maengel' ? 'kontrollergebnis_id,ausbildungsjahr,kalenderwoche' : '';
+        const upd = sp.filter(c => c !== 'id' && !konflikt.split(',').includes(c)).map(c => `${c}=excluded.${c}`).join(', ');
+        this.run(`INSERT INTO ${tab} (${sp.join(',')}) VALUES (${sp.map(() => '?').join(',')})${konflikt ? ` ON CONFLICT(${konflikt}) DO UPDATE SET ${upd}` : ''}`, sp.map(c => ziel[c]));
+        return;
+      }
+      const setz = [];
+      d.spalten.forEach(c => {
+        if (tab === 'kontrollergebnisse' && c === 'geprueft_kws') { setz.push([c, this._undoWochenliste(ist[c], start && start[c], ziel[c])]); return; }
+        if (start ? gleich(ist[c], start[c]) : !ist[c]) { if (!gleich(ist[c], ziel[c])) setz.push([c, ziel[c]]); }
+        else if (c === 'bemerkung' && tab === 'kontrollergebnisse') bemOffen = true;
+      });
+      if (!setz.length) return;
+      const zeit = tab === 'kontrollergebnisse' ? ", geaendert_am=datetime('now','localtime'), geaendert_von=?" : tab === 'wiedervorlagen' ? ", geaendert_am=datetime('now','localtime')" : '';
+      const wer = tab === 'kontrollergebnisse' ? [(typeof KontrolleHandler !== 'undefined' && KontrolleHandler.activePruefer) || this.currentUser || ''] : [];
+      this.run(`UPDATE ${tab} SET ${setz.map(([c]) => c + '=?').join(', ')}${zeit} WHERE ${wo}`, [...setz.map(x => x[1]), ...wer, ...wp]);
+    });
+    if (typeof KontrolleHandler === 'undefined') return;
+    ziele.forEach(z => {
+      if (!z.keId || !z.sid) return;
+      try { if (KontrolleHandler.autoUpdateFehltage) KontrolleHandler.autoUpdateFehltage(z.sid, z.keId); } catch(e) {}
+      // Eigener Text seither ergänzt: ihn behalten, nur die automatischen Zeilen nachführen
+      const c = codes.get(Number(z.sid));
+      if (bemOffen && c && c.size) { try { KontrolleHandler.autoHinweiseCodesNachziehen(z.keId, z.sid, [...c]); } catch(e) {} }
+    });
+  },
+  undoSchritt(label, ziele, fn, danach) {
+    const vor = this._undoBild(ziele);
+    const erg = fn();
+    const d = this._undoUnterschiede(vor, this._undoBild(ziele));
+    if (d.length && typeof UndoManager !== 'undefined') {
+      const fertig = typeof danach === 'function' ? danach : () => {};
+      UndoManager.push(label, () => { this._undoAnwenden(d, 'neu', 'alt', ziele); fertig(); }, () => { this._undoAnwenden(d, 'alt', 'neu', ziele); fertig(); });
+    }
+    return erg;
+  },
+
   markDirty() {
     this.unsavedChanges = true;
     if (this.offlineModus) {
@@ -4253,7 +4360,7 @@ const App = {
       document.getElementById('dbStatusIndicator').innerHTML = '<span class="dot dot-amber"></span>Nur-Lesen';
       if (!this._writeAccessPrompted) {
         this._writeAccessPrompted = true;
-        this.toast('Für Auto-Save bitte einmalig <strong><a href="#" onclick="App.grantFolderAccess();return false" style="color:var(--clr-forest);text-decoration:underline">Ordner freigeben</a></strong>', 'warning');
+        this.toast('Für das automatische Speichern bitte einmalig den Ordner freigeben', 'warning', 15000, { label: 'Ordner freigeben', tun: () => this.grantFolderAccess() });
       }
       return;
     }
@@ -8360,7 +8467,7 @@ const App = {
 
     if (entries.length === 1) {
       const c = entries[0];
-      this.toast(`⚠︎ Sync-Konflikt: <strong>${c.disk_pruefer}</strong> hat ${c.schueler_name} ebenfalls bearbeitet. Neuerer Stand übernommen.`, 'warning');
+      this.toast(`⚠︎ Sync-Konflikt: ${c.disk_pruefer} hat ${c.schueler_name} ebenfalls bearbeitet. Neuerer Stand übernommen.`, 'warning');
     } else {
       this.toast(`⚠︎ ${entries.length} Sync-Konflikte erkannt. Neuerer Stand wurde jeweils übernommen.`, 'warning');
     }
@@ -13107,13 +13214,20 @@ klein: Informationen zum Schutz personenbezogener Daten finden Sie [auf unserer 
     if (banner) banner.remove();
   },
 
-  toast(msg, type = 'info', dauerMs = 4000) {
+  // aktion (optional): { label, tun } – ein Knopf in der Meldung (Text wird nie als HTML gelesen)
+  toast(msg, type = 'info', dauerMs = 4000, aktion = null) {
     const c = document.getElementById('toastContainer');
     if (c && !c.getAttribute('aria-live')) { c.setAttribute('aria-live', 'polite'); c.setAttribute('role', 'status'); }
     const t = document.createElement('div');
     t.className = `toast toast-${type}`;
     if (type === 'error') t.setAttribute('role', 'alert');
     t.textContent = msg;
+    if (aktion && aktion.label && typeof aktion.tun === 'function') {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'toast-aktion'; b.textContent = aktion.label;
+      b.addEventListener('click', () => { t.remove(); aktion.tun(); });
+      t.appendChild(b);
+    }
     c.appendChild(t);
     setTimeout(() => { t.style.opacity = '0'; setTimeout(() => t.remove(), 300); }, Math.max(1000, Number(dauerMs) || 4000));
   },
