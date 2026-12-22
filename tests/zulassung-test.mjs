@@ -111,7 +111,7 @@ console.log('\n══ Befund: Gründe in Klartext, letztes Jahr, vorzeitige Zula
   const b1 = KH.zulassungsBefund(s1, ke(100));
   check(b1.ok === true && b1.gruende.length === 0, `Azubi 1 (i.O., Pflichtteile, nur H- und I-Woche): Voraussetzung erfüllt (${b1.gruende.join('; ')})`);
   check(b1.imLetztenAJ === true, 'Azubi 1 ist im letzten Ausbildungsjahr');
-  const b2 = KH.zulassungsBefund(s2, ke(200));
+  const b2 = KH.zulassungsBefund(s2, ke(200), new Date(2026, 11, 1)); // festes Datum: ab Sept. 2027 ist es das letzte Jahr
   check(b2.ok === true && b2.imLetztenAJ === false, 'Azubi 2 (2. Jahr): erfüllt, aber nicht im letzten Jahr → kein automatischer Vorschlag');
   const b3 = KH.zulassungsBefund(s3, ke(300));
   check(b3.vorzeitig === true && b3.imLetztenAJ === true, 'Azubi 3 mit vorzeitiger Zulassung (§ 45 Abs. 1) gilt als letztes Jahr');
