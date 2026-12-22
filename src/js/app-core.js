@@ -7066,6 +7066,31 @@ const App = {
       return this.scalar(`SELECT id FROM ${cfg.tab} WHERE id=?`, [r.ziel_id]) ? r.ziel_id : null;
     } catch(e) { return null; }
   },
+  // Gleicher Ort? Fehlende Angaben und Kurzformen („Freiburg“ / „Freiburg i. Br.“) widersprechen nicht
+  gleicherOrt(a, b) {
+    const x = this.normName(a, 'ort'), y = this.normName(b, 'ort');
+    return !x || !y || x.startsWith(y) || y.startsWith(x);
+  },
+  // Freitext „Name, Zusatz (Ort)“ aus dem Azubi-Datensatz → Betrieb. Nur ein
+  // genauer Name mit passendem Ort und genau einem Treffer zählt: der frühere
+  // Teiltreffer („Bauer“ in „Bauernhof …“) hängte Azubis an fremde Betriebe,
+  // und deren Schreiben gingen dorthin. Rückgabe { id, mehrere, name, ort }.
+  betriebZuText(text) {
+    const t = String(text || '').trim(), m = t.match(/^(.*?)\s*\(([^()]*)\)$/);
+    const name = (m ? m[1] : t).trim(), ort = m ? m[2].trim() : '';
+    const n = this.normName(name, 'betrieb');
+    if (!n) return { id: null, mehrere: false, name, ort };
+    if (!this._betriebTextListe || this._betriebTextListe.db !== this.db || this._betriebTextListe.n !== this.scalar('SELECT COUNT(*) FROM betriebe')) {
+      const map = new Map();
+      this.query('SELECT id, name, zusatzbezeichnung z, ort FROM betriebe').forEach(b => {
+        new Set([b.name, b.z, b.z ? `${b.name}, ${b.z}` : ''].map(x => this.normName(x, 'betrieb')).filter(Boolean))
+          .forEach(k => { if (!map.has(k)) map.set(k, []); map.get(k).push(b); });
+      });
+      this._betriebTextListe = { db: this.db, n: this.scalar('SELECT COUNT(*) FROM betriebe'), map };
+    }
+    const treffer = (this._betriebTextListe.map.get(n) || []).filter(b => this.gleicherOrt(ort, b.ort));
+    return { id: treffer.length === 1 ? treffer[0].id : null, mehrere: treffer.length > 1, name, ort };
+  },
   aliasSetzen(art, alias, zielId) {
     const cfg = this.ALIAS_ARTEN[art];
     const norm = this.normName(alias, art);
@@ -7156,6 +7181,7 @@ const App = {
       this.run('UPDATE ausbilder SET betrieb_id=? WHERE betrieb_id=?', [zielId, qid]);
       if (this.aliasSetzen('betrieb', quelle.name, zielId)) r.aliase++;
       if (quelle.betriebsnummer && this.aliasSetzen('betrieb', quelle.betriebsnummer, zielId)) r.aliase++;
+      if (quelle.ort) this.aliasSetzen('betrieb', `${quelle.name} (${quelle.ort})`, zielId); // gilt beim Import trotz anderem Ort
       try { this.run("UPDATE stammdaten_aliase SET ziel_id=? WHERE art='betrieb' AND ziel_id=?", [zielId, qid]); } catch(e) {}
       // Betriebsnummer ist UNIQUE: erst Quelle löschen, dann ggf. ans Ziel übernehmen
       const bnr = quelle.betriebsnummer;
@@ -10487,8 +10513,11 @@ const App = {
     const datum = this.nachholung(terminId).datum;
     if (!datum) return 0;
     const heute = this._heuteIso();
+    // Bis Dez. 2026 legte der Abschluss sie als „nächste Durchsicht“ mit Datum an –
+    // erkennbar daran, dass der Azubi abwesend war und kein Ergebnis hat
     const wvs = this.query(`SELECT w.id, w.frist_datum, w.status FROM wiedervorlagen w JOIN kontrollergebnisse ke ON ke.id=w.kontrollergebnis_id
-      WHERE ke.kontrolltermin_id=? AND w.art='nachholung_abwesend' AND w.status IN ('offen','ueberfaellig')`, [terminId]);
+      WHERE ke.kontrolltermin_id=? AND w.status IN ('offen','ueberfaellig')
+        AND (w.art='nachholung_abwesend' OR (w.art='nachholung_naechste_durchsicht' AND ke.anwesend=0 AND COALESCE(ke.ergebnis,'')=''))`, [terminId]);
     let n = 0;
     wvs.forEach(w => {
       const status = datum < heute ? w.status : 'offen';
@@ -12992,10 +13021,8 @@ klein: Informationen zum Schutz personenbezogener Daten finden Sie [auf unserer 
       if (unlinked.length) {
         let linked = 0;
         unlinked.forEach(s => {
-          const name = s.ausbildungsstaette.replace(/\s*\(.*\)$/, '').trim();
-          let b = this.query('SELECT id FROM betriebe WHERE name=?', [name])[0];
-          if (!b) b = this.query('SELECT id FROM betriebe WHERE name LIKE ?', [`%${name}%`])[0];
-          if (b) { this.db.run('UPDATE schueler SET betrieb_id=? WHERE id=?', [b.id, s.id]); linked++; }
+          const b = this.betriebZuText(s.ausbildungsstaette);
+          if (b.id) { this.db.run('UPDATE schueler SET betrieb_id=? WHERE id=?', [b.id, s.id]); linked++; }
         });
         if (linked) console.log(`Auto-Link: ${linked} Azubis mit Betrieben verknüpft`);
       }

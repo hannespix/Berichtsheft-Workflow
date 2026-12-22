@@ -58,15 +58,17 @@ const PlanungHandler = {
     const zpFJahr = fensterJahr('zpF');               // ZP Frühjahr (~Februar)
     const zpHJahr = fensterJahr('zpH');               // ZP Herbst (Sept.–Nov.)
     const apSJahr = fensterJahr('apS');               // Zulassungskontrolle AP S (April)
-    const apWJahr = fensterJahr('apW');               // Anmeldung zum 1.11. → nächster Winter-Jahrgang
+    // Anmeldung zum 1.11., Prüfung im Januar darauf: Jahrgang W<Folgejahr>
+    // (W2027 = Winterprüfung Januar 2027). Ohne „+ 1“ traf die Vorlage im
+    // Herbst den Jahrgang, der schon im Januar davor geprüft wurde.
+    const apWJahr = fensterJahr('apW') + 1;
     const jgRow = (typ, j) => App.query('SELECT id, bezeichnung FROM abschlussjahrgaenge WHERE typ=? AND jahr=?', [typ, j])[0];
-    const apW = App.query('SELECT id, bezeichnung FROM abschlussjahrgaenge WHERE typ=? AND jahr>=? ORDER BY jahr LIMIT 1', ['Winter', apWJahr])[0];
     const zpVorhanden = new Set(App.query("SELECT DISTINCT zwischenpruefung FROM schueler WHERE aktiv=1 AND zwischenpruefung != ''").map(r => r.zwischenpruefung));
 
     const bau = (key, titel, termin, jgWuensche, zpWuensche, hinweise) => {
       const jgIds = [], jgLabels = [], zps = [], fehlt = [];
       jgWuensche.forEach(([typ, j, label]) => {
-        const row = typ === 'Winter' && j == null ? apW : jgRow(typ, j);
+        const row = jgRow(typ, j);
         if (row) { jgIds.push(row.id); jgLabels.push(row.bezeichnung); }
         else fehlt.push(label);
       });
@@ -94,7 +96,7 @@ const PlanungHandler = {
         [['Sommer', apSJahr, 'AP S' + apSJahr]], [],
         App.kampagneHinweise('apS')),
       bau('apW', 'Zulassungskontrolle AP Winter', 'zum November',
-        [['Winter', null, 'AP Winter (nächster Jahrgang)']], [],
+        [['Winter', apWJahr, 'AP W' + apWJahr]], [],
         App.kampagneHinweise('apW')),
     ];
   },
@@ -200,6 +202,9 @@ const PlanungHandler = {
       if (extra) klassen.push(extra);
     }});
     const pruefer = App.query('SELECT * FROM pruefer WHERE aktiv=1 ORDER BY name');
+    // Prüfer des Termins, die inzwischen inaktiv sind, bleiben wählbar – sonst verschwand ihr Name beim Speichern
+    if (id) String(App.scalar('SELECT pruefer FROM kontrolltermine WHERE id=?', [id]) || '').split(',').map(x => x.trim()).filter(Boolean)
+      .forEach(name => { if (!pruefer.some(p => p.name === name)) pruefer.push({ id: null, name }); });
     const linkedSchuelerIds = id ? App.query('SELECT schueler_id FROM kontrolltermin_schueler WHERE kontrolltermin_id=?', [id]).map(r => r.schueler_id) : [];
     const allSchueler = App.query(`SELECT s.*, COALESCE(b.name, s.ausbildungsstaette) as betrieb_display FROM schueler s LEFT JOIN betriebe b ON s.betrieb_id=b.id WHERE s.aktiv=1 ORDER BY s.nachname, s.vorname`);
 
@@ -971,10 +976,14 @@ const PlanungHandler = {
       // eine bloße Terminkorrektur darf keine dokumentierte Durchsicht
       // vernichten.
       const orphanKE = App.query(`SELECT schueler_id, COALESCE(ergebnis,'') e, COALESCE(bemerkung,'') b,
-          COALESCE(geprueft_kws,'') gk, COALESCE(fehltage_gesamt,0) ft
+          COALESCE(geprueft_kws,'') gk, COALESCE(fehltage_gesamt,0) ft,
+          (anwesend=0 OR COALESCE(heft_form,'')!='' OR COALESCE(heft_notiz,'')!=''
+            OR EXISTS (SELECT 1 FROM wiedervorlagen w WHERE w.kontrollergebnis_id=kontrollergebnisse.id)
+            OR EXISTS (SELECT 1 FROM kw_maengel m WHERE m.kontrollergebnis_id=kontrollergebnisse.id)
+            OR EXISTS (SELECT 1 FROM durchsicht_snapshots d WHERE d.kontrollergebnis_id=kontrollergebnisse.id)) mehr
         FROM kontrollergebnisse WHERE kontrolltermin_id=?`, [id])
         .filter(ke => !validSchuelerIds.has(ke.schueler_id));
-      const mitInhalt = orphanKE.filter(ke => ke.e !== '' || ke.b !== '' || (ke.gk !== '' && ke.gk !== '{}') || ke.ft > 0);
+      const mitInhalt = orphanKE.filter(ke => ke.e !== '' || ke.b !== '' || (ke.gk !== '' && ke.gk !== '{}') || ke.ft > 0 || ke.mehr);
       const leere = orphanKE.filter(ke => !mitInhalt.includes(ke));
       mitInhalt.forEach(ke => {
         App.run('INSERT OR IGNORE INTO kontrolltermin_schueler (kontrolltermin_id, schueler_id) VALUES (?,?)', [id, ke.schueler_id]);
@@ -1199,6 +1208,13 @@ const PlanungHandler = {
     const opts = {};
     if (key !== 'lehrjahre') {
       const v = this._kontrollVorlagen().find(x => x.key === key);
+      // Kohorte (noch) nicht in den Stammdaten: nichts anbieten – ohne diese
+      // Abfrage galt die leere Auswahl als „alle aktiven Azubis“
+      if (v && !v.jgIds.length && !v.zps.length) {
+        this._kampGruppen = []; this._kampAusgeschlossen = 0; this._kampFensterAktuell = this._kampFensterRoh(key);
+        box.innerHTML = `<div style="padding:16px;text-align:center;font-size:13px"><strong>Für diese Kampagne gibt es noch keine Azubis.</strong><br>In den Stammdaten fehlt: ${esc(v.fehlt.join(', '))}.<br>Nach dem nächsten IBYKUS-Import erneut öffnen oder oben „Frei: nur nach Lehrjahren“ wählen.</div>`;
+        return;
+      }
       if (v) {
         if (v.jgIds.length) opts.jahrgangId = v.jgIds;
         if (v.zps.length) opts.zwischenpruefung = v.zps;
