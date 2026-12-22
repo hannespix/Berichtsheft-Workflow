@@ -191,8 +191,8 @@ console.log('\n══ Audit 7 A1/A2: Fehltage gesamt einheitlich, Ausbildungsjah
   check(f.kw === 3 && f.pauschal === 40 && f.gesamt === 43, `getFehltageGesamt = KW-Summe 3 + pauschal 40 = 43 (${JSON.stringify(f)})`);
   check(!/SUM\(fehltage\),0\) FROM kw_status WHERE schueler_id=\?', \[s\.id\]/.test(read('src/js/modules/kontrolle.js')), 'Übersicht/Druckliste rechnen nicht mehr nur die KW-Summe');
   // Zweijähriger Verkürzer: Ausbildungsjahre [2,3] – heute darf nie "AJ 1" herauskommen
-  const heute = new Date(); const beginn = `${heute.getFullYear()}-${String(heute.getMonth() + 1).padStart(2, '0')}-01`;
-  const ende = `${heute.getFullYear() + 2}-07-31`;
+  const heute = new Date(); const sj = heute.getMonth() >= 8 ? heute.getFullYear() : heute.getFullYear() - 1; // laufendes Schuljahr
+  const beginn = `${sj}-09-01`, ende = `${sj + 2}-08-31`;
   db.run(`INSERT INTO schueler (id,nachname,vorname,aktiv,ausbildungsbeginn,ausbildungsende,verkuerzung_monate) VALUES (902,'Kurz','Kai',1,?,?,12)`, [beginn, ende]);
   check(JSON.stringify(App.getSchuelerAJs(902)) === '[2,3]', `Verkürzer hat die Raster [2,3] (${JSON.stringify(App.getSchuelerAJs(902))})`);
   check(App.getCurrentAJ(beginn, 902) === 2, `Aktuelles Ausbildungsjahr des Verkürzers = 2, nicht 1 (${App.getCurrentAJ(beginn, 902)})`);
