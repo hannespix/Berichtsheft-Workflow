@@ -94,8 +94,18 @@ const BerichteHandler = {
   },
   // Kopfstatistik je Gruppe (schule | betrieb | fachrichtung | amt): ein Azubi
   // zählt genau einmal, Einordnung nach seinem LETZTEN Ergebnis (im Zeitraum).
+  // Wer in einem Schuljahr in Ausbildung war: begonnen vor dessen Ende und nicht
+  // vor dessen Anfang beendet – oder im Zeitraum kontrolliert. „Heute aktiv“
+  // ließ den Bericht über ein früheres Jahr nur die noch nicht Ausgelernten zählen.
+  _imZeitraumSql(von, bis) {
+    return `(((COALESCE(s.ausbildungsbeginn,'')='' OR s.ausbildungsbeginn<='${bis}')
+        AND (s.aktiv=1 OR COALESCE(NULLIF(s.inaktiv_datum,''),NULLIF(s.ausbildungsende,''),'0000')>='${von}'))
+      OR EXISTS (SELECT 1 FROM kontrollergebnisse kz JOIN kontrolltermine tz ON tz.id=kz.kontrolltermin_id
+        WHERE kz.schueler_id=s.id AND kz.ergebnis!='' AND tz.geplant_datum BETWEEN '${von}' AND '${bis}'))`;
+  },
   statistikGruppe(gruppe, opts = {}) {
     const LE = this._letztesErgebnisSql(opts.von, opts.bis);
+    const WER = opts.wer || 's.aktiv=1';
     const kopf = `COUNT(s.id) AS gesamt,
       SUM(CASE WHEN ${LE}='in_ordnung' THEN 1 ELSE 0 END) AS ok,
       SUM(CASE WHEN ${LE} IS NOT NULL AND ${LE} != 'in_ordnung' THEN 1 ELSE 0 END) AS mangelhaft,
@@ -103,18 +113,18 @@ const BerichteHandler = {
     const q = {
       schule: `SELECT bs.name AS schule, bs.ort, k.klassenbezeichnung, k.lehrjahr, ${kopf}
         FROM schueler s JOIN klassen k ON s.klasse_id=k.id JOIN berufsschulen bs ON k.berufsschule_id=bs.id
-        WHERE s.aktiv=1 GROUP BY bs.name, k.klassenbezeichnung, k.lehrjahr ORDER BY bs.name, k.klassenbezeichnung`,
+        WHERE ${WER} GROUP BY bs.name, k.klassenbezeichnung, k.lehrjahr ORDER BY bs.name, k.klassenbezeichnung`,
       schule_gesamt: `SELECT bs.name AS schule, bs.ort, ${kopf}
         FROM schueler s JOIN klassen k ON s.klasse_id=k.id JOIN berufsschulen bs ON k.berufsschule_id=bs.id
-        WHERE s.aktiv=1 GROUP BY bs.id ORDER BY bs.name`,
+        WHERE ${WER} GROUP BY bs.id ORDER BY bs.name`,
       betrieb: `SELECT COALESCE(b.name, s.ausbildungsstaette) AS betrieb, b.ort, b.email, b.telefon, ${kopf}
         FROM schueler s LEFT JOIN betriebe b ON s.betrieb_id=b.id
-        WHERE s.aktiv=1 GROUP BY COALESCE(b.name, s.ausbildungsstaette), b.ort ORDER BY mangelhaft DESC, betrieb`,
+        WHERE ${WER} GROUP BY COALESCE(b.name, s.ausbildungsstaette), b.ort ORDER BY mangelhaft DESC, betrieb`,
       fachrichtung: `SELECT CASE WHEN fr.typ='Fachwerker' THEN 'FW: ' ELSE '' END || COALESCE(fr.bezeichnung,'Unbekannt') AS fachrichtung, fr.typ, ${kopf}
         FROM schueler s LEFT JOIN fachrichtungen fr ON s.fachrichtung_id=fr.id
-        WHERE s.aktiv=1 GROUP BY fr.id ORDER BY gesamt DESC`,
+        WHERE ${WER} GROUP BY fr.id ORDER BY gesamt DESC`,
       amt: `SELECT s.zustaendiges_amt AS amt, ${kopf}
-        FROM schueler s WHERE s.aktiv=1 AND s.zustaendiges_amt != '' GROUP BY s.zustaendiges_amt ORDER BY gesamt DESC`,
+        FROM schueler s WHERE ${WER} AND s.zustaendiges_amt != '' GROUP BY s.zustaendiges_amt ORDER BY gesamt DESC`,
     }[gruppe];
     return q ? App.query(q) : [];
   },
@@ -319,16 +329,17 @@ const BerichteHandler = {
     const von = `${sjStart}-08-01`, bis = `${sjStart + 1}-07-31`;
     const LE = this._letztesErgebnisSql(von, bis);
     const zr = `kt.geplant_datum BETWEEN '${von}' AND '${bis}'`;
+    const WER = this._imZeitraumSql(von, bis);
     const D = { sjStart, von, bis, sj: `${sjStart}/${sjStart + 1}` };
-    D.totalSchueler = App.scalar('SELECT COUNT(*) FROM schueler WHERE aktiv=1') || 0;
+    D.totalSchueler = App.scalar(`SELECT COUNT(*) FROM schueler s WHERE ${WER}`) || 0;
     D.totalInaktiv = App.scalar('SELECT COUNT(*) FROM schueler WHERE aktiv=0') || 0;
     D.totalAbgeschlossen = App.scalar("SELECT COUNT(*) FROM schueler WHERE status='ap_bestanden'") || 0;
     D.kontrolliert = App.scalar(`SELECT COUNT(DISTINCT ke.schueler_id) FROM kontrollergebnisse ke
       JOIN kontrolltermine kt ON ke.kontrolltermin_id=kt.id JOIN schueler s ON s.id=ke.schueler_id
-      WHERE ke.ergebnis != '' AND s.aktiv=1 AND ${zr}`) || 0;
+      WHERE ke.ergebnis != '' AND ${WER} AND ${zr}`) || 0;
     D.nichtKontrolliert = Math.max(0, D.totalSchueler - D.kontrolliert);
-    D.okCount = App.scalar(`SELECT COUNT(*) FROM schueler s WHERE s.aktiv=1 AND ${LE}='in_ordnung'`) || 0;
-    D.mangelCount = App.scalar(`SELECT COUNT(*) FROM schueler s WHERE s.aktiv=1 AND ${LE} IS NOT NULL AND ${LE} != 'in_ordnung'`) || 0;
+    D.okCount = App.scalar(`SELECT COUNT(*) FROM schueler s WHERE ${WER} AND ${LE}='in_ordnung'`) || 0;
+    D.mangelCount = App.scalar(`SELECT COUNT(*) FROM schueler s WHERE ${WER} AND ${LE} IS NOT NULL AND ${LE} != 'in_ordnung'`) || 0;
     D.termine = App.scalar(`SELECT COUNT(*) FROM kontrolltermine kt WHERE kt.status='durchgefuehrt' AND ${zr}`) || 0;
     D.termineGeplant = App.scalar(`SELECT COUNT(*) FROM kontrolltermine kt WHERE kt.status='geplant' AND ${zr}`) || 0;
     D.einsendungen = App.scalar(`SELECT COUNT(*) FROM kontrolltermine kt WHERE kt.typ='einsendung' AND kt.status='durchgefuehrt' AND ${zr}`) || 0;
@@ -343,13 +354,13 @@ const BerichteHandler = {
     const codeCount = {};
     App.query(`SELECT kws.maengel_codes FROM kw_status kws JOIN schueler s ON s.id=kws.schueler_id
       LEFT JOIN kontrollergebnisse ke ON ke.id=kws.erstellt_bei LEFT JOIN kontrolltermine kt ON kt.id=ke.kontrolltermin_id
-      WHERE kws.maengel_codes != '' AND s.aktiv=1 AND (kt.id IS NULL OR ${zr})`)
+      WHERE kws.maengel_codes != '' AND ${WER} AND (kt.id IS NULL OR ${zr})`)
       .forEach(r => r.maengel_codes.split(',').filter(Boolean).forEach(c => { if (c !== 'H') codeCount[c] = (codeCount[c] || 0) + 1; }));
     D.sortedCodes = Object.entries(codeCount).sort((a, b) => b[1] - a[1]);
     D.totalCodeEntries = D.sortedCodes.reduce((sum, [, c]) => sum + c, 0);
     D.codeLabels = { A: 'Unterschrift Azubi', B: 'Unterschrift Ausbilder', C: 'BS-/ÜBA-Themen', D: 'Wetter', E: 'Inhaltlich lückenhaft', F: 'Berichte fehlen', G: 'Datum/KW', H: 'Fehltage', I: 'Sonstiges' };
-    D.schoolStats = this.statistikGruppe('schule_gesamt', { von, bis }).map(r => ({ schule: r.schule, ort: r.ort, total: r.gesamt, ok: r.ok, mangel: r.mangelhaft, offen: r.unkontrolliert }));
-    D.frStats = this.statistikGruppe('fachrichtung', { von, bis }).map(r => ({ fachrichtung: r.fachrichtung, total: r.gesamt, ok: r.ok, mangel: r.mangelhaft }));
+    D.schoolStats = this.statistikGruppe('schule_gesamt', { von, bis, wer: WER }).map(r => ({ schule: r.schule, ort: r.ort, total: r.gesamt, ok: r.ok, mangel: r.mangelhaft, offen: r.unkontrolliert }));
+    D.frStats = this.statistikGruppe('fachrichtung', { von, bis, wer: WER }).map(r => ({ fachrichtung: r.fachrichtung, total: r.gesamt, ok: r.ok, mangel: r.mangelhaft }));
     D.betriebRank = App.query(`SELECT
       CASE WHEN b.zusatzbezeichnung != '' THEN b.zusatzbezeichnung || ' ' ELSE '' END || COALESCE(b.vorname || ' ','') || COALESCE(b.name, s.ausbildungsstaette) as betrieb,
       COUNT(DISTINCT s.id) as azubis,
@@ -360,7 +371,7 @@ const BerichteHandler = {
       LEFT JOIN kontrollergebnisse ke ON s.id=ke.schueler_id
       LEFT JOIN kontrolltermine kt ON ke.kontrolltermin_id=kt.id
       LEFT JOIN wiedervorlagen w ON w.schueler_id=s.id
-      WHERE s.aktiv=1
+      WHERE ${WER}
       GROUP BY COALESCE(b.id, s.ausbildungsstaette) HAVING maengel > 0
       ORDER BY maengel DESC LIMIT 10`);
     // Vorjahresvergleich: dieselben Kennzahlen für das Schuljahr davor
@@ -470,7 +481,7 @@ const BerichteHandler = {
 
     // Key Metrics (6 boxes)
     const mw = (PW - 10) / 3;
-    drawMetric(doc, LM, y, mw, 'Aktive Azubis', totalSchueler, nichtKontrolliert > 0 ? `${nichtKontrolliert} noch offen` : 'alle kontrolliert');
+    drawMetric(doc, LM, y, mw, 'Azubis im Schuljahr', totalSchueler, nichtKontrolliert > 0 ? `${nichtKontrolliert} noch offen` : 'alle kontrolliert');
     drawMetric(doc, LM + mw + 5, y, mw, 'Kontrolliert', kontrolliert, `${totalSchueler > 0 ? Math.round(kontrolliert/totalSchueler*100) : 0}% Abdeckung`);
     drawMetric(doc, LM + 2*(mw+5), y, mw, 'In Ordnung', okCount, `${kontrolliert > 0 ? Math.round(okCount/kontrolliert*100) : 0}% Erfolgsquote`);
     y += 26;

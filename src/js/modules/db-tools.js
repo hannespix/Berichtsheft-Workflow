@@ -146,17 +146,22 @@ const DbTools = {
     const jgs = App.query(`SELECT id, bezeichnung FROM abschlussjahrgaenge WHERE id IN (${inn})`);
     const schuelerIds = App.query(`SELECT id FROM schueler WHERE jahrgang_id IN (${inn})`).map(r => r.id);
     const sIn = schuelerIds.length ? schuelerIds.join(',') : '0';
-    // Termine: dem Jahrgang zugeordnet ODER ausschließlich Ergebnisse dieser Azubis
-    const termine = App.query(`SELECT id FROM kontrolltermine kt WHERE kt.jahrgang_id IN (${inn})
-      OR (EXISTS (SELECT 1 FROM kontrollergebnisse ke WHERE ke.kontrolltermin_id=kt.id AND ke.schueler_id IN (${sIn}))
-          AND NOT EXISTS (SELECT 1 FROM kontrollergebnisse ke WHERE ke.kontrolltermin_id=kt.id AND ke.schueler_id NOT IN (${sIn})))`).map(r => r.id);
+    // Termine: dem Jahrgang zugeordnet oder mit Ergebnissen dieser Azubis – aber
+    // NIE einer, an dem auch Azubis anderer Jahrgänge hängen (über ein Ergebnis,
+    // einzeln oder über eine Klasse). jahrgang_id ist nur der Jahrgang der ersten
+    // Klasse: ein gemischter Schultermin ging sonst samt fremden Ergebnissen weg.
+    const termine = App.query(`SELECT id FROM kontrolltermine kt WHERE (kt.jahrgang_id IN (${inn})
+        OR EXISTS (SELECT 1 FROM kontrollergebnisse ke WHERE ke.kontrolltermin_id=kt.id AND ke.schueler_id IN (${sIn})))
+      AND NOT EXISTS (SELECT 1 FROM kontrollergebnisse ke JOIN schueler s ON s.id=ke.schueler_id WHERE ke.kontrolltermin_id=kt.id AND ke.schueler_id NOT IN (${sIn}))
+      AND NOT EXISTS (SELECT 1 FROM kontrolltermin_schueler ks JOIN schueler s ON s.id=ks.schueler_id WHERE ks.kontrolltermin_id=kt.id AND ks.schueler_id NOT IN (${sIn}))
+      AND NOT EXISTS (SELECT 1 FROM kontrolltermin_klassen kk JOIN klassen k ON k.id=kk.klasse_id WHERE kk.kontrolltermin_id=kt.id AND COALESCE(k.jahrgang_id,0) NOT IN (${inn}))`).map(r => r.id);
     const tIn = termine.length ? termine.join(',') : '0';
     return {
       jahrgaenge: jgs,
       aktiv: q(`SELECT COUNT(*) FROM schueler WHERE jahrgang_id IN (${inn}) AND aktiv=1`),
       azubis: schuelerIds.length, schuelerIds,
       termine: termine.length, terminIds: termine,
-      termineGeteilt: q(`SELECT COUNT(DISTINCT kt.id) FROM kontrolltermine kt JOIN kontrollergebnisse ke ON ke.kontrolltermin_id=kt.id WHERE ke.schueler_id IN (${sIn}) AND kt.id NOT IN (${tIn})`),
+      termineGeteilt: q(`SELECT COUNT(DISTINCT kt.id) FROM kontrolltermine kt LEFT JOIN kontrollergebnisse ke ON ke.kontrolltermin_id=kt.id WHERE (ke.schueler_id IN (${sIn}) OR kt.jahrgang_id IN (${inn})) AND kt.id NOT IN (${tIn})`),
       ergebnisse: q(`SELECT COUNT(*) FROM kontrollergebnisse WHERE schueler_id IN (${sIn})`),
       kwZeilen: q(`SELECT COUNT(*) FROM kw_status WHERE schueler_id IN (${sIn})`),
       snapshots: q(`SELECT COUNT(*) FROM durchsicht_snapshots WHERE schueler_id IN (${sIn})`),
@@ -376,26 +381,53 @@ const DbTools = {
       let n = 0;
       rows.forEach(r => {
         const cols = Object.keys(r);
-        try { App.run(`INSERT OR IGNORE INTO ${tab} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`, cols.map(c => r[c])); n++; } catch(e) { console.warn('[DbTools] Rückholung', tab, e.message); }
+        const da = r.id ? App.scalar(`SELECT COUNT(*) FROM ${tab} WHERE id=?`, [r.id]) : 0;
+        try { App.run(`INSERT OR IGNORE INTO ${tab} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`, cols.map(c => r[c])); if (!r.id || (!da && App.scalar(`SELECT COUNT(*) FROM ${tab} WHERE id=?`, [r.id]))) n++; } catch(e) { console.warn('[DbTools] Rückholung', tab, e.message); }
       });
       return n;
     };
     let zeilen = 0;
+    // Jahrgang, Schule, Klasse und Betrieb können seit dem Archivieren neu
+    // angelegt worden sein (Import): dann gilt der heutige Eintrag. Mit den alten
+    // Kennungen scheiterte das Einfügen still (UNIQUE) und die Azubis standen
+    // ohne Jahrgang und Klasse da. suche(r) → heutige Kennung oder null.
+    const zuordnen = (tab, rows, gleich, suche) => {
+      const map = {};
+      rows.forEach(r => {
+        const ist = App.query(`SELECT * FROM ${tab} WHERE id=?`, [r.id])[0];
+        if (ist && gleich(ist, r)) { map[r.id] = r.id; return; }
+        const da = suche(r);
+        if (da) { map[r.id] = da; return; }
+        const neu = ist ? { ...r, id: App.newId() } : r; // Kennung inzwischen anders vergeben
+        zeilen += einfuegen(tab, [neu]);
+        map[r.id] = App.scalar(`SELECT id FROM ${tab} WHERE id=?`, [neu.id]) || null;
+      });
+      return map;
+    };
+    const setze = (rows, spalte, map) => rows.forEach(r => { if (r[spalte] && spalte in r && r[spalte] in map) r[spalte] = map[r[spalte]]; });
     // Stammdaten, die fehlen könnten (gleiche IDs, INSERT OR IGNORE lässt Vorhandenes in Ruhe)
     const s = this._dbRows(adb, `SELECT * FROM schueler WHERE id IN (${sIn})`);
     const jg = [...new Set(s.map(x => x.jahrgang_id).filter(Boolean))];
     const kl = [...new Set(s.map(x => x.klasse_id).filter(Boolean))];
     const bt = [...new Set(s.map(x => x.betrieb_id).filter(Boolean))];
-    if (jg.length) zeilen += einfuegen('abschlussjahrgaenge', this._dbRows(adb, `SELECT * FROM abschlussjahrgaenge WHERE id IN (${jg.join(',')})`));
-    if (kl.length) {
-      const klassen = this._dbRows(adb, `SELECT * FROM klassen WHERE id IN (${kl.join(',')})`);
-      const bs = [...new Set(klassen.map(k => k.berufsschule_id).filter(Boolean))];
-      if (bs.length) zeilen += einfuegen('berufsschulen', this._dbRows(adb, `SELECT * FROM berufsschulen WHERE id IN (${bs.join(',')})`));
-      zeilen += einfuegen('klassen', klassen);
-    }
-    if (bt.length) zeilen += einfuegen('betriebe', this._dbRows(adb, `SELECT * FROM betriebe WHERE id IN (${bt.join(',')})`));
+    const klassen = kl.length ? this._dbRows(adb, `SELECT * FROM klassen WHERE id IN (${kl.join(',')})`) : [];
+    const jgAlle = [...new Set([...jg, ...klassen.map(k => k.jahrgang_id).filter(Boolean)])];
+    const mJg = zuordnen('abschlussjahrgaenge', jgAlle.length ? this._dbRows(adb, `SELECT * FROM abschlussjahrgaenge WHERE id IN (${jgAlle.join(',')})`) : [],
+      (a, b) => a.bezeichnung === b.bezeichnung, r => App.scalar('SELECT id FROM abschlussjahrgaenge WHERE bezeichnung=?', [r.bezeichnung]) || App.aliasZiel('jahrgang', r.bezeichnung));
+    const bs = [...new Set(klassen.map(k => k.berufsschule_id).filter(Boolean))];
+    const mBs = zuordnen('berufsschulen', bs.length ? this._dbRows(adb, `SELECT * FROM berufsschulen WHERE id IN (${bs.join(',')})`) : [],
+      (a, b) => a.name === b.name, r => App.scalar("SELECT id FROM berufsschulen WHERE name=? AND COALESCE(ort,'')=?", [r.name, r.ort || '']) || App.aliasZiel('schule', r.name));
+    setze(klassen, 'jahrgang_id', mJg); setze(klassen, 'berufsschule_id', mBs);
+    const mKl = zuordnen('klassen', klassen,
+      (a, b) => a.berufsschule_id === b.berufsschule_id && a.jahrgang_id === b.jahrgang_id && a.fachrichtung_id === b.fachrichtung_id,
+      r => App.scalar('SELECT id FROM klassen WHERE berufsschule_id IS ? AND jahrgang_id IS ? AND fachrichtung_id IS ?', [r.berufsschule_id, r.jahrgang_id, r.fachrichtung_id]));
+    const mBt = zuordnen('betriebe', bt.length ? this._dbRows(adb, `SELECT * FROM betriebe WHERE id IN (${bt.join(',')})`) : [],
+      (a, b) => a.name === b.name, r => (r.betriebsnummer ? App.scalar('SELECT id FROM betriebe WHERE betriebsnummer=?', [r.betriebsnummer]) : null)
+        || App.scalar("SELECT id FROM betriebe WHERE name=? AND COALESCE(ort,'')=?" + (r.betriebsnummer ? " AND COALESCE(betriebsnummer,'')=''" : ''), [r.name, r.ort || '']));
+    setze(s, 'jahrgang_id', mJg); setze(s, 'klasse_id', mKl); setze(s, 'betrieb_id', mBt);
     const azubis = einfuegen('schueler', s);
     const termine = this._dbRows(adb, `SELECT DISTINCT kt.* FROM kontrolltermine kt JOIN kontrollergebnisse ke ON ke.kontrolltermin_id=kt.id WHERE ke.schueler_id IN (${sIn})`);
+    setze(termine, 'jahrgang_id', mJg); setze(termine, 'klasse_id', mKl); setze(termine, 'berufsschule_id', mBs); setze(termine, 'betrieb_id', mBt);
     zeilen += einfuegen('kontrolltermine', termine);
     for (const tab of ['kontrollergebnisse', 'kw_status', 'durchsicht_snapshots', 'wiedervorlagen', 'ausbildungsphasen', 'schueler_bemerkungen', 'schueler_dateien', 'kontrolltermin_schueler']) {
       zeilen += einfuegen(tab, this._dbRows(adb, `SELECT * FROM ${tab} WHERE schueler_id IN (${sIn})`));

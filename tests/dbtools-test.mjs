@@ -203,7 +203,7 @@ console.log('══ Archiv-Rückholung ══');
   check(cnt('SELECT COUNT(*) FROM schueler WHERE id=1') === 0, 'Nicht ausgewählte Azubis bleiben im Archiv');
   check(cnt("SELECT COUNT(*) FROM aenderungslog WHERE aktion='wiederhergestellt' AND schueler_id=2") === 1, 'Rückholung im Logbuch');
   const r2 = T._archivWiederherstellenAus(archivDb, [2]);
-  check(r2.azubis === 1 && cnt('SELECT COUNT(*) FROM kontrollergebnisse WHERE schueler_id=2') === 2, 'Zweite Rückholung dupliziert nichts (INSERT OR IGNORE)');
+  check(r2.azubis === 0 && cnt('SELECT COUNT(*) FROM kontrollergebnisse WHERE schueler_id=2') === 2, 'Zweite Rückholung dupliziert nichts (INSERT OR IGNORE)');
   archivDb.close();
 }
 

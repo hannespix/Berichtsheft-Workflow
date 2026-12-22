@@ -3199,7 +3199,9 @@ const KontrolleHandler = {
       // Termin (persönliche Vorlage im RP, von Hand) und Frist (Vorschlag aus
       // den Einstellungen). Innerhalb der Gruppe bleibt, was eingetragen ist;
       // beim Wechsel der Gruppe gilt die Vorgabe der neuen Art.
-      const gruppe = (a) => this.wvOhneDatum(a) || App.wvNaechsteDurchsicht(a) ? 'naechste' : App.wvIstTermin(a) ? 'termin' : 'frist';
+      // Die Nachholung für Abwesende ist erledigt, sobald ein Ergebnis da ist –
+      // ihr Datum gilt nicht für den Nachweis danach.
+      const gruppe = (a) => a === 'nachholung_abwesend' ? 'nachholung' : this.wvOhneDatum(a) || App.wvNaechsteDurchsicht(a) ? 'naechste' : App.wvIstTermin(a) ? 'termin' : 'frist';
       const frist = this.wvOhneDatum(ergebnis) ? '' : (gruppe(wv.art) === gruppe(ergebnis) ? (wv.frist_datum || '') : this._wvDefaultFuer(ergebnis));
       if (wiederOeffnen) App.run("UPDATE wiedervorlagen SET art=?, frist_datum=?, status='offen', erledigt_datum='', erledigt_bemerkung='' WHERE id=?", [ergebnis, frist, wv.id]);
       else if (wv.art !== ergebnis || (wv.frist_datum || '') !== frist) App.run('UPDATE wiedervorlagen SET art=?, frist_datum=? WHERE id=?', [ergebnis, frist, wv.id]);
@@ -4157,7 +4159,7 @@ const KontrolleHandler = {
         if (App.istFremdesAmt(s)) return;
         nachholIds.push(s.id);
         const da = App.scalar("SELECT COUNT(*) FROM wiedervorlagen WHERE kontrollergebnis_id=? AND status IN ('offen','ueberfaellig')", [ke.id]);
-        if (!da) App.run("INSERT INTO wiedervorlagen (kontrollergebnis_id, schueler_id, art, frist_datum, status) VALUES (?,?,'nachholung_naechste_durchsicht',?,'offen')", [ke.id, s.id, frist]);
+        if (!da) App.run("INSERT INTO wiedervorlagen (kontrollergebnis_id, schueler_id, art, frist_datum, status) VALUES (?,?,'nachholung_abwesend',?,'offen')", [ke.id, s.id, frist]);
       });
     }
 

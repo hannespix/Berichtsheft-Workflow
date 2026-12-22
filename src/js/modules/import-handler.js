@@ -612,8 +612,19 @@ const ImportHandler = {
       const email = (row[getMap('betrieb_email')] || '').trim();
       // Find by Betriebsnummer first, then by name
       let b = bnr ? App.query('SELECT * FROM betriebe WHERE betriebsnummer=?', [bnr])[0] : null;
-      if (!b) b = App.query('SELECT * FROM betriebe WHERE name=? AND ort=?', [name, ort])[0];
-      if (!b) { const al = App.aliasZiel('betrieb', name) || (bnr ? App.aliasZiel('betrieb', bnr) : null) || zugeordnet('betrieb', name); if (al) b = App.query('SELECT * FROM betriebe WHERE id=?', [al])[0]; }
+      // Name + Ort nur, wenn die Betriebsnummer nicht widerspricht: „Müller“ in
+      // Freiburg gibt es zweimal, und der Import überschrieb sonst Anschrift und
+      // E-Mail des anderen – dessen Azubis hingen dann am falschen Betrieb
+      const betrieb = id => id ? App.query('SELECT * FROM betriebe WHERE id=?', [id])[0] : null;
+      if (!b) b = App.query("SELECT * FROM betriebe WHERE name=? AND ort=? ORDER BY COALESCE(betriebsnummer,'') DESC", [name, ort]).find(x => !bnr || !x.betriebsnummer || x.betriebsnummer === bnr);
+      if (!b && bnr) b = betrieb(App.aliasZiel('betrieb', bnr));
+      if (!b && ort) b = betrieb(App.aliasZiel('betrieb', `${name} (${ort})`));
+      if (!b) { const al = betrieb(App.aliasZiel('betrieb', name)); if (al && App.gleicherOrt(ort, al.ort)) b = al; }
+      if (!b) {
+        const ziel = zugeordnet('betrieb', name);
+        if (ziel) { b = betrieb(ziel); if (bnr) App.aliasSetzen('betrieb', bnr, ziel); if (ort) App.aliasSetzen('betrieb', `${name} (${ort})`, ziel); }
+      }
+      if (b && bnr && !b.betriebsnummer) App.run('UPDATE betriebe SET betriebsnummer=? WHERE id=?', [bnr, b.id]);
       if (b) {
         // Always overwrite with newest import data (unless import field is empty)
         // Steht die IBYKUS-Adresse schon im Feld (auch neben weiteren, von Hand ergänzten), bleibt es unverändert
@@ -687,8 +698,10 @@ const ImportHandler = {
       // ENDE + Prüfungserfolg "bestanden" ist der reguläre Abschluss, kein
       // Abbruch; erst ENDE ohne bestandene Prüfung ist eine Vertragslösung.
       const bavAktiv = bav_status === 'ENDE' ? 0 : 1;
-      const bavStatus = bav_status === 'ENDE' ? (pruefungserfolg === 'bestanden' ? 'ap_bestanden' : 'abgebrochen') : 'aktiv';
-      const bavGrund = bav_status === 'ENDE' ? (pruefungserfolg === 'bestanden' ? 'AP bestanden (IBYKUS)' : 'BAV beendet (IBYKUS)') : '';
+      // Auch die bestandene Wiederholungsprüfung ist ein Abschluss
+      const bestanden = [pruefungserfolg, pruefungserfolg_wdh1, pruefungserfolg_wdh2].includes('bestanden');
+      const bavStatus = bav_status === 'ENDE' ? (bestanden ? 'ap_bestanden' : 'abgebrochen') : 'aktiv';
+      const bavGrund = bav_status === 'ENDE' ? (bestanden ? 'AP bestanden (IBYKUS)' : 'BAV beendet (IBYKUS)') : '';
 
       // 1) Fachrichtung (by numeric code)
       const frId = matchFR(berufCode);
@@ -757,6 +770,12 @@ const ImportHandler = {
         if (bav_status && ex.bav_status !== bav_status) changes.push(['bav_status', bav_status, ex.bav_status]);
         if (zwischenpruefung && ex.zwischenpruefung !== zwischenpruefung) changes.push(['zwischenpruefung', zwischenpruefung, ex.zwischenpruefung]);
 
+        // Prüfung bestanden (auch in der Wiederholung), aber vom Import selbst als
+        // „abgebrochen“ geführt → berichtigen; von Hand Gesetztes bleibt
+        if (bav_status === 'ENDE' && ex.bav_status === 'ENDE' && bestanden && ex.status === 'abgebrochen' && ex.inaktiv_grund === 'BAV beendet (IBYKUS)') {
+          changes.push(['status', 'ap_bestanden', ex.status], ['inaktiv_grund', bavGrund, ex.inaktiv_grund]);
+          if (!ex.ap_bestanden) changes.push(['ap_bestanden', 1, ex.ap_bestanden]);
+        }
         // BAV-Status geändert → aktiv/status synchronisieren
         if (bav_status && ex.bav_status !== bav_status) {
           if (ex.aktiv !== bavAktiv) changes.push(['aktiv', bavAktiv, ex.aktiv]);

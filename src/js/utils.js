@@ -115,6 +115,7 @@ function wvArtLabel(art) {
     'post_an_rp': 'Per Post ans RP',
     'beratung_betrieb': 'Beratungsgespräch Betrieb (§ 76 BBiG)',
     'digital_nachreichen': 'Berichtsheft wird digital nachgereicht',
+    'nachholung_abwesend': 'Nachholung (abwesend)',
   };
   return map[art] || art || '–';
 }

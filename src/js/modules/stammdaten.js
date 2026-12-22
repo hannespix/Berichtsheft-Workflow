@@ -1504,24 +1504,20 @@ const StammdatenTab = {
     const unlinked = App.query("SELECT id, ausbildungsstaette FROM schueler WHERE betrieb_id IS NULL AND ausbildungsstaette != '' AND aktiv=1");
     if (!unlinked.length) { if (showToast) App.toast('Alle Azubis sind bereits verknüpft', 'success'); return; }
 
-    let linked = 0, created = 0, fehler = 0;
+    let linked = 0, created = 0, fehler = 0, mehrdeutig = 0;
     unlinked.forEach(s => {
-      const name = s.ausbildungsstaette.replace(/\s*\(.*\)$/, '').trim(); // Remove "(Ort)" suffix
-      // Try exact match
-      let b = App.query('SELECT id FROM betriebe WHERE name=?', [name])[0];
-      // Try contains match
-      if (!b) b = App.query('SELECT id FROM betriebe WHERE name LIKE ?', [`%${name}%`])[0];
-      if (!b && name.length > 5) b = App.query('SELECT id FROM betriebe WHERE ? LIKE "%"||name||"%"', [name])[0];
-
-      if (b) {
+      const b = App.betriebZuText(s.ausbildungsstaette), name = b.name;
+      if (b.id) {
         App.run('UPDATE schueler SET betrieb_id=? WHERE id=?', [b.id, s.id]);
         linked++;
+      } else if (b.mehrere) {
+        mehrdeutig++; // mehrere Betriebe passen – bitte von Hand wählen
       } else {
         // Create minimal betrieb entry from name.
         // betriebsnummer ausdrücklich NULL: der Vorgabewert '' ist UNIQUE, der
         // zweite Betrieb ohne Nummer scheiterte und riss die ganze Schleife mit.
         try {
-          App.run('INSERT INTO betriebe (name,betriebsnummer) VALUES (?,NULL)', [name]);
+          App.run('INSERT INTO betriebe (name,ort,betriebsnummer) VALUES (?,?,NULL)', [name, b.ort]);
           const newId = App.scalar('SELECT last_insert_rowid()');
           App.run('UPDATE schueler SET betrieb_id=? WHERE id=?', [newId, s.id]);
           created++;
@@ -1531,7 +1527,7 @@ const StammdatenTab = {
         }
       }
     });
-    if (showToast) App.toast(`${linked} verknüpft, ${created} neue Betriebe erstellt` + (fehler ? `, ${fehler} fehlgeschlagen` : ''), fehler ? 'warning' : 'success');
+    if (showToast) App.toast(`${linked} verknüpft, ${created} neue Betriebe erstellt` + (mehrdeutig ? `, ${mehrdeutig} nicht eindeutig (bitte beim Azubi wählen)` : '') + (fehler ? `, ${fehler} fehlgeschlagen` : ''), fehler || mehrdeutig ? 'warning' : 'success');
   },
 
   addBetrieb() {

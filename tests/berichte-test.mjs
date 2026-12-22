@@ -92,7 +92,7 @@ console.log('══ Jahresbericht: Abdeckung und Quoten (Schuljahr, letztes Erge
   db.run('UPDATE schueler SET aktiv=0 WHERE id IN (1,2,3)');
   const b = rechne(2025);
   check(b.abdeckung <= 100 && b.offen >= 0, `Nach Archivierung weiterhin plausibel: ${b.abdeckung} %, offen ${b.offen}`);
-  check(b.kontrolliert === 4, `Archivierte zählen nicht mehr als kontrolliert (${b.kontrolliert})`);
+  check(b.kontrolliert === 7 && b.aktiv === a.aktiv, `Zahlen des Schuljahres bleiben (${b.kontrolliert} von ${b.aktiv}), auch wenn Azubis inzwischen archiviert sind`);
   db.run('UPDATE schueler SET aktiv=1 WHERE id IN (1,2,3)');
 }
 

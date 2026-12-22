@@ -8312,7 +8312,7 @@ const App = {
   // Programmstand: build.sh setzt hier den Zeitpunkt des Builds ein. Zwei
   // Rechner mit verschiedenen Ständen der HTML-Datei sehen sich sonst nie an –
   // die Kennung steht im Zustandsbild und unter Wartung → Verbindung.
-  BUILD: '2026-12-22 12:02 UTC',
+  BUILD: '2026-12-22 12:10 UTC',
   db: null,
   dbFileHandle: null,
   dbLastModified: null,
@@ -15060,6 +15060,31 @@ const App = {
       return this.scalar(`SELECT id FROM ${cfg.tab} WHERE id=?`, [r.ziel_id]) ? r.ziel_id : null;
     } catch(e) { return null; }
   },
+  // Gleicher Ort? Fehlende Angaben und Kurzformen („Freiburg“ / „Freiburg i. Br.“) widersprechen nicht
+  gleicherOrt(a, b) {
+    const x = this.normName(a, 'ort'), y = this.normName(b, 'ort');
+    return !x || !y || x.startsWith(y) || y.startsWith(x);
+  },
+  // Freitext „Name, Zusatz (Ort)“ aus dem Azubi-Datensatz → Betrieb. Nur ein
+  // genauer Name mit passendem Ort und genau einem Treffer zählt: der frühere
+  // Teiltreffer („Bauer“ in „Bauernhof …“) hängte Azubis an fremde Betriebe,
+  // und deren Schreiben gingen dorthin. Rückgabe { id, mehrere, name, ort }.
+  betriebZuText(text) {
+    const t = String(text || '').trim(), m = t.match(/^(.*?)\s*\(([^()]*)\)$/);
+    const name = (m ? m[1] : t).trim(), ort = m ? m[2].trim() : '';
+    const n = this.normName(name, 'betrieb');
+    if (!n) return { id: null, mehrere: false, name, ort };
+    if (!this._betriebTextListe || this._betriebTextListe.db !== this.db || this._betriebTextListe.n !== this.scalar('SELECT COUNT(*) FROM betriebe')) {
+      const map = new Map();
+      this.query('SELECT id, name, zusatzbezeichnung z, ort FROM betriebe').forEach(b => {
+        new Set([b.name, b.z, b.z ? `${b.name}, ${b.z}` : ''].map(x => this.normName(x, 'betrieb')).filter(Boolean))
+          .forEach(k => { if (!map.has(k)) map.set(k, []); map.get(k).push(b); });
+      });
+      this._betriebTextListe = { db: this.db, n: this.scalar('SELECT COUNT(*) FROM betriebe'), map };
+    }
+    const treffer = (this._betriebTextListe.map.get(n) || []).filter(b => this.gleicherOrt(ort, b.ort));
+    return { id: treffer.length === 1 ? treffer[0].id : null, mehrere: treffer.length > 1, name, ort };
+  },
   aliasSetzen(art, alias, zielId) {
     const cfg = this.ALIAS_ARTEN[art];
     const norm = this.normName(alias, art);
@@ -15150,6 +15175,7 @@ const App = {
       this.run('UPDATE ausbilder SET betrieb_id=? WHERE betrieb_id=?', [zielId, qid]);
       if (this.aliasSetzen('betrieb', quelle.name, zielId)) r.aliase++;
       if (quelle.betriebsnummer && this.aliasSetzen('betrieb', quelle.betriebsnummer, zielId)) r.aliase++;
+      if (quelle.ort) this.aliasSetzen('betrieb', `${quelle.name} (${quelle.ort})`, zielId); // gilt beim Import trotz anderem Ort
       try { this.run("UPDATE stammdaten_aliase SET ziel_id=? WHERE art='betrieb' AND ziel_id=?", [zielId, qid]); } catch(e) {}
       // Betriebsnummer ist UNIQUE: erst Quelle löschen, dann ggf. ans Ziel übernehmen
       const bnr = quelle.betriebsnummer;
@@ -18481,8 +18507,11 @@ const App = {
     const datum = this.nachholung(terminId).datum;
     if (!datum) return 0;
     const heute = this._heuteIso();
+    // Bis Dez. 2026 legte der Abschluss sie als „nächste Durchsicht“ mit Datum an –
+    // erkennbar daran, dass der Azubi abwesend war und kein Ergebnis hat
     const wvs = this.query(`SELECT w.id, w.frist_datum, w.status FROM wiedervorlagen w JOIN kontrollergebnisse ke ON ke.id=w.kontrollergebnis_id
-      WHERE ke.kontrolltermin_id=? AND w.art='nachholung_abwesend' AND w.status IN ('offen','ueberfaellig')`, [terminId]);
+      WHERE ke.kontrolltermin_id=? AND w.status IN ('offen','ueberfaellig')
+        AND (w.art='nachholung_abwesend' OR (w.art='nachholung_naechste_durchsicht' AND ke.anwesend=0 AND COALESCE(ke.ergebnis,'')=''))`, [terminId]);
     let n = 0;
     wvs.forEach(w => {
       const status = datum < heute ? w.status : 'offen';
@@ -20986,10 +21015,8 @@ klein: Informationen zum Schutz personenbezogener Daten finden Sie [auf unserer 
       if (unlinked.length) {
         let linked = 0;
         unlinked.forEach(s => {
-          const name = s.ausbildungsstaette.replace(/\s*\(.*\)$/, '').trim();
-          let b = this.query('SELECT id FROM betriebe WHERE name=?', [name])[0];
-          if (!b) b = this.query('SELECT id FROM betriebe WHERE name LIKE ?', [`%${name}%`])[0];
-          if (b) { this.db.run('UPDATE schueler SET betrieb_id=? WHERE id=?', [b.id, s.id]); linked++; }
+          const b = this.betriebZuText(s.ausbildungsstaette);
+          if (b.id) { this.db.run('UPDATE schueler SET betrieb_id=? WHERE id=?', [b.id, s.id]); linked++; }
         });
         if (linked) console.log(`Auto-Link: ${linked} Azubis mit Betrieben verknüpft`);
       }
@@ -21581,6 +21608,7 @@ function wvArtLabel(art) {
     'post_an_rp': 'Per Post ans RP',
     'beratung_betrieb': 'Beratungsgespräch Betrieb (§ 76 BBiG)',
     'digital_nachreichen': 'Berichtsheft wird digital nachgereicht',
+    'nachholung_abwesend': 'Nachholung (abwesend)',
   };
   return map[art] || art || '–';
 }
@@ -26666,24 +26694,20 @@ const StammdatenTab = {
     const unlinked = App.query("SELECT id, ausbildungsstaette FROM schueler WHERE betrieb_id IS NULL AND ausbildungsstaette != '' AND aktiv=1");
     if (!unlinked.length) { if (showToast) App.toast('Alle Azubis sind bereits verknüpft', 'success'); return; }
 
-    let linked = 0, created = 0, fehler = 0;
+    let linked = 0, created = 0, fehler = 0, mehrdeutig = 0;
     unlinked.forEach(s => {
-      const name = s.ausbildungsstaette.replace(/\s*\(.*\)$/, '').trim(); // Remove "(Ort)" suffix
-      // Try exact match
-      let b = App.query('SELECT id FROM betriebe WHERE name=?', [name])[0];
-      // Try contains match
-      if (!b) b = App.query('SELECT id FROM betriebe WHERE name LIKE ?', [`%${name}%`])[0];
-      if (!b && name.length > 5) b = App.query('SELECT id FROM betriebe WHERE ? LIKE "%"||name||"%"', [name])[0];
-
-      if (b) {
+      const b = App.betriebZuText(s.ausbildungsstaette), name = b.name;
+      if (b.id) {
         App.run('UPDATE schueler SET betrieb_id=? WHERE id=?', [b.id, s.id]);
         linked++;
+      } else if (b.mehrere) {
+        mehrdeutig++; // mehrere Betriebe passen – bitte von Hand wählen
       } else {
         // Create minimal betrieb entry from name.
         // betriebsnummer ausdrücklich NULL: der Vorgabewert '' ist UNIQUE, der
         // zweite Betrieb ohne Nummer scheiterte und riss die ganze Schleife mit.
         try {
-          App.run('INSERT INTO betriebe (name,betriebsnummer) VALUES (?,NULL)', [name]);
+          App.run('INSERT INTO betriebe (name,ort,betriebsnummer) VALUES (?,?,NULL)', [name, b.ort]);
           const newId = App.scalar('SELECT last_insert_rowid()');
           App.run('UPDATE schueler SET betrieb_id=? WHERE id=?', [newId, s.id]);
           created++;
@@ -26693,7 +26717,7 @@ const StammdatenTab = {
         }
       }
     });
-    if (showToast) App.toast(`${linked} verknüpft, ${created} neue Betriebe erstellt` + (fehler ? `, ${fehler} fehlgeschlagen` : ''), fehler ? 'warning' : 'success');
+    if (showToast) App.toast(`${linked} verknüpft, ${created} neue Betriebe erstellt` + (mehrdeutig ? `, ${mehrdeutig} nicht eindeutig (bitte beim Azubi wählen)` : '') + (fehler ? `, ${fehler} fehlgeschlagen` : ''), fehler || mehrdeutig ? 'warning' : 'success');
   },
 
   addBetrieb() {
@@ -27773,8 +27797,19 @@ const ImportHandler = {
       const email = (row[getMap('betrieb_email')] || '').trim();
       // Find by Betriebsnummer first, then by name
       let b = bnr ? App.query('SELECT * FROM betriebe WHERE betriebsnummer=?', [bnr])[0] : null;
-      if (!b) b = App.query('SELECT * FROM betriebe WHERE name=? AND ort=?', [name, ort])[0];
-      if (!b) { const al = App.aliasZiel('betrieb', name) || (bnr ? App.aliasZiel('betrieb', bnr) : null) || zugeordnet('betrieb', name); if (al) b = App.query('SELECT * FROM betriebe WHERE id=?', [al])[0]; }
+      // Name + Ort nur, wenn die Betriebsnummer nicht widerspricht: „Müller“ in
+      // Freiburg gibt es zweimal, und der Import überschrieb sonst Anschrift und
+      // E-Mail des anderen – dessen Azubis hingen dann am falschen Betrieb
+      const betrieb = id => id ? App.query('SELECT * FROM betriebe WHERE id=?', [id])[0] : null;
+      if (!b) b = App.query("SELECT * FROM betriebe WHERE name=? AND ort=? ORDER BY COALESCE(betriebsnummer,'') DESC", [name, ort]).find(x => !bnr || !x.betriebsnummer || x.betriebsnummer === bnr);
+      if (!b && bnr) b = betrieb(App.aliasZiel('betrieb', bnr));
+      if (!b && ort) b = betrieb(App.aliasZiel('betrieb', `${name} (${ort})`));
+      if (!b) { const al = betrieb(App.aliasZiel('betrieb', name)); if (al && App.gleicherOrt(ort, al.ort)) b = al; }
+      if (!b) {
+        const ziel = zugeordnet('betrieb', name);
+        if (ziel) { b = betrieb(ziel); if (bnr) App.aliasSetzen('betrieb', bnr, ziel); if (ort) App.aliasSetzen('betrieb', `${name} (${ort})`, ziel); }
+      }
+      if (b && bnr && !b.betriebsnummer) App.run('UPDATE betriebe SET betriebsnummer=? WHERE id=?', [bnr, b.id]);
       if (b) {
         // Always overwrite with newest import data (unless import field is empty)
         // Steht die IBYKUS-Adresse schon im Feld (auch neben weiteren, von Hand ergänzten), bleibt es unverändert
@@ -27848,8 +27883,10 @@ const ImportHandler = {
       // ENDE + Prüfungserfolg "bestanden" ist der reguläre Abschluss, kein
       // Abbruch; erst ENDE ohne bestandene Prüfung ist eine Vertragslösung.
       const bavAktiv = bav_status === 'ENDE' ? 0 : 1;
-      const bavStatus = bav_status === 'ENDE' ? (pruefungserfolg === 'bestanden' ? 'ap_bestanden' : 'abgebrochen') : 'aktiv';
-      const bavGrund = bav_status === 'ENDE' ? (pruefungserfolg === 'bestanden' ? 'AP bestanden (IBYKUS)' : 'BAV beendet (IBYKUS)') : '';
+      // Auch die bestandene Wiederholungsprüfung ist ein Abschluss
+      const bestanden = [pruefungserfolg, pruefungserfolg_wdh1, pruefungserfolg_wdh2].includes('bestanden');
+      const bavStatus = bav_status === 'ENDE' ? (bestanden ? 'ap_bestanden' : 'abgebrochen') : 'aktiv';
+      const bavGrund = bav_status === 'ENDE' ? (bestanden ? 'AP bestanden (IBYKUS)' : 'BAV beendet (IBYKUS)') : '';
 
       // 1) Fachrichtung (by numeric code)
       const frId = matchFR(berufCode);
@@ -27918,6 +27955,12 @@ const ImportHandler = {
         if (bav_status && ex.bav_status !== bav_status) changes.push(['bav_status', bav_status, ex.bav_status]);
         if (zwischenpruefung && ex.zwischenpruefung !== zwischenpruefung) changes.push(['zwischenpruefung', zwischenpruefung, ex.zwischenpruefung]);
 
+        // Prüfung bestanden (auch in der Wiederholung), aber vom Import selbst als
+        // „abgebrochen“ geführt → berichtigen; von Hand Gesetztes bleibt
+        if (bav_status === 'ENDE' && ex.bav_status === 'ENDE' && bestanden && ex.status === 'abgebrochen' && ex.inaktiv_grund === 'BAV beendet (IBYKUS)') {
+          changes.push(['status', 'ap_bestanden', ex.status], ['inaktiv_grund', bavGrund, ex.inaktiv_grund]);
+          if (!ex.ap_bestanden) changes.push(['ap_bestanden', 1, ex.ap_bestanden]);
+        }
         // BAV-Status geändert → aktiv/status synchronisieren
         if (bav_status && ex.bav_status !== bav_status) {
           if (ex.aktiv !== bavAktiv) changes.push(['aktiv', bavAktiv, ex.aktiv]);
@@ -28946,15 +28989,17 @@ const PlanungHandler = {
     const zpFJahr = fensterJahr('zpF');               // ZP Frühjahr (~Februar)
     const zpHJahr = fensterJahr('zpH');               // ZP Herbst (Sept.–Nov.)
     const apSJahr = fensterJahr('apS');               // Zulassungskontrolle AP S (April)
-    const apWJahr = fensterJahr('apW');               // Anmeldung zum 1.11. → nächster Winter-Jahrgang
+    // Anmeldung zum 1.11., Prüfung im Januar darauf: Jahrgang W<Folgejahr>
+    // (W2027 = Winterprüfung Januar 2027). Ohne „+ 1“ traf die Vorlage im
+    // Herbst den Jahrgang, der schon im Januar davor geprüft wurde.
+    const apWJahr = fensterJahr('apW') + 1;
     const jgRow = (typ, j) => App.query('SELECT id, bezeichnung FROM abschlussjahrgaenge WHERE typ=? AND jahr=?', [typ, j])[0];
-    const apW = App.query('SELECT id, bezeichnung FROM abschlussjahrgaenge WHERE typ=? AND jahr>=? ORDER BY jahr LIMIT 1', ['Winter', apWJahr])[0];
     const zpVorhanden = new Set(App.query("SELECT DISTINCT zwischenpruefung FROM schueler WHERE aktiv=1 AND zwischenpruefung != ''").map(r => r.zwischenpruefung));
 
     const bau = (key, titel, termin, jgWuensche, zpWuensche, hinweise) => {
       const jgIds = [], jgLabels = [], zps = [], fehlt = [];
       jgWuensche.forEach(([typ, j, label]) => {
-        const row = typ === 'Winter' && j == null ? apW : jgRow(typ, j);
+        const row = jgRow(typ, j);
         if (row) { jgIds.push(row.id); jgLabels.push(row.bezeichnung); }
         else fehlt.push(label);
       });
@@ -28982,7 +29027,7 @@ const PlanungHandler = {
         [['Sommer', apSJahr, 'AP S' + apSJahr]], [],
         App.kampagneHinweise('apS')),
       bau('apW', 'Zulassungskontrolle AP Winter', 'zum November',
-        [['Winter', null, 'AP Winter (nächster Jahrgang)']], [],
+        [['Winter', apWJahr, 'AP W' + apWJahr]], [],
         App.kampagneHinweise('apW')),
     ];
   },
@@ -29088,6 +29133,9 @@ const PlanungHandler = {
       if (extra) klassen.push(extra);
     }});
     const pruefer = App.query('SELECT * FROM pruefer WHERE aktiv=1 ORDER BY name');
+    // Prüfer des Termins, die inzwischen inaktiv sind, bleiben wählbar – sonst verschwand ihr Name beim Speichern
+    if (id) String(App.scalar('SELECT pruefer FROM kontrolltermine WHERE id=?', [id]) || '').split(',').map(x => x.trim()).filter(Boolean)
+      .forEach(name => { if (!pruefer.some(p => p.name === name)) pruefer.push({ id: null, name }); });
     const linkedSchuelerIds = id ? App.query('SELECT schueler_id FROM kontrolltermin_schueler WHERE kontrolltermin_id=?', [id]).map(r => r.schueler_id) : [];
     const allSchueler = App.query(`SELECT s.*, COALESCE(b.name, s.ausbildungsstaette) as betrieb_display FROM schueler s LEFT JOIN betriebe b ON s.betrieb_id=b.id WHERE s.aktiv=1 ORDER BY s.nachname, s.vorname`);
 
@@ -29859,10 +29907,14 @@ const PlanungHandler = {
       // eine bloße Terminkorrektur darf keine dokumentierte Durchsicht
       // vernichten.
       const orphanKE = App.query(`SELECT schueler_id, COALESCE(ergebnis,'') e, COALESCE(bemerkung,'') b,
-          COALESCE(geprueft_kws,'') gk, COALESCE(fehltage_gesamt,0) ft
+          COALESCE(geprueft_kws,'') gk, COALESCE(fehltage_gesamt,0) ft,
+          (anwesend=0 OR COALESCE(heft_form,'')!='' OR COALESCE(heft_notiz,'')!=''
+            OR EXISTS (SELECT 1 FROM wiedervorlagen w WHERE w.kontrollergebnis_id=kontrollergebnisse.id)
+            OR EXISTS (SELECT 1 FROM kw_maengel m WHERE m.kontrollergebnis_id=kontrollergebnisse.id)
+            OR EXISTS (SELECT 1 FROM durchsicht_snapshots d WHERE d.kontrollergebnis_id=kontrollergebnisse.id)) mehr
         FROM kontrollergebnisse WHERE kontrolltermin_id=?`, [id])
         .filter(ke => !validSchuelerIds.has(ke.schueler_id));
-      const mitInhalt = orphanKE.filter(ke => ke.e !== '' || ke.b !== '' || (ke.gk !== '' && ke.gk !== '{}') || ke.ft > 0);
+      const mitInhalt = orphanKE.filter(ke => ke.e !== '' || ke.b !== '' || (ke.gk !== '' && ke.gk !== '{}') || ke.ft > 0 || ke.mehr);
       const leere = orphanKE.filter(ke => !mitInhalt.includes(ke));
       mitInhalt.forEach(ke => {
         App.run('INSERT OR IGNORE INTO kontrolltermin_schueler (kontrolltermin_id, schueler_id) VALUES (?,?)', [id, ke.schueler_id]);
@@ -30087,6 +30139,13 @@ const PlanungHandler = {
     const opts = {};
     if (key !== 'lehrjahre') {
       const v = this._kontrollVorlagen().find(x => x.key === key);
+      // Kohorte (noch) nicht in den Stammdaten: nichts anbieten – ohne diese
+      // Abfrage galt die leere Auswahl als „alle aktiven Azubis“
+      if (v && !v.jgIds.length && !v.zps.length) {
+        this._kampGruppen = []; this._kampAusgeschlossen = 0; this._kampFensterAktuell = this._kampFensterRoh(key);
+        box.innerHTML = `<div style="padding:16px;text-align:center;font-size:13px"><strong>Für diese Kampagne gibt es noch keine Azubis.</strong><br>In den Stammdaten fehlt: ${esc(v.fehlt.join(', '))}.<br>Nach dem nächsten IBYKUS-Import erneut öffnen oder oben „Frei: nur nach Lehrjahren“ wählen.</div>`;
+        return;
+      }
       if (v) {
         if (v.jgIds.length) opts.jahrgangId = v.jgIds;
         if (v.zps.length) opts.zwischenpruefung = v.zps;
@@ -34635,7 +34694,9 @@ const KontrolleHandler = {
       // Termin (persönliche Vorlage im RP, von Hand) und Frist (Vorschlag aus
       // den Einstellungen). Innerhalb der Gruppe bleibt, was eingetragen ist;
       // beim Wechsel der Gruppe gilt die Vorgabe der neuen Art.
-      const gruppe = (a) => this.wvOhneDatum(a) || App.wvNaechsteDurchsicht(a) ? 'naechste' : App.wvIstTermin(a) ? 'termin' : 'frist';
+      // Die Nachholung für Abwesende ist erledigt, sobald ein Ergebnis da ist –
+      // ihr Datum gilt nicht für den Nachweis danach.
+      const gruppe = (a) => a === 'nachholung_abwesend' ? 'nachholung' : this.wvOhneDatum(a) || App.wvNaechsteDurchsicht(a) ? 'naechste' : App.wvIstTermin(a) ? 'termin' : 'frist';
       const frist = this.wvOhneDatum(ergebnis) ? '' : (gruppe(wv.art) === gruppe(ergebnis) ? (wv.frist_datum || '') : this._wvDefaultFuer(ergebnis));
       if (wiederOeffnen) App.run("UPDATE wiedervorlagen SET art=?, frist_datum=?, status='offen', erledigt_datum='', erledigt_bemerkung='' WHERE id=?", [ergebnis, frist, wv.id]);
       else if (wv.art !== ergebnis || (wv.frist_datum || '') !== frist) App.run('UPDATE wiedervorlagen SET art=?, frist_datum=? WHERE id=?', [ergebnis, frist, wv.id]);
@@ -35593,7 +35654,7 @@ const KontrolleHandler = {
         if (App.istFremdesAmt(s)) return;
         nachholIds.push(s.id);
         const da = App.scalar("SELECT COUNT(*) FROM wiedervorlagen WHERE kontrollergebnis_id=? AND status IN ('offen','ueberfaellig')", [ke.id]);
-        if (!da) App.run("INSERT INTO wiedervorlagen (kontrollergebnis_id, schueler_id, art, frist_datum, status) VALUES (?,?,'nachholung_naechste_durchsicht',?,'offen')", [ke.id, s.id, frist]);
+        if (!da) App.run("INSERT INTO wiedervorlagen (kontrollergebnis_id, schueler_id, art, frist_datum, status) VALUES (?,?,'nachholung_abwesend',?,'offen')", [ke.id, s.id, frist]);
       });
     }
 
@@ -41246,8 +41307,18 @@ const BerichteHandler = {
   },
   // Kopfstatistik je Gruppe (schule | betrieb | fachrichtung | amt): ein Azubi
   // zählt genau einmal, Einordnung nach seinem LETZTEN Ergebnis (im Zeitraum).
+  // Wer in einem Schuljahr in Ausbildung war: begonnen vor dessen Ende und nicht
+  // vor dessen Anfang beendet – oder im Zeitraum kontrolliert. „Heute aktiv“
+  // ließ den Bericht über ein früheres Jahr nur die noch nicht Ausgelernten zählen.
+  _imZeitraumSql(von, bis) {
+    return `(((COALESCE(s.ausbildungsbeginn,'')='' OR s.ausbildungsbeginn<='${bis}')
+        AND (s.aktiv=1 OR COALESCE(NULLIF(s.inaktiv_datum,''),NULLIF(s.ausbildungsende,''),'0000')>='${von}'))
+      OR EXISTS (SELECT 1 FROM kontrollergebnisse kz JOIN kontrolltermine tz ON tz.id=kz.kontrolltermin_id
+        WHERE kz.schueler_id=s.id AND kz.ergebnis!='' AND tz.geplant_datum BETWEEN '${von}' AND '${bis}'))`;
+  },
   statistikGruppe(gruppe, opts = {}) {
     const LE = this._letztesErgebnisSql(opts.von, opts.bis);
+    const WER = opts.wer || 's.aktiv=1';
     const kopf = `COUNT(s.id) AS gesamt,
       SUM(CASE WHEN ${LE}='in_ordnung' THEN 1 ELSE 0 END) AS ok,
       SUM(CASE WHEN ${LE} IS NOT NULL AND ${LE} != 'in_ordnung' THEN 1 ELSE 0 END) AS mangelhaft,
@@ -41255,18 +41326,18 @@ const BerichteHandler = {
     const q = {
       schule: `SELECT bs.name AS schule, bs.ort, k.klassenbezeichnung, k.lehrjahr, ${kopf}
         FROM schueler s JOIN klassen k ON s.klasse_id=k.id JOIN berufsschulen bs ON k.berufsschule_id=bs.id
-        WHERE s.aktiv=1 GROUP BY bs.name, k.klassenbezeichnung, k.lehrjahr ORDER BY bs.name, k.klassenbezeichnung`,
+        WHERE ${WER} GROUP BY bs.name, k.klassenbezeichnung, k.lehrjahr ORDER BY bs.name, k.klassenbezeichnung`,
       schule_gesamt: `SELECT bs.name AS schule, bs.ort, ${kopf}
         FROM schueler s JOIN klassen k ON s.klasse_id=k.id JOIN berufsschulen bs ON k.berufsschule_id=bs.id
-        WHERE s.aktiv=1 GROUP BY bs.id ORDER BY bs.name`,
+        WHERE ${WER} GROUP BY bs.id ORDER BY bs.name`,
       betrieb: `SELECT COALESCE(b.name, s.ausbildungsstaette) AS betrieb, b.ort, b.email, b.telefon, ${kopf}
         FROM schueler s LEFT JOIN betriebe b ON s.betrieb_id=b.id
-        WHERE s.aktiv=1 GROUP BY COALESCE(b.name, s.ausbildungsstaette), b.ort ORDER BY mangelhaft DESC, betrieb`,
+        WHERE ${WER} GROUP BY COALESCE(b.name, s.ausbildungsstaette), b.ort ORDER BY mangelhaft DESC, betrieb`,
       fachrichtung: `SELECT CASE WHEN fr.typ='Fachwerker' THEN 'FW: ' ELSE '' END || COALESCE(fr.bezeichnung,'Unbekannt') AS fachrichtung, fr.typ, ${kopf}
         FROM schueler s LEFT JOIN fachrichtungen fr ON s.fachrichtung_id=fr.id
-        WHERE s.aktiv=1 GROUP BY fr.id ORDER BY gesamt DESC`,
+        WHERE ${WER} GROUP BY fr.id ORDER BY gesamt DESC`,
       amt: `SELECT s.zustaendiges_amt AS amt, ${kopf}
-        FROM schueler s WHERE s.aktiv=1 AND s.zustaendiges_amt != '' GROUP BY s.zustaendiges_amt ORDER BY gesamt DESC`,
+        FROM schueler s WHERE ${WER} AND s.zustaendiges_amt != '' GROUP BY s.zustaendiges_amt ORDER BY gesamt DESC`,
     }[gruppe];
     return q ? App.query(q) : [];
   },
@@ -41471,16 +41542,17 @@ const BerichteHandler = {
     const von = `${sjStart}-08-01`, bis = `${sjStart + 1}-07-31`;
     const LE = this._letztesErgebnisSql(von, bis);
     const zr = `kt.geplant_datum BETWEEN '${von}' AND '${bis}'`;
+    const WER = this._imZeitraumSql(von, bis);
     const D = { sjStart, von, bis, sj: `${sjStart}/${sjStart + 1}` };
-    D.totalSchueler = App.scalar('SELECT COUNT(*) FROM schueler WHERE aktiv=1') || 0;
+    D.totalSchueler = App.scalar(`SELECT COUNT(*) FROM schueler s WHERE ${WER}`) || 0;
     D.totalInaktiv = App.scalar('SELECT COUNT(*) FROM schueler WHERE aktiv=0') || 0;
     D.totalAbgeschlossen = App.scalar("SELECT COUNT(*) FROM schueler WHERE status='ap_bestanden'") || 0;
     D.kontrolliert = App.scalar(`SELECT COUNT(DISTINCT ke.schueler_id) FROM kontrollergebnisse ke
       JOIN kontrolltermine kt ON ke.kontrolltermin_id=kt.id JOIN schueler s ON s.id=ke.schueler_id
-      WHERE ke.ergebnis != '' AND s.aktiv=1 AND ${zr}`) || 0;
+      WHERE ke.ergebnis != '' AND ${WER} AND ${zr}`) || 0;
     D.nichtKontrolliert = Math.max(0, D.totalSchueler - D.kontrolliert);
-    D.okCount = App.scalar(`SELECT COUNT(*) FROM schueler s WHERE s.aktiv=1 AND ${LE}='in_ordnung'`) || 0;
-    D.mangelCount = App.scalar(`SELECT COUNT(*) FROM schueler s WHERE s.aktiv=1 AND ${LE} IS NOT NULL AND ${LE} != 'in_ordnung'`) || 0;
+    D.okCount = App.scalar(`SELECT COUNT(*) FROM schueler s WHERE ${WER} AND ${LE}='in_ordnung'`) || 0;
+    D.mangelCount = App.scalar(`SELECT COUNT(*) FROM schueler s WHERE ${WER} AND ${LE} IS NOT NULL AND ${LE} != 'in_ordnung'`) || 0;
     D.termine = App.scalar(`SELECT COUNT(*) FROM kontrolltermine kt WHERE kt.status='durchgefuehrt' AND ${zr}`) || 0;
     D.termineGeplant = App.scalar(`SELECT COUNT(*) FROM kontrolltermine kt WHERE kt.status='geplant' AND ${zr}`) || 0;
     D.einsendungen = App.scalar(`SELECT COUNT(*) FROM kontrolltermine kt WHERE kt.typ='einsendung' AND kt.status='durchgefuehrt' AND ${zr}`) || 0;
@@ -41495,13 +41567,13 @@ const BerichteHandler = {
     const codeCount = {};
     App.query(`SELECT kws.maengel_codes FROM kw_status kws JOIN schueler s ON s.id=kws.schueler_id
       LEFT JOIN kontrollergebnisse ke ON ke.id=kws.erstellt_bei LEFT JOIN kontrolltermine kt ON kt.id=ke.kontrolltermin_id
-      WHERE kws.maengel_codes != '' AND s.aktiv=1 AND (kt.id IS NULL OR ${zr})`)
+      WHERE kws.maengel_codes != '' AND ${WER} AND (kt.id IS NULL OR ${zr})`)
       .forEach(r => r.maengel_codes.split(',').filter(Boolean).forEach(c => { if (c !== 'H') codeCount[c] = (codeCount[c] || 0) + 1; }));
     D.sortedCodes = Object.entries(codeCount).sort((a, b) => b[1] - a[1]);
     D.totalCodeEntries = D.sortedCodes.reduce((sum, [, c]) => sum + c, 0);
     D.codeLabels = { A: 'Unterschrift Azubi', B: 'Unterschrift Ausbilder', C: 'BS-/ÜBA-Themen', D: 'Wetter', E: 'Inhaltlich lückenhaft', F: 'Berichte fehlen', G: 'Datum/KW', H: 'Fehltage', I: 'Sonstiges' };
-    D.schoolStats = this.statistikGruppe('schule_gesamt', { von, bis }).map(r => ({ schule: r.schule, ort: r.ort, total: r.gesamt, ok: r.ok, mangel: r.mangelhaft, offen: r.unkontrolliert }));
-    D.frStats = this.statistikGruppe('fachrichtung', { von, bis }).map(r => ({ fachrichtung: r.fachrichtung, total: r.gesamt, ok: r.ok, mangel: r.mangelhaft }));
+    D.schoolStats = this.statistikGruppe('schule_gesamt', { von, bis, wer: WER }).map(r => ({ schule: r.schule, ort: r.ort, total: r.gesamt, ok: r.ok, mangel: r.mangelhaft, offen: r.unkontrolliert }));
+    D.frStats = this.statistikGruppe('fachrichtung', { von, bis, wer: WER }).map(r => ({ fachrichtung: r.fachrichtung, total: r.gesamt, ok: r.ok, mangel: r.mangelhaft }));
     D.betriebRank = App.query(`SELECT
       CASE WHEN b.zusatzbezeichnung != '' THEN b.zusatzbezeichnung || ' ' ELSE '' END || COALESCE(b.vorname || ' ','') || COALESCE(b.name, s.ausbildungsstaette) as betrieb,
       COUNT(DISTINCT s.id) as azubis,
@@ -41512,7 +41584,7 @@ const BerichteHandler = {
       LEFT JOIN kontrollergebnisse ke ON s.id=ke.schueler_id
       LEFT JOIN kontrolltermine kt ON ke.kontrolltermin_id=kt.id
       LEFT JOIN wiedervorlagen w ON w.schueler_id=s.id
-      WHERE s.aktiv=1
+      WHERE ${WER}
       GROUP BY COALESCE(b.id, s.ausbildungsstaette) HAVING maengel > 0
       ORDER BY maengel DESC LIMIT 10`);
     // Vorjahresvergleich: dieselben Kennzahlen für das Schuljahr davor
@@ -41622,7 +41694,7 @@ const BerichteHandler = {
 
     // Key Metrics (6 boxes)
     const mw = (PW - 10) / 3;
-    drawMetric(doc, LM, y, mw, 'Aktive Azubis', totalSchueler, nichtKontrolliert > 0 ? `${nichtKontrolliert} noch offen` : 'alle kontrolliert');
+    drawMetric(doc, LM, y, mw, 'Azubis im Schuljahr', totalSchueler, nichtKontrolliert > 0 ? `${nichtKontrolliert} noch offen` : 'alle kontrolliert');
     drawMetric(doc, LM + mw + 5, y, mw, 'Kontrolliert', kontrolliert, `${totalSchueler > 0 ? Math.round(kontrolliert/totalSchueler*100) : 0}% Abdeckung`);
     drawMetric(doc, LM + 2*(mw+5), y, mw, 'In Ordnung', okCount, `${kontrolliert > 0 ? Math.round(okCount/kontrolliert*100) : 0}% Erfolgsquote`);
     y += 26;
@@ -44819,17 +44891,22 @@ const DbTools = {
     const jgs = App.query(`SELECT id, bezeichnung FROM abschlussjahrgaenge WHERE id IN (${inn})`);
     const schuelerIds = App.query(`SELECT id FROM schueler WHERE jahrgang_id IN (${inn})`).map(r => r.id);
     const sIn = schuelerIds.length ? schuelerIds.join(',') : '0';
-    // Termine: dem Jahrgang zugeordnet ODER ausschließlich Ergebnisse dieser Azubis
-    const termine = App.query(`SELECT id FROM kontrolltermine kt WHERE kt.jahrgang_id IN (${inn})
-      OR (EXISTS (SELECT 1 FROM kontrollergebnisse ke WHERE ke.kontrolltermin_id=kt.id AND ke.schueler_id IN (${sIn}))
-          AND NOT EXISTS (SELECT 1 FROM kontrollergebnisse ke WHERE ke.kontrolltermin_id=kt.id AND ke.schueler_id NOT IN (${sIn})))`).map(r => r.id);
+    // Termine: dem Jahrgang zugeordnet oder mit Ergebnissen dieser Azubis – aber
+    // NIE einer, an dem auch Azubis anderer Jahrgänge hängen (über ein Ergebnis,
+    // einzeln oder über eine Klasse). jahrgang_id ist nur der Jahrgang der ersten
+    // Klasse: ein gemischter Schultermin ging sonst samt fremden Ergebnissen weg.
+    const termine = App.query(`SELECT id FROM kontrolltermine kt WHERE (kt.jahrgang_id IN (${inn})
+        OR EXISTS (SELECT 1 FROM kontrollergebnisse ke WHERE ke.kontrolltermin_id=kt.id AND ke.schueler_id IN (${sIn})))
+      AND NOT EXISTS (SELECT 1 FROM kontrollergebnisse ke JOIN schueler s ON s.id=ke.schueler_id WHERE ke.kontrolltermin_id=kt.id AND ke.schueler_id NOT IN (${sIn}))
+      AND NOT EXISTS (SELECT 1 FROM kontrolltermin_schueler ks JOIN schueler s ON s.id=ks.schueler_id WHERE ks.kontrolltermin_id=kt.id AND ks.schueler_id NOT IN (${sIn}))
+      AND NOT EXISTS (SELECT 1 FROM kontrolltermin_klassen kk JOIN klassen k ON k.id=kk.klasse_id WHERE kk.kontrolltermin_id=kt.id AND COALESCE(k.jahrgang_id,0) NOT IN (${inn}))`).map(r => r.id);
     const tIn = termine.length ? termine.join(',') : '0';
     return {
       jahrgaenge: jgs,
       aktiv: q(`SELECT COUNT(*) FROM schueler WHERE jahrgang_id IN (${inn}) AND aktiv=1`),
       azubis: schuelerIds.length, schuelerIds,
       termine: termine.length, terminIds: termine,
-      termineGeteilt: q(`SELECT COUNT(DISTINCT kt.id) FROM kontrolltermine kt JOIN kontrollergebnisse ke ON ke.kontrolltermin_id=kt.id WHERE ke.schueler_id IN (${sIn}) AND kt.id NOT IN (${tIn})`),
+      termineGeteilt: q(`SELECT COUNT(DISTINCT kt.id) FROM kontrolltermine kt LEFT JOIN kontrollergebnisse ke ON ke.kontrolltermin_id=kt.id WHERE (ke.schueler_id IN (${sIn}) OR kt.jahrgang_id IN (${inn})) AND kt.id NOT IN (${tIn})`),
       ergebnisse: q(`SELECT COUNT(*) FROM kontrollergebnisse WHERE schueler_id IN (${sIn})`),
       kwZeilen: q(`SELECT COUNT(*) FROM kw_status WHERE schueler_id IN (${sIn})`),
       snapshots: q(`SELECT COUNT(*) FROM durchsicht_snapshots WHERE schueler_id IN (${sIn})`),
@@ -45049,26 +45126,53 @@ const DbTools = {
       let n = 0;
       rows.forEach(r => {
         const cols = Object.keys(r);
-        try { App.run(`INSERT OR IGNORE INTO ${tab} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`, cols.map(c => r[c])); n++; } catch(e) { console.warn('[DbTools] Rückholung', tab, e.message); }
+        const da = r.id ? App.scalar(`SELECT COUNT(*) FROM ${tab} WHERE id=?`, [r.id]) : 0;
+        try { App.run(`INSERT OR IGNORE INTO ${tab} (${cols.join(',')}) VALUES (${cols.map(() => '?').join(',')})`, cols.map(c => r[c])); if (!r.id || (!da && App.scalar(`SELECT COUNT(*) FROM ${tab} WHERE id=?`, [r.id]))) n++; } catch(e) { console.warn('[DbTools] Rückholung', tab, e.message); }
       });
       return n;
     };
     let zeilen = 0;
+    // Jahrgang, Schule, Klasse und Betrieb können seit dem Archivieren neu
+    // angelegt worden sein (Import): dann gilt der heutige Eintrag. Mit den alten
+    // Kennungen scheiterte das Einfügen still (UNIQUE) und die Azubis standen
+    // ohne Jahrgang und Klasse da. suche(r) → heutige Kennung oder null.
+    const zuordnen = (tab, rows, gleich, suche) => {
+      const map = {};
+      rows.forEach(r => {
+        const ist = App.query(`SELECT * FROM ${tab} WHERE id=?`, [r.id])[0];
+        if (ist && gleich(ist, r)) { map[r.id] = r.id; return; }
+        const da = suche(r);
+        if (da) { map[r.id] = da; return; }
+        const neu = ist ? { ...r, id: App.newId() } : r; // Kennung inzwischen anders vergeben
+        zeilen += einfuegen(tab, [neu]);
+        map[r.id] = App.scalar(`SELECT id FROM ${tab} WHERE id=?`, [neu.id]) || null;
+      });
+      return map;
+    };
+    const setze = (rows, spalte, map) => rows.forEach(r => { if (r[spalte] && spalte in r && r[spalte] in map) r[spalte] = map[r[spalte]]; });
     // Stammdaten, die fehlen könnten (gleiche IDs, INSERT OR IGNORE lässt Vorhandenes in Ruhe)
     const s = this._dbRows(adb, `SELECT * FROM schueler WHERE id IN (${sIn})`);
     const jg = [...new Set(s.map(x => x.jahrgang_id).filter(Boolean))];
     const kl = [...new Set(s.map(x => x.klasse_id).filter(Boolean))];
     const bt = [...new Set(s.map(x => x.betrieb_id).filter(Boolean))];
-    if (jg.length) zeilen += einfuegen('abschlussjahrgaenge', this._dbRows(adb, `SELECT * FROM abschlussjahrgaenge WHERE id IN (${jg.join(',')})`));
-    if (kl.length) {
-      const klassen = this._dbRows(adb, `SELECT * FROM klassen WHERE id IN (${kl.join(',')})`);
-      const bs = [...new Set(klassen.map(k => k.berufsschule_id).filter(Boolean))];
-      if (bs.length) zeilen += einfuegen('berufsschulen', this._dbRows(adb, `SELECT * FROM berufsschulen WHERE id IN (${bs.join(',')})`));
-      zeilen += einfuegen('klassen', klassen);
-    }
-    if (bt.length) zeilen += einfuegen('betriebe', this._dbRows(adb, `SELECT * FROM betriebe WHERE id IN (${bt.join(',')})`));
+    const klassen = kl.length ? this._dbRows(adb, `SELECT * FROM klassen WHERE id IN (${kl.join(',')})`) : [];
+    const jgAlle = [...new Set([...jg, ...klassen.map(k => k.jahrgang_id).filter(Boolean)])];
+    const mJg = zuordnen('abschlussjahrgaenge', jgAlle.length ? this._dbRows(adb, `SELECT * FROM abschlussjahrgaenge WHERE id IN (${jgAlle.join(',')})`) : [],
+      (a, b) => a.bezeichnung === b.bezeichnung, r => App.scalar('SELECT id FROM abschlussjahrgaenge WHERE bezeichnung=?', [r.bezeichnung]) || App.aliasZiel('jahrgang', r.bezeichnung));
+    const bs = [...new Set(klassen.map(k => k.berufsschule_id).filter(Boolean))];
+    const mBs = zuordnen('berufsschulen', bs.length ? this._dbRows(adb, `SELECT * FROM berufsschulen WHERE id IN (${bs.join(',')})`) : [],
+      (a, b) => a.name === b.name, r => App.scalar("SELECT id FROM berufsschulen WHERE name=? AND COALESCE(ort,'')=?", [r.name, r.ort || '']) || App.aliasZiel('schule', r.name));
+    setze(klassen, 'jahrgang_id', mJg); setze(klassen, 'berufsschule_id', mBs);
+    const mKl = zuordnen('klassen', klassen,
+      (a, b) => a.berufsschule_id === b.berufsschule_id && a.jahrgang_id === b.jahrgang_id && a.fachrichtung_id === b.fachrichtung_id,
+      r => App.scalar('SELECT id FROM klassen WHERE berufsschule_id IS ? AND jahrgang_id IS ? AND fachrichtung_id IS ?', [r.berufsschule_id, r.jahrgang_id, r.fachrichtung_id]));
+    const mBt = zuordnen('betriebe', bt.length ? this._dbRows(adb, `SELECT * FROM betriebe WHERE id IN (${bt.join(',')})`) : [],
+      (a, b) => a.name === b.name, r => (r.betriebsnummer ? App.scalar('SELECT id FROM betriebe WHERE betriebsnummer=?', [r.betriebsnummer]) : null)
+        || App.scalar("SELECT id FROM betriebe WHERE name=? AND COALESCE(ort,'')=?" + (r.betriebsnummer ? " AND COALESCE(betriebsnummer,'')=''" : ''), [r.name, r.ort || '']));
+    setze(s, 'jahrgang_id', mJg); setze(s, 'klasse_id', mKl); setze(s, 'betrieb_id', mBt);
     const azubis = einfuegen('schueler', s);
     const termine = this._dbRows(adb, `SELECT DISTINCT kt.* FROM kontrolltermine kt JOIN kontrollergebnisse ke ON ke.kontrolltermin_id=kt.id WHERE ke.schueler_id IN (${sIn})`);
+    setze(termine, 'jahrgang_id', mJg); setze(termine, 'klasse_id', mKl); setze(termine, 'berufsschule_id', mBs); setze(termine, 'betrieb_id', mBt);
     zeilen += einfuegen('kontrolltermine', termine);
     for (const tab of ['kontrollergebnisse', 'kw_status', 'durchsicht_snapshots', 'wiedervorlagen', 'ausbildungsphasen', 'schueler_bemerkungen', 'schueler_dateien', 'kontrolltermin_schueler']) {
       zeilen += einfuegen(tab, this._dbRows(adb, `SELECT * FROM ${tab} WHERE schueler_id IN (${sIn})`));
