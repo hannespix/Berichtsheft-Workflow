@@ -190,7 +190,10 @@ console.log('\n══ Kontroll-Vorlagen: Kohorten aus Datum + Stammdaten ══'
   // Erwartungswerte mit denselben Formeln aus dem echten Datum ableiten
   // (der Test muss in jedem Monat laufen) und die nötigen Kohorten anlegen
   const heute = new Date(), j = heute.getFullYear(), m = heute.getMonth();
-  const folgeJahr = m >= 6 ? j + 1 : j;
+  // Fenster Nov./Dez. läuft bis 18. Dezember, danach zielt die Vorlage auf das
+  // nächste Fenster (Ziel ist immer AP S/ZP F im Jahr nach dem Fenster)
+  const folgeJahr = PH._kampFensterRoh('kontrolle23', heute).bis.getFullYear() + 1;
+  check(PH._kampFensterRoh('kontrolle23', new Date(2026, 11, 18)).bis.getFullYear() === 2026 && PH._kampFensterRoh('kontrolle23', new Date(2026, 11, 22)).bis.getFullYear() === 2027, 'Fenster Kontrolle 2.+3. AJ endet am 18. Dezember');
   // Fenster ZP Herbst läuft bis 20. November (der Tag zählt ganz), danach gilt das Folgejahr
   const zpHJahr = (m < 10 || (m === 10 && heute.getDate() <= 20)) ? j : j + 1;
   db.run(`INSERT OR IGNORE INTO abschlussjahrgaenge (bezeichnung,typ,jahr) VALUES ('S${folgeJahr}','Sommer',${folgeJahr})`);
