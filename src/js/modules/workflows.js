@@ -37,7 +37,7 @@ const Workflows = {
       ctx: {
         ...App.absenderCtx(pruefer),
         pruefer, datum, wochentag,
-        schule: schule || '?',
+        ...this._ortCtx(ortBs || (schule ? { name: schule } : null), termin),
         schule_ort: schuleOrt ? ' in ' + schuleOrt : '',
         schule_ort_roh: schuleOrt,
         klassen: klassenStr || '–',
@@ -49,6 +49,15 @@ const Workflows = {
         raumhinweis: anzPruefer > 1 ? `einen Raum mit ${anzPruefer} Arbeitsplätzen für die parallele Durchsicht` : 'einen Raum, in dem wir die Berichtshefte einsehen können',
       },
     };
+  },
+  // Ort für die Vorlagen (App._ortImText): Berufsschule, freier Ort oder keiner
+  _ortCtx(ort, termin) {
+    const name = String((ort && ort.name) || '').trim();
+    return { schule: name, ort_art: !name ? 'keiner' : ort.frei ? 'frei' : 'schule', einsendung: !!(termin && termin.typ === 'einsendung') };
+  },
+  // „ an der BS Lahr in Lahr“ · „ (Ort: Büro)“ · '' – für Dialoge und die Checkliste
+  _ortText(ctx) {
+    return ctx.ort_art === 'keiner' || !ctx.schule ? '' : ctx.ort_art === 'frei' ? ` (Ort: ${ctx.schule})` : ` an der ${ctx.schule}${ctx.schule_ort || ''}`;
   },
   _anrede(ap) { return ap ? `\nsehr geehrte/r ${ap},` : ''; },
   // Namentliche Anrede ist AUS (Dez. 2026, Vorgabe der Sachbearbeitung): der
@@ -312,6 +321,7 @@ const Workflows = {
   // Briefe (_briefInhalt) nehmen weiter App.renderVorlage.
   _mailVorlage(typ, ctx) {
     const r = App.renderVorlage(typ, ctx);
+    if (ctx && ctx.ohne_bogen) r.body = String(r.body || '').replace(/\n*Den Durchsichtsbogen der letzten Kontrolle fügen wir als Anlage bei\.(?=\n)/, '').replace(/\n+Anlage: Durchsichtsbogen[^\n]*/, '');
     // ein leerer Satz-Platzhalter ({lehrjahr_satz}) hinterlässt keine Lücke
     return { betreff: r.betreff, body: App.mitSignatur(String(r.body || '').replace(/\n{3,}/g, '\n\n'), ctx && ctx.pruefer) };
   },
@@ -380,7 +390,12 @@ const Workflows = {
     if (w && w.status === 'erledigt') return 'wv_erledigt';
     if (ueberfaellig) return 'wv_erinnerung';
     if (art === 'digital_nachreichen') return 'digital_nachreichen';
-    return art.startsWith('nachholung') ? 'nachholung' : 'wv_mahnung';
+    // „war nicht anwesend“ nur, wenn es wirklich kein Ergebnis gibt: Auch Mängel
+    // „bis zur nächsten Durchsicht“ tragen eine Nachholungs-Art – diese Betriebe
+    // bekamen die Nachhol-Aufforderung, obwohl das Heft durchgesehen war
+    if (art === 'nachholung_abwesend' || art === 'nachholung') return 'nachholung';
+    if (art !== 'nachholung_naechste_durchsicht' || !w.kontrollergebnis_id) return 'wv_mahnung';
+    return App.scalar('SELECT ergebnis FROM kontrollergebnisse WHERE id=?', [w.kontrollergebnis_id]) ? 'wv_mahnung' : 'nachholung';
   },
   // Versandnachweis an der Wiedervorlage: Datum/Art des Anschreibens,
   // Mahnstufe (1 = Mitteilung, danach je Erinnerung +1) und Notiz
@@ -615,7 +630,18 @@ const Workflows = {
   // immer „es besteht kein weiterer Handlungsbedarf“, auch mit Bemerkungen
   _betriebHinweis(azubis) {
     const mit = (azubis || []).some(a => this._bemerkungFuerBetrieb(a.ke).length);
+    // Auch ohne Mängel kann etwas offen sein: ein Azubi war abwesend oder reicht
+    // digital nach, ein Hinweis-Teil (1.4, 1.6) fehlt – steht jeweils in der Liste
+    const offen = (azubis || []).some(a => this._nachholAzubi(a) || this._nachzuholen(a).length);
+    if (offen) return `bitte beachten Sie die noch offenen Punkte${mit ? ' und Bemerkungen' : ''} zu den einzelnen Auszubildenden.`;
     return mit ? 'bitte beachten Sie die Bemerkungen zu den einzelnen Auszubildenden.' : 'es besteht kein weiterer Handlungsbedarf.';
+  },
+  // Bestätigung „ohne Beanstandung“ an einen Betrieb, dessen anderer Azubi noch
+  // nachholen muss: Einleitung und Betreff dürfen dann nicht für alle gelten
+  _okGemischt(typ, r, azubis) {
+    if (typ !== 'betrieb_ok' || !(azubis || []).some(a => this._nachholAzubi(a))) return r;
+    return { betreff: String(r.betreff || '').replace('ohne Beanstandung', 'Ergebnis und Nachholung'),
+      body: String(r.body || '').replace('Die Berichtshefte folgender Auszubildender waren ohne Beanstandung:', 'Das Ergebnis je Auszubildender/Auszubildendem:') };
   },
   // Zeilen „was ist nachzuholen“ für einen Azubi: Mängel-Codes (A–G und
   // Sonstiges; Wetter ist für alle Pflicht; Fehltage sind kein Mangel) und
@@ -649,7 +675,7 @@ const Workflows = {
     App.openModal('▤ Betriebe anschreiben – Seriendruck', `
       <p style="font-size:13px;margin-bottom:12px">
         <strong>${betriebe.length} Betriebe</strong> mit insgesamt ${schueler.length} Azubis für den Termin am <strong>${t.ctx.datum}</strong>
-        an der ${esc(t.ctx.schule)}${esc(t.ctx.schule_ort)}${t.klassen.length ? ', Klasse(n) ' + esc(t.ctx.klassen) : ''}.
+        ${esc(this._ortText(t.ctx).trim())}${t.klassen.length ? ', Klasse(n) ' + esc(t.ctx.klassen) : ''}.
         ${fremde.length ? `<br><span style="font-size:12px;color:var(--clr-purple)">§ ${fremde.length} Azubi(s) fremder Ämter sind ausgenommen – Weitergabe über „§ Ämter" am Termin.</span>` : ''}
       </p>
       <div style="max-height:200px;overflow-y:auto;margin-bottom:12px">
@@ -809,12 +835,20 @@ const Workflows = {
     // Stand und Vorlagenwahl gelten je Termin UND Auswahl (die Zeilennummern hängen an der Liste)
     const key = auswahl ? auswahl.key : '';
     const gleich = this._individualData && this._individualData.terminId === terminId && (this._individualData.auswahlKey || '') === key;
-    const alt = gleich ? this._individualData.status : null;
-    const altAzubi = gleich ? this._individualData.statusAzubi : null;
-    // Von Hand gewählte Vorlagen bleiben beim erneuten Öffnen desselben Termins
-    const altV = gleich ? this._individualData : null;
-    this._individualData = { terminId, betriebe, t, isDone, status: alt || {}, statusAzubi: altAzubi || {}, opts: this._betriebMailOptsLaden(),
-      vorlageAlle: (altV && altV.vorlageAlle) || '', vorlage: (altV && altV.vorlage) || {}, vorlageAzubi: (altV && altV.vorlageAzubi) || {},
+    // Von Hand gewählte Vorlagen und der Stand bleiben beim erneuten Öffnen
+    // desselben Termins – zugeordnet über Betrieb und Azubi, nicht über die
+    // Zeilennummer (die verschiebt sich, sobald ein Betrieb dazukommt). Nach dem
+    // Abschluss beginnt die Liste neu: „geöffnet“ galt der Ankündigung.
+    const altV = gleich && this._individualData.isDone === isDone ? this._individualData : null;
+    const neuB = {}, neuA = {};
+    if (altV) betriebe.forEach((g, i) => {
+      const j = altV.betriebe.findIndex(x => String(x.key) === String(g.key)); if (j < 0) return;
+      neuB[j] = i;
+      g.azubis.forEach((a, ai) => { const aj = altV.betriebe[j].azubis.findIndex(x => x.id === a.id); if (aj >= 0) neuA[j + '_' + aj] = i + '_' + ai; });
+    });
+    const mit = (obj, map) => Object.fromEntries(Object.entries(obj || {}).filter(([k]) => k in map).map(([k, v]) => [map[k], v]));
+    this._individualData = { terminId, betriebe, t, isDone, status: mit(altV && altV.status, neuB), statusAzubi: mit(altV && altV.statusAzubi, neuA), opts: this._betriebMailOptsLaden(),
+      vorlageAlle: (altV && altV.vorlageAlle) || '', vorlage: mit(altV && altV.vorlage, neuB), vorlageAzubi: mit(altV && altV.vorlageAzubi, neuA),
       arten: (altV && altV.arten) || { maengel: true, ok: true, nachholung: true },
       auswahl: auswahl ? { ids: auswahl.ids, anzahl: auswahl.ids.length } : null, auswahlKey: key };
     const withEmail = betriebe.filter(g => g.email).length;
@@ -1143,7 +1177,7 @@ const Workflows = {
       if (g.email && this._betriebMailInAuswahl(idx)) {
         const e = this._betriebEntwurf(idx, bogen);
         if (e) {
-          zip.file(App.safeFilename([nr, 'Betrieb', g.name], 'eml'), e.eml);
+          zip.file(this._zipName(zip, [nr, 'Betrieb', g.name], 'eml'), e.eml);
           pdfs += e.boegen; listen += e.anhaenge.length - e.boegen; anBetriebe++;
           e.fehlend.forEach(n => fehlend.push(n));
           const erstesMal = !d.status[idx];
@@ -1156,7 +1190,7 @@ const Workflows = {
       azubiMails.filter(x => x.idx === idx).forEach(({ ai, a }) => {
         const b = bogen(a);
         const m = this._azubiMailInhalt(idx, ai, b ? [App.emlAnhangName(b.name)] : []); if (!m) return;
-        zip.file(App.safeFilename([nr, 'Azubi', a.nachname, a.vorname], 'eml'), App.emlErzeugen({ to: m.to, subject: m.betreff, body: m.body, html: m.html, anhaenge: b ? [b] : [] }));
+        zip.file(this._zipName(zip, [nr, 'Azubi', a.nachname, a.vorname], 'eml'), App.emlErzeugen({ to: m.to, subject: m.betreff, body: m.body, html: m.html, anhaenge: b ? [b] : [] }));
         if (b) pdfs++;
         anAzubis++;
         d.statusAzubi[idx + '_' + ai] = { zeit, entwurf: true };
@@ -1165,7 +1199,7 @@ const Workflows = {
     zip.file('LIESMICH.txt', [
       'E-Mail-Entwürfe der Berichtsheftkontrolle',
       '',
-      `Termin: ${d.t.ctx.datum} – ${d.t.ctx.schule}`,
+      `Termin: ${d.t.ctx.datum}${d.t.ctx.schule ? ' – ' + d.t.ctx.schule : ''}`,
       ...(auswahl ? [`Auswahl: nur ${auswahl} – die übrigen E-Mails dieses Termins sind in dieser Datei nicht enthalten.`] : []),
       `${anBetriebe} Entwürfe an Betriebe, ${anAzubis} Entwürfe an Auszubildende, ${pdfs} Durchsichtsbögen als Anhang${listen ? `, ${listen} Checklisten zum Abhaken (nur zur Unterstützung, keine Rücksendung)` : ''}`,
       '',
@@ -1188,6 +1222,12 @@ const Workflows = {
     const fuss = document.getElementById('betriebMailFuss'); if (fuss) fuss.innerHTML = this._betriebMailFussHtml();
     App.toast(`ZIP erzeugt${auswahl ? ` (nur ${auswahl})` : ''}: ${anBetriebe} Entwürfe an Betriebe${anAzubis ? `, ${anAzubis} eigene Entwürfe an Azubis` : ''}${pdfs ? `, ${pdfs} Durchsichtsbögen` : ''} – entpacken, .eml doppelklicken, in Outlook senden`, 'success', 10000);
     if (fehlend.length) App.toast(`Bogen nicht erzeugt für: ${fehlend.join(', ')} – diese Bögen einzeln über „Bögen (PDF)“ erzeugen und von Hand anhängen.`, 'warning', 15000);
+  },
+  // Freier Dateiname in der ZIP: zwei Azubis mit gleichem Namen überschrieben sich sonst
+  _zipName(zip, teile, ext) {
+    let name = App.safeFilename(teile, ext);
+    for (let i = 2; zip.file(name); i++) name = App.safeFilename([...teile, String(i)], ext);
+    return name;
   },
   // Durchsichtsbogen je Azubi als Anhang ({ name, bytes }) – null ohne Ergebnis
   // (abwesend, digital offen: es gibt noch nichts zu zeigen) oder wenn die
@@ -1249,7 +1289,7 @@ const Workflows = {
     const INK = [42, 38, 35], GELB = [255, 252, 0], WARM = [242, 240, 239], LINIE = [201, 197, 193], LEISE = [86, 82, 78];
     const GRUEN = [63, 107, 10];
     const LM = 15, RM = 195, B = RM - LM, UNTEN = 280;
-    const t = d.t, datum = t.ctx.datum, schule = (t.ctx.schule || '') + (t.ctx.schule_ort || '');
+    const t = d.t, datum = t.ctx.datum, ortText = this._ortText(t.ctx);
     // Reihenfolge und Zwischenüberschriften wie in der E-Mail (Option „Azubis“)
     const gruppen = this._gliedern(g.azubis, d.opts && d.opts.gliederung);
     const gegliedert = gruppen.length > 1;
@@ -1293,7 +1333,7 @@ const Workflows = {
       doc.text('Checkliste Berichtsheft', LM, y + 2);
       doc.setFont('helvetica', 'normal'); doc.setFontSize(10);
       y += 8;
-      doc.text(doc.splitTextToSize(`${g.name} · Durchsicht am ${datum}${schule ? ' an der ' + schule : ''}`, B), LM, y);
+      doc.text(doc.splitTextToSize(`${g.name} · Durchsicht am ${datum}${ortText}`, B), LM, y);
       y += 6;
       // Hinweis: nur Unterstützung, keine Rücksendung
       const zeilen = doc.splitTextToSize(this.CHECKLISTE_HINWEIS, B - 10);
@@ -1460,13 +1500,15 @@ const Workflows = {
     const name = this._signaturName(o);
     const nz = d.isDone ? this._nachzuholen(a) : [];
     const bem = d.isDone ? this._bemerkungFuerBetrieb(a.ke) : [];
-    const hatBogen = d.isDone && o.boegen !== false && a.ke && a.ke.ergebnis;
+    // anlagen = [] heißt: dieser Weg hat keinen Anhang (E-Mail-Link) – dann auch keinen versprechen
+    const hatBogen = d.isDone && o.boegen !== false && a.ke && a.ke.ergebnis && (!anlagen || anlagen.length > 0);
     const ctx = this._antwortCtx({ ...d.t.ctx,
       ...(name ? { ...App.absenderCtx(name), pruefer: name } : { pruefer: '', pruefer_email: '', rp_adresse: '' }),
       azubi_anrede: `Guten Tag ${[a.vorname, a.nachname].filter(Boolean).join(' ')},`,
       ergebnis: (a.ke && a.ke.ergebnis && (this._eLbl[a.ke.ergebnis] || a.ke.ergebnis)) || '',
       nachzuholen_block: nz.length ? this.MAIL_MARKE : '',
-      bemerkung_block: bem.length ? bem.map((z, i) => (i === 0 ? 'Bemerkung: ' : '           ') + z).join('\n') : '',
+      // „ohne Beanstandung“ hat keinen Platz für offene Hinweise (1.4, 1.6) – sie stehen vor der Bemerkung
+      bemerkung_block: (typ === 'azubi_ok' && nz.length ? this.MAIL_MARKE + '\n\n' : '') + (bem.length ? bem.map((z, i) => (i === 0 ? 'Bemerkung: ' : '           ') + z).join('\n') : ''),
       bogen_hinweis: hatBogen ? 'Den Durchsichtsbogen zu Ihrem Berichtsheft finden Sie im Anhang.' : '',
       betrieb_hinweis: this._azubiBetriebHinweis(g, d.isDone),
       ...this._nachholCtx(d.terminId, typ, [a], 'azubi') });
@@ -1484,7 +1526,7 @@ const Workflows = {
   // Einzeln über den E-Mail-Link (ohne Anhang – der Bogen hängt nur am ZIP-Entwurf)
   _openAzubiEmail(idx, ai) {
     const d = this._individualData; if (!d) return;
-    const m = this._azubiMailInhalt(idx, ai);
+    const m = this._azubiMailInhalt(idx, ai, []);
     if (!m) return App.toast('Keine E-Mail-Adresse', 'warning');
     const r = this.openMailto(m.to, m.betreff, m.body, '', '', { still: true }) || {};
     d.statusAzubi[idx + '_' + ai] = { zeit: new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }), zwischenablage: !!r.zwischenablage };
@@ -1506,11 +1548,16 @@ const Workflows = {
   // (Mängelmitteilung / Nachhol-Aufforderung nach der Kontrolle)
   _betriebVersandVermerken(m, zusatz) {
     const d = this._individualData; if (!d || !d.isDone) return;
-    if (m.typ !== 'betrieb_maengel' && m.typ !== 'nachholung' && m.typ !== 'digital_nachreichen') return;
+    if (!['betrieb_maengel', 'betrieb_ok', 'nachholung', 'digital_nachreichen'].includes(m.typ)) return;
     m.g.azubis.forEach(a => {
       if (!a.ke) return;
+      // Je Azubi, was für IHN in der E-Mail stand: auch in einer Mängelmitteilung
+      // oder Bestätigung steht für einen Abwesenden die Bitte um Nachholung
+      const nachhol = this._digitalOffen(a) ? 'digital_nachreichen' : this._nachholAzubi(a) ? 'nachholung' : '';
+      if (m.typ === 'betrieb_ok' && !nachhol) return;
+      const typ = nachhol || (m.typ === 'nachholung' || m.typ === 'digital_nachreichen' ? m.typ : 'wv_mahnung');
       App.query("SELECT id FROM wiedervorlagen WHERE kontrollergebnis_id=? AND status IN ('offen','ueberfaellig')", [a.ke.id])
-        .forEach(w => this.versandVermerken(w.id, 'email', m.typ === 'nachholung' || m.typ === 'digital_nachreichen' ? m.typ : 'wv_mahnung', zusatz));
+        .forEach(w => this.versandVermerken(w.id, 'email', typ, zusatz));
     });
   },
   _betriebMailListeHtml() {
@@ -1598,7 +1645,7 @@ const Workflows = {
       hinweis: this._betriebHinweis(d.isDone ? g.azubis : []),
       azubi_namen: g.azubis.map(a => this._nameLj(a, null, true)).join(' / '),
       ...this._nachholCtx(d.terminId, typ, g.azubis, 'betrieb') });
-    let { betreff, body: roh } = this._mailVorlage(typ, ctx);
+    let { betreff, body: roh } = this._okGemischt(typ, this._mailVorlage(typ, ctx), d.isDone ? g.azubis : []);
     // Ohne Signatur auch die Grußformel weg – Outlook hängt die eigene an
     if (!name) roh = roh.replace(/\s*Mit freundlichen Grüßen\s*$/i, '').replace(/\s+$/, '') + '\n';
     // Textfassung wie bisher (Block je Azubi), HTML-Fassung mit Tabellen –
@@ -1780,8 +1827,7 @@ const Workflows = {
   exportSeriendruckPDF(terminId, nurOhneEmail, nurKey, opts) {
     let modelle = (opts && opts.modelle) || this.briefModelle(terminId, { nurOhneEmail, nurKey });
     // Im Brief-Editor bearbeitete Briefe gehen bearbeitet mit (z. B. Gesamtpaket)
-    const entwuerfe = !(opts && opts.modelle) && typeof BriefEditor !== 'undefined' && BriefEditor._entwuerfe ? BriefEditor._entwuerfe[terminId] : null;
-    if (entwuerfe) modelle = modelle.map(m => entwuerfe[m.key] || m);
+    if (!(opts && opts.modelle) && typeof BriefEditor !== 'undefined' && BriefEditor.entwurf) modelle = modelle.map(m => BriefEditor.entwurf(terminId, m));
     if (!modelle || !modelle.length) { if (opts && opts.bytes) return null; return App.toast('Keine passenden Betriebe', 'warning'); }
     const bytes = this.briefPdfBytes(modelle);
     if (opts && opts.bytes) return bytes;
@@ -1831,13 +1877,13 @@ const Workflows = {
     // E-Mail (Mängel / Nachholung / ohne Beanstandung) – ein Brief nach der
     // Kontrolle kündigte sonst einen vergangenen Termin an
     const typ = isDone ? this._betriebVorlageTyp(g, true) : 'brief_betrieb';
-    const { betreff, body } = App.renderVorlage(typ, this._antwortCtx({ ...t.ctx, anrede: this._anredeWennAn(g.ap),
+    const { betreff, body } = this._okGemischt(typ, App.renderVorlage(typ, this._antwortCtx({ ...t.ctx, anrede: this._anredeWennAn(g.ap),
       azubi_liste: '  - ' + g.azubis.map(a => this._nameLj(a)).join('\n  - '),
       azubi_block: this._azubiBlock(g.azubis, isDone),
       hinweis: this._betriebHinweis(isDone ? g.azubis : []),
       azubi_namen: g.azubis.map(a => this._nameLj(a, null, true)).join(' / '),
       ...this._nachholCtx(t.termin && t.termin.id, typ, g.azubis, 'betrieb'),
-      rp_adresse: '', rp_name: '' }));
+      rp_adresse: '', rp_name: '' })), isDone ? g.azubis : []);
     // Helvetica in jsPDF kennt keine Pfeile/Häkchen – die Zeilen der Vorlage
     // (→ aus dem Mängel-Block) sonst als „!'“ gedruckt
     const pdfText = (s) => String(s || '').replace(/→/g, '–').replace(/✓|✔/g, 'OK').replace(/⚠/g, '!');
@@ -1871,7 +1917,7 @@ const Workflows = {
       { label: 'Geschäftszeichen:', wert: gz, gruppe: 2, zusatz: gz ? '(bei Antwort bitte angeben)' : '' },
       { label: 'Datum:', wert: absender.datum_heute, gruppe: 3 },
       { label: isDone ? 'Kontrolle am:' : 'Kontrolltermin:', wert: t.ctx.datum, gruppe: 4 },
-      { label: 'Berufsschule:', wert: t.ctx.schule, gruppe: 4 },
+      { label: t.ctx.ort_art === 'frei' ? 'Ort:' : 'Berufsschule:', wert: t.ctx.schule, gruppe: 4 },
     ].filter(z => z.wert);
     // Der Brief geht nur an den Betrieb – keine Kopie an die Azubis (Datenschutz)
     return {
@@ -1888,7 +1934,8 @@ const Workflows = {
       tabelle: inhalt.uebersicht.length ? { kopf: this.BRIEF_TABELLE_KOPF.slice(), zeilen: inhalt.uebersicht.map(z => z.slice()) } : null,
       gruss: iGruss >= 0 ? inhalt.zeilen[iGruss].trim() : '',
       unterschrift: nameZeilen.join('\n'),
-      anlagen: isDone ? App.briefEinstellung('anlagen').split('\n').map(z => z.trim()).filter(Boolean).join('\n') : '',
+      // nur, wenn es Bögen gibt – ein Betrieb mit lauter Abwesenden bekommt keine
+      anlagen: isDone && g.azubis.some(a => a.ke && a.ke.ergebnis) ? App.briefEinstellung('anlagen').split('\n').map(z => z.trim()).filter(Boolean).join('\n') : '',
       kopfFolge: `Regierungspräsidium Freiburg · ${App.briefEinstellung('abteilung').split(' – ')[0]} · ${inhalt.betreff}`,
       datenschutz: App.briefEinstellung('datenschutz'),
       fusszeile: App.briefEinstellung('fusszeile'),
@@ -2048,7 +2095,7 @@ const Workflows = {
   emailBetriebWV(wvId, opts) {
     const w = App.query(`SELECT w.*, s.nachname, s.vorname, s.ausbildungsstaette, s.betrieb_id,
       b.name as b_name, b.vorname as b_vorname, b.email as b_email, b.ansprechpartner as b_ap,
-      ke.geaendert_von as ke_pruefer, ke.pruefer as ke_pruefer2, kt.pruefer as kt_pruefer, kt.geplant_datum as kt_datum, kt.id as kt_id
+      ke.geaendert_von as ke_pruefer, ke.pruefer as ke_pruefer2, kt.pruefer as kt_pruefer, kt.geplant_datum as kt_datum, kt.id as kt_id, kt.typ as kt_typ
       FROM wiedervorlagen w JOIN schueler s ON w.schueler_id=s.id
       LEFT JOIN betriebe b ON s.betrieb_id=b.id
       LEFT JOIN kontrollergebnisse ke ON w.kontrollergebnis_id=ke.id
@@ -2058,9 +2105,10 @@ const Workflows = {
     // Prüfer DER DURCHSICHT – nicht "irgendein aktiver Prüfer"
     const prueferName = w.ke_pruefer2 || w.ke_pruefer || (w.kt_pruefer || '').split(',')[0].trim() || KontrolleHandler?.activePruefer || App.query('SELECT name FROM pruefer WHERE aktiv=1 LIMIT 1')[0]?.name || 'Ausbildungsberater';
     const maengel = App.query('SELECT * FROM kw_status WHERE schueler_id=? AND maengel_codes != "" ORDER BY ausbildungsjahr, kalenderwoche', [w.schueler_id]);
-    const maengelText = maengel.length
-      ? maengel.map(m => `  - AJ ${App.jahrNr(w.schueler_id, m.ausbildungsjahr, m.kalenderwoche)}, KW ${App.kwText(w.schueler_id, m.ausbildungsjahr, m.kalenderwoche)}: ${m.maengel_codes.split(',').map(c => KWNav.CODE_LABELS[c] || c).join(', ')}${m.fehltage ? ' (' + m.fehltage + ' Fehltage)' : ''}`).join('\n')
-      : '  (keine offenen Mängel)';
+    // Derselbe Wortlaut wie in den übrigen Schreiben (Wochen je Mangel, fehlende
+    // Pflichtteile, eigene Bemerkung). Vorher stand „(keine offenen Mängel)“ in
+    // der Mahnung, wenn nur ein Pflichtteil fehlte oder das Heft gar nicht vorlag.
+    const maengelText = this._wvMaengelText(w, maengel);
     const heute = todayStr();
     const ueberfaellig = w.status === 'ueberfaellig' || (w.status === 'offen' && w.frist_datum && w.frist_datum < heute);
     const fristNeu = App.wvFrist('erinnerung');
@@ -2072,16 +2120,18 @@ const Workflows = {
       frist: App.wvFristSatz(w), frist_alt: App.wvFristSatz(w), frist_neu: formatDate(fristNeu),
       azubi_block: '  - ' + this._nameLj({ ...w, id: w.schueler_id }), azubi_namen: this._nameLj({ ...w, id: w.schueler_id }, null, true),
       betrieb: w.b_name || w.ausbildungsstaette || '', anlass,
-      datum: formatDate(w.kt_datum || ''), schule: ktSchule ? ktSchule.name : '' });
+      datum: formatDate(w.kt_datum || ''), ...this._ortCtx(ktSchule, { typ: w.kt_typ }) });
     // Nachholungs-WV (am Kontrolltag abwesend) bekommt die Nachhol-Aufforderung,
     // keinen Mängel-Text; Beratungsgespräch (§ 76) die Einladung
     const typ = this._wvVorlageTyp(w, ueberfaellig);
+    if (typ === 'nachholung' && w.kt_id) Object.assign(ctx, this._nachholCtx(w.kt_id, typ, [], 'betrieb')); // Datum, Form und Ort der Nachholung
     // Bogen im Anhang des Entwurfs: die jüngste bewertete Durchsicht (aktueller
     // Stand) – bei Mängelmitteilung, Erinnerung und der Bestätigung nach dem Erledigen
     const bogenKe = this.WV_MIT_BOGEN.includes(typ) ? this._wvBogenKe(w) : null;
     const bogen = bogenKe && bogenKe.ergebnis ? { terminId: bogenKe.kontrolltermin_id, schuelerId: w.schueler_id } : null;
     const erledigt = typ === 'wv_erledigt';
     if (erledigt) Object.assign(ctx, this._wvErledigtCtx(w, bogenKe, !!bogen));
+    ctx.ohne_bogen = !bogen; // ohne bewertete Durchsicht verspricht das Schreiben keine Anlage
     const { betreff, body } = this._mailVorlage(typ, ctx);
     const to = App.betriebEmailText(w.betrieb_id || null, w.b_email || '');
     const istBeratung = typ === 'beratung_betrieb';
@@ -2111,6 +2161,18 @@ const Workflows = {
         <button class="btn btn-secondary" onclick="Workflows._wvMailOeffnen()" title="Öffnet eine neue E-Mail mit Empfänger, Betreff und Text – ohne Anhang">✉︎ In Outlook öffnen</button>
         <button class="btn btn-primary" id="wvEntwurfBtn" onclick="Workflows._wvEntwurfLaden()" title="Outlook-Entwurf (.eml)${bogen ? ' mit dem aktuellen Durchsichtsbogen als Anhang' : ''} – Datei doppelklicken, senden">⬇ Outlook-Entwurf${bogen ? ' mit Bogen' : ''}</button>`);
     this._wvMailCtx = { typ, ctx, wvId, bogen, betrieb: w.b_name || w.ausbildungsstaette || '', azubi: w.nachname };
+  },
+  // Offene Punkte zu einer Wiedervorlage als Zeilen für Mahnung und Erinnerung
+  _wvMaengelText(w, maengel) {
+    const eigen = w.kontrollergebnis_id ? App.query('SELECT * FROM kontrollergebnisse WHERE id=?', [w.kontrollergebnis_id])[0] : null;
+    const ke = this._wvBogenKe(w) || eigen;
+    const s = App.query('SELECT * FROM schueler WHERE id=?', [w.schueler_id])[0] || { id: w.schueler_id };
+    const zeilen = this._nachzuholen({ ...s, ke, maengel });
+    if (w.art === 'digital_nachreichen') zeilen.unshift('Das Berichtsheft ist noch nicht digital eingegangen.');
+    else if (eigen && !eigen.ergebnis) zeilen.unshift(`Das Berichtsheft wurde noch nicht vorgelegt${eigen.anwesend === 0 ? ' (am Kontrolltag nicht anwesend)' : ''}.`);
+    const bem = this._bemerkungFuerBetrieb(ke);
+    if (!zeilen.length && !bem.length) zeilen.push(`Nachweis zur Durchsicht${w.kt_datum ? ' vom ' + formatDate(w.kt_datum) : ''}${eigen && this._eLbl[eigen.ergebnis] ? ': ' + this._eLbl[eigen.ergebnis] : ''}`);
+    return zeilen.map(z => '  - ' + z).concat(bem.map((z, i) => (i ? '    ' : '  Bemerkung: ') + z)).join('\n');
   },
   // Vorlagen zur Wiedervorlage, deren Entwurf den Durchsichtsbogen mitnimmt
   WV_MIT_BOGEN: ['wv_mahnung', 'wv_erinnerung', 'wv_erledigt'],

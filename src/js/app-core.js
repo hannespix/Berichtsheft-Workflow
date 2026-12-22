@@ -8801,6 +8801,7 @@ const App = {
   // Teile mit _ verbunden (z.B. safeFilename(['Uebergabe','Amt 94','BS Freiburg','2026-09-15'],'xlsx'))
   safeFilename(teile, ext) {
     const tr = (s) => String(s ?? '').replace(/ä/g,'ae').replace(/ö/g,'oe').replace(/ü/g,'ue').replace(/Ä/g,'Ae').replace(/Ö/g,'Oe').replace(/Ü/g,'Ue').replace(/ß/g,'ss')
+      .replace(/[^\x00-\x7f]/g, c => /[łŁđĐıİ]/.test(c) ? this.PDF_ZEICHEN[c] : c.normalize('NFD').replace(/[\u0300-\u036f]/g, ''))
       .replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^_+|_+$/g, '');
     const name = (Array.isArray(teile) ? teile : [teile]).map(tr).filter(Boolean).join('_');
     return ext ? `${name}.${ext.replace(/^\./, '')}` : name;
@@ -12131,9 +12132,49 @@ klein: Informationen zum Schutz personenbezogener Daten finden Sie [auf unserer 
     const hatGruss = /^\s*(mit\s+)?(freundliche[nm]?|beste[nm]?|herzliche[nm]?|viele[nm]?|liebe[nm]?)\s+gr[üu]/i.test(sig);
     return k + (r ? '\n\n' + r : '') + '\n\n' + (hatGruss ? '' : 'Mit freundlichen Grüßen\n') + sig + '\n';
   },
+  // Ort im Satz: „an der {schule}{schule_ort}“ stimmt nur für eine Berufsschule.
+  // Bei einem frei eingetragenen Ort (Büro, Betrieb) und bei Einzelterminen ohne
+  // Ort stand sonst „an der Regierungspräsidium“ bzw. „an der ?“ im Schreiben.
+  // Gilt auch für angepasste Vorlagen (ctx.ort_art aus Workflows._ortCtx).
+  _ortImText(text, ctx) {
+    if (!ctx || !ctx.ort_art || ctx.ort_art === 'schule') return text;
+    const frei = ctx.ort_art === 'frei';
+    let t = String(text || '').replace(/ an der \{schule\}(\{schule_ort\})?/g, frei ? ' (Ort: {schule})' : '').replace(/ in der Berufsschule(?= )/g, '');
+    if (!frei) t = t.replace(/ – \{schule\}/g, '').replace(/ \{schule\}/g, '');
+    if (ctx.einsendung) t = t
+      .replace('Folgende Ihrer Auszubildenden waren an diesem Tag nicht anwesend, ihr Berichtsheft konnte daher nicht geprüft werden:', 'Von folgenden Ihrer Auszubildenden lag kein Berichtsheft vor:')
+      .replace('Sie waren an diesem Tag nicht anwesend, Ihr Berichtsheft konnte daher nicht geprüft werden.', 'Ihr Berichtsheft lag nicht vor und konnte daher nicht geprüft werden.');
+    return t;
+  },
+  // Zeichen, die die PDF-Schrift (Helvetica, WinAnsi) nicht kennt, durch den
+  // Grundbuchstaben ersetzen: „Kovačević“ stand sonst verstümmelt auf dem Bogen
+  PDF_ZEICHEN: { 'ł': 'l', 'Ł': 'L', 'đ': 'd', 'Đ': 'D', 'ı': 'i', 'İ': 'I', 'ħ': 'h', 'ŧ': 't', '→': '–', '←': '–', '✓': 'OK', '✔': 'OK', '✗': 'x', '✕': 'x', '⚠': '!', '≥': '>=', '≤': '<=', '−': '-', '‑': '-', '\u202f': ' ', '\u2009': ' ' },
+  pdfZeichen(s) {
+    if (Array.isArray(s)) return s.map(x => this.pdfZeichen(x));
+    if (typeof s !== 'string' || /^[\x00-\xff]*$/.test(s)) return s;
+    return s.normalize('NFC').replace(/[^\x00-\xff]/g, c => {
+      if ('€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ'.includes(c)) return c;
+      if (c in this.PDF_ZEICHEN) return this.PDF_ZEICHEN[c];
+      return c.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    });
+  },
+  // Einmal für alle PDFs: jsPDF ruft „preProcessText“ vor jeder Textausgabe
+  _pdfZeichenAnmelden() {
+    try {
+      const J = window.jspdf && window.jspdf.jsPDF;
+      if (!J || !J.API || J.API._bhkZeichen) return;
+      J.API.events.push(['preProcessText', p => { if (p && p.text) p.text = App.pdfZeichen(p.text); }]);
+      Object.defineProperty(J.API, '_bhkZeichen', { value: true, enumerable: false });
+    } catch(e) { console.warn('PDF-Zeichen:', e); }
+  },
   renderVorlage(typ, ctx) {
-    const v = this.getVorlage(typ);
-    if (!v) return { betreff: '', body: '' };
+    const v0 = this.getVorlage(typ);
+    if (!v0) return { betreff: '', body: '' };
+    // Adresse für digital nachgereichte Hefte: das Funktionspostfach – auch wenn
+    // die Signatur „Keine“ ist ({pruefer_email} ist dann leer: „per E-Mail an gesendet“)
+    const mail = t => String(t || '').replace(/per E-Mail an \{pruefer_email\}/g, 'per E-Mail an {antwort_email}');
+    if (ctx && !ctx.antwort_email) ctx = { ...ctx, antwort_email: (this.antwortEmail && this.antwortEmail()) || ctx.pruefer_email || ctx.rp_email || '' };
+    const v = { ...v0, betreff: this._ortImText(v0.betreff, ctx), body: this._ortImText(mail(v0.body), ctx) };
     // {digital_hinweis}: Text aus den Einstellungen; ist er leer, verschwindet der Absatz
     let body = v.body;
     if (/\{digital_hinweis\}/.test(body) && !(ctx && ctx.digital_hinweis != null)) {
