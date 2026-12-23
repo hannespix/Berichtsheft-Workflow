@@ -140,6 +140,7 @@ const Views = {
       termineOhnePruefer.length ? { n: termineOhnePruefer.length, text: `Termin${termineOhnePruefer.length > 1 ? 'e' : ''} ohne Prüfer`, farbe: 'var(--clr-amber)', view: 'planung' } : null,
       (() => { const wb = App.wiederholungsbetriebe().length; return wb ? { n: wb, text: `Wiederholungsbetrieb${wb > 1 ? 'e' : ''} (mehrere Azubis mit Mängeln in 24 Monaten) – Ampel in den Stammdaten`, farbe: 'var(--clr-red)', view: 'stammdaten', tab: 'betriebe' } : null; })(),
       (() => { const n = App.scalar(`SELECT COUNT(*) FROM schueler s WHERE s.aktiv=1 AND ${App._heftIdsSql('vermutet')}`) || 0; return n ? { n, text: `vermutlich Wiederholer – bestätigen, dass ${n > 1 ? 'sie' : 'er oder sie'} kein Berichtsheft mehr vorlegen ${n > 1 ? 'müssen' : 'muss'}`, farbe: 'var(--clr-blue)', aktion: 'Wiederholer.dialog()' } : null; })(),
+      (() => { let l = []; try { l = typeof DbTools !== 'undefined' ? DbTools.loeschfristHinweis() : []; } catch(e) {} return l.length ? { n: l.length, text: `${l.length > 1 ? 'Jahrgänge haben' : 'Jahrgang hat'} die Löschfrist erreicht: ${l.slice(0, 4).map(j => esc(j.bezeichnung)).join(', ')}${l.length > 4 ? ' …' : ''}`, farbe: 'var(--clr-blue)', aktion: 'DbTools.loeschfristDialog()' } : null; })(),
     ].filter(Boolean);
 
     // ── Jahresablauf: Wo stehen wir? / Schnellstart ──
@@ -1642,6 +1643,18 @@ const Views = {
         </div>
       </div>
 `,
+      loeschfrist: typeof DbTools === 'undefined' ? '' : `      <!-- Löschfristen (nur Erinnerung) -->
+      <div class="card" style="margin-top:16px">
+        <div class="card-header">⌫ Löschfristen</div>
+        <div style="font-size:12px;color:var(--clr-text-light);margin-bottom:8px;line-height:1.6">Das Tool erinnert auf der Startseite an Jahrgänge, deren Frist abgelaufen ist. Es löscht nie von selbst. Die Frist beginnt mit Ablauf des Kalenderjahres, in dem zuletzt ein Vertrag des Jahrgangs endete oder eine Durchsicht war. <strong>${DbTools.LOESCHFRIST_STANDARD} Jahre sind ein Vorschlag des Programms</strong> – bitte die Frist Ihrer Aktenordnung eintragen.</div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px">
+          <label for="setLoeschfrist">Erinnern nach</label>
+          <input type="number" id="setLoeschfrist" class="form-control" min="0" max="30" step="1" value="${DbTools.loeschfristJahre()}" style="width:80px;padding:4px 6px" onchange="const n=DbTools.loeschfristSetzen(this.value);this.value=n;App.toast(n?'Löschfrist: '+n+(n===1?' Jahr':' Jahre'):'Erinnerung ausgeschaltet','success')">
+          <span>Jahren (0 = nicht erinnern)</span>
+          <button class="btn btn-sm btn-secondary" onclick="DbTools.loeschfristDialog()">Jetzt prüfen</button>
+        </div>
+      </div>
+`,
       uba: `      <!-- ÜBA-Sollzahlen je Fachrichtung -->
       <div class="card" style="margin-top:16px">
         <div class="card-header">▣ ÜBA-Bescheinigungen: Sollzahl je Fachrichtung (Pflichtteil 1.5)</div>
@@ -1932,7 +1945,7 @@ const Views = {
       ${this._einstTabsHtml(tab)}
       <div id="einstTab_persoenlich" class="einst-tab" style="${tab === 'persoenlich' ? '' : 'display:none'}">${t.darstellung}${t.menue}</div>
       <div id="einstTab_kontakt" class="einst-tab" style="${tab === 'kontakt' ? '' : 'display:none'}">${t.kontakt}${t.briefkopf}${t.aemter}${t.vorlagen}${t.word}</div>
-      <div id="einstTab_regeln" class="einst-tab" style="${tab === 'regeln' ? '' : 'display:none'}">${t.zulassung}${t.uba}${t.fristen}${t.kampagnen}${t.lfk}${t.feiertage}${t.ferien}${t.textbausteine}</div>
+      <div id="einstTab_regeln" class="einst-tab" style="${tab === 'regeln' ? '' : 'display:none'}">${t.zulassung}${t.uba}${t.fristen}${t.kampagnen}${t.lfk}${t.feiertage}${t.ferien}${t.textbausteine}${t.loeschfrist}</div>
     </div>`;
     setTimeout(() => { this.renderTextbausteine(); this._vorlageLaden(); }, 0);
   },
@@ -3148,7 +3161,7 @@ const Views = {
                 <span><strong>Datenkategorien:</strong></span><span>Stammdaten, Kontaktdaten, Ausbildungs- und Prüfungsdaten, Kontrollergebnisse (s.o.)</span>
                 <span><strong>Empfänger:</strong></span><span>Keine Übermittlung an Dritte. Interne Nutzung durch die Ausbildungsberater des Ref. 31</span>
                 <span><strong>Drittlandtransfer:</strong></span><span>Keiner. Ausschließlich lokale Verarbeitung auf Dienstrechnern/Netzlaufwerk</span>
-                <span><strong>Löschfristen:</strong></span><span>Nach Maßgabe der Aktenordnung des RP Freiburg</span>
+                <span><strong>Löschfristen:</strong></span><span>Nach Maßgabe der Aktenordnung des RP Freiburg; Erinnerung auf der Startseite (Einstellungen → Regeln → Löschfristen)</span>
                 <span><strong>TOM:</strong></span><span>Zugriffskontrolle über NTFS-Berechtigungen, Browser-Sandbox, verschlüsseltes Netzlaufwerk (Behördennetz), keine externe Datenübermittlung</span>
               </div>
             </div>
