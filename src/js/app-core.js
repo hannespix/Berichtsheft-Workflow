@@ -8767,7 +8767,7 @@ const App = {
       const zulAm = zul.get(s.id) || '';
       let art = '', grund = '';
       if (erfolge.includes('bestanden')) { /* fertig – der Status regelt das */ }
-      else if (erfolge.includes('nicht_bestanden')) { art = 'pruefung'; grund = 'Abschlussprüfung nicht bestanden – war also zugelassen'; }
+      else if (erfolge.includes('nicht_bestanden')) { art = 'pruefung'; grund = 'Prüfungserfolg „nicht bestanden“ – war bereits zugelassen'; }
       else if ((zulAm && (ueber || ref >= this._isoPlusMonate(zulAm, this.HEFT_ZULASSUNG_MONATE))) || (ueber && (s.ap_zugelassen || s.status === 'ap_zugelassen'))) {
         art = 'zulassung'; grund = zulAm ? `Berichtsheft bei der Durchsicht am ${formatDate(zulAm)} zugelassen, seither länger in Ausbildung` : 'Zur Abschlussprüfung zugelassen, seither länger in Ausbildung';
       } else if (s.aktiv && soll && s.ausbildungsende && s.ausbildungsende >= this._isoPlusMonate(soll, this.HEFT_UEBER_MONATE)
@@ -8841,6 +8841,27 @@ const App = {
     const direkt = new Set(this.query('SELECT schueler_id FROM kontrolltermin_schueler WHERE kontrolltermin_id=?', [terminId]).map(r => r.schueler_id));
     const w = alle.filter(s => ohneEingabe.has(s.id));
     return { weg: w.filter(s => !direkt.has(s.id)), drin: w.filter(s => direkt.has(s.id)) };
+  },
+
+  // Offene Wiedervorlagen zum Berichtsheft von Azubis, die keins mehr vorlegen
+  // (nicht das Beratungsgespräch § 76): [{ id, schueler_id, …, grund }]
+  wiederholerWv() {
+    const wvs = this.query(`SELECT w.*, s.nachname, s.vorname, s.ausbildungsstaette FROM wiedervorlagen w JOIN schueler s ON s.id=w.schueler_id
+      WHERE w.status IN ('offen','ueberfaellig') AND COALESCE(w.art,'')!='beratung_betrieb' ORDER BY s.nachname, s.vorname, w.frist_datum`);
+    if (!wvs.length) return [];
+    const stand = this.heftStand(this.query("SELECT * FROM schueler WHERE id IN (SELECT schueler_id FROM wiedervorlagen WHERE status IN ('offen','ueberfaellig'))"));
+    return wvs.filter(w => (stand.get(w.schueler_id) || {}).frei).map(w => ({ ...w, grund: stand.get(w.schueler_id).grund }));
+  },
+  // Geplante Termine, in denen Wiederholer noch einzeln zugeordnet sind:
+  // [{ terminId, datum, ort, schueler: [{ id, nachname, vorname, grund }] }]
+  wiederholerTermine() {
+    return this.query(`SELECT id, geplant_datum FROM kontrolltermine kt WHERE status='geplant' AND COALESCE(archiviert_am,'')=''
+        AND EXISTS (SELECT 1 FROM kontrolltermin_schueler ks WHERE ks.kontrolltermin_id=kt.id) ORDER BY geplant_datum`).map(t => {
+      const drin = this.terminWiederholer(t.id).drin;
+      if (!drin.length) return null;
+      const st = this.heftStand(drin, t.geplant_datum), ort = this.getTerminSchule(t.id);
+      return { terminId: t.id, datum: t.geplant_datum, ort: ort ? ort.name : '', schueler: drin.map(s => ({ ...s, grund: st.get(s.id).grund })) };
+    }).filter(Boolean);
   },
 
   // Azubi eines fremden Zuständigkeitsbereichs? Wird bei uns mitkontrolliert,

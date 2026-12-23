@@ -140,6 +140,8 @@ const Views = {
       termineOhnePruefer.length ? { n: termineOhnePruefer.length, text: `Termin${termineOhnePruefer.length > 1 ? 'e' : ''} ohne Prüfer`, farbe: 'var(--clr-amber)', view: 'planung' } : null,
       (() => { const wb = App.wiederholungsbetriebe().length; return wb ? { n: wb, text: `Wiederholungsbetrieb${wb > 1 ? 'e' : ''} (mehrere Azubis mit Mängeln in 24 Monaten) – Ampel in den Stammdaten`, farbe: 'var(--clr-red)', view: 'stammdaten', tab: 'betriebe' } : null; })(),
       (() => { const n = App.scalar(`SELECT COUNT(*) FROM schueler s WHERE s.aktiv=1 AND ${App._heftIdsSql('vermutet')}`) || 0; return n ? { n, text: `vermutlich Wiederholer – bestätigen, dass ${n > 1 ? 'sie' : 'er oder sie'} kein Berichtsheft mehr vorlegen ${n > 1 ? 'müssen' : 'muss'}`, farbe: 'var(--clr-blue)', aktion: 'Wiederholer.dialog()' } : null; })(),
+      (() => { let t = 0, w = 0; try { t = App.wiederholerTermine().reduce((n, x) => n + x.schueler.length, 0); w = App.wiederholerWv().length; } catch(e) {}
+        return t + w ? { n: t + w, text: `Wiederholer noch erfasst (kein Berichtsheft mehr nötig): ${[t ? `${t} in geplanten Terminen` : '', w ? `${w} offene Wiedervorlage${w > 1 ? 'n' : ''}` : ''].filter(Boolean).join(', ')}`, farbe: 'var(--clr-amber)', aktion: 'Wiederholer.bereinigenDialog()' } : null; })(),
       (() => { let l = []; try { l = typeof DbTools !== 'undefined' ? DbTools.loeschfristHinweis() : []; } catch(e) {} return l.length ? { n: l.length, text: `${l.length > 1 ? 'Jahrgänge haben' : 'Jahrgang hat'} die Löschfrist erreicht: ${l.slice(0, 4).map(j => esc(j.bezeichnung)).join(', ')}${l.length > 4 ? ' …' : ''}`, farbe: 'var(--clr-blue)', aktion: 'DbTools.loeschfristDialog()' } : null; })(),
     ].filter(Boolean);
 
@@ -1102,13 +1104,14 @@ const Views = {
             const frStr = [...new Set(klassen.map(k => k.fachrichtung).filter(Boolean))].join(', ') || '–';
             const jgStr = [...new Set(klassen.map(k => k.jg_bez).filter(Boolean))].join(', ') || '–';
             const schuelerCount = App.getTerminSchuelerCount(t.id);
+            const wh = t.status === 'geplant' && !t.archiviert_am ? App.terminWiederholer(t.id) : { weg: [], drin: [] };
             return `<tr data-id="${t.id}" data-status="${t.status}" data-alt="${App.terminAktuell(t) === 'alt' ? 1 : 0}" data-archiv="${t.archiviert_am ? 1 : 0}" data-nachbereitet="${t.nachbereitet_am ? 1 : 0}">
             <td class="sl-td"><input type="checkbox" class="chk-termin" value="${t.id}" aria-label="Termin ${formatDate(t.geplant_datum)} für eine gemeinsame Auswertung wählen" ${Sammel.hat(t.id) ? 'checked' : ''} onchange="Sammel.toggle(${t.id}, this.checked)"></td>
             <td data-sort="${t.geplant_datum}"><strong>${formatDate(t.geplant_datum)}</strong> <span style="font-size:12px;color:var(--clr-sage)">KW${getKW(t.geplant_datum)}</span>${t.typ==='einsendung'?' <span style="font-size:12px;padding:1px 5px;background:var(--clr-blue-light);color:var(--clr-blue);border-radius:8px">✉︎</span>':''}${t.bemerkung ? `<div style="font-size:12px;color:var(--clr-text-light);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(t.bemerkung)}">${esc(t.bemerkung)}</div>` : ''}</td>
             <td>${esc(schule)}${ort ? `<div style="font-size:12px;color:var(--clr-text-light)">${esc(ort)}</div>` : ''}</td>
             <td>${esc(klassenStr)}${frStr !== '–' ? `<div style="font-size:12px;color:var(--clr-text-light)">${esc(frStr)}</div>` : ''}</td>
             <td data-sort="${esc(jgStr)}"><span class="badge-status badge-planned">${esc(jgStr)}</span></td>
-            <td data-sort="${schuelerCount}">${schuelerCount}</td>
+            <td data-sort="${schuelerCount}">${schuelerCount}${wh.drin.length ? `<div><a href="#" class="wh-marke wh-marke--warn" onclick="Wiederholer.bereinigenDialog();return false" title="${esc(wh.drin.map(s => s.nachname + ', ' + s.vorname).join(' · '))} – Berichtsheft nicht mehr nötig, aber einzeln zugeordnet">⚠ ${wh.drin.length} Wiederholer</a></div>` : ''}${wh.weg.length ? `<div class="wh-leise" style="margin:0" title="${esc(wh.weg.map(s => s.nachname + ', ' + s.vorname).join(' · '))} – Berichtsheft nicht mehr nötig">${wh.weg.length} Wiederholer nicht eingeladen</div>` : ''}</td>
             <td>${esc(t.pruefer)}</td>
             <td data-sort="${t.status}">${statusBadge(t.status)}${t.archiviert_am ? ` <span class="badge-status badge-archiv" title="Archiviert am ${formatDate(t.archiviert_am)} – steht nur noch unter „Archiv“">Archiviert</span>` : ''}${(() => { const k = App.terminKette(t); return k.label ? `<div style="font-size:12px;color:${k.farbe};white-space:nowrap">${esc(k.label)}${k.schritt === 'angefragt' ? ` <a href="#" onclick="PlanungHandler.terminBestaetigen(${t.id});return false" style="color:var(--clr-forest)" title="Zusage der Schule vermerken">✓ bestätigt?</a>` : ''}${k.schritt === 'bestaetigt' || k.schritt === 'angefragt' ? ` <a href="#" onclick="PlanungHandler.terminAnfrageZuruecksetzen(${t.id});return false" style="color:var(--clr-text-light)" title="Anfrage-Vermerk zurücksetzen">↺</a>` : ''}</div>` : ''; })()}</td>
             <td style="white-space:nowrap">
@@ -1333,6 +1336,9 @@ const Views = {
 
     // Gruppen und Reihenfolge je Person (WiedervorlagenHandler.ordnung); Suchtext je Zeile
     const ordnung = WiedervorlagenHandler.ordnung();
+    // Wiederholer legen kein Heft mehr vor: ihre offenen Wiedervorlagen kennzeichnen
+    const whWv = new Map(App.wiederholerWv().map(w => [w.id, w.grund]));
+    const whHier = wvs.filter(w => whWv.has(w.id)).length;
     const gruppen = WiedervorlagenHandler._gruppen(wvs, ordnung);
     WiedervorlagenHandler._suchHeu = {};
     wvs.forEach(w => { WiedervorlagenHandler._suchHeu[w.id] = WiedervorlagenHandler._suchHeuVon(w); });
@@ -1351,6 +1357,7 @@ const Views = {
             <option value="ueberfaellig">Nur überfällige</option>
             <option value="offen">Nur offene (Frist läuft)</option>
             <option value="ohne_versand">Unerledigt ohne Anschreiben</option>
+            <option value="wiederholer">Unerledigt von Wiederholern</option>
             <option value="erledigt">Nur erledigte</option>
             <option value="all">Alle anzeigen</option>
           </select>
@@ -1363,15 +1370,18 @@ const Views = {
           </button>
         </div>
       </div>
+      ${whHier ? `<div class="wh-hinweis" id="wvWiederholer"><span><strong>${whHier} offene Wiedervorlage${whHier > 1 ? 'n' : ''} von Wiederholern</strong> – schon einmal zugelassen, Berichtsheft nicht mehr nötig.</span>
+        <button class="btn btn-sm btn-secondary" onclick="const f=document.getElementById('wvFilter');f.value='wiederholer';WiedervorlagenHandler.filter('wiederholer', true)">Anzeigen</button>
+        <button class="btn btn-sm btn-primary" onclick="Wiederholer.bereinigenDialog()">Erledigen …</button></div>` : ''}
       <div class="card">
         ${wvs.length ? WiedervorlagenHandler._leisteHtml(ordnung) : ''}
         ${wvs.length ? `<table class="data-table wv-tabelle" data-export="wiedervorlagen" data-sort-eigen="1"><thead><tr>
           <th style="width:30px"><input type="checkbox" id="chkAllWV" onchange="BulkWV.toggleAll(this.checked)" aria-label="Alle angezeigten Wiedervorlagen auswählen" title="Alle angezeigten auswählen"></th>
           <th>${WiedervorlagenHandler._sortKopf('name', 'Azubi', ordnung)}</th><th>${WiedervorlagenHandler._sortKopf('betrieb', 'Betrieb', ordnung)}</th><th>${WiedervorlagenHandler._sortKopf('art', 'Art', ordnung)}</th><th>${WiedervorlagenHandler._sortKopf('frist', 'Frist', ordnung)}</th><th>${WiedervorlagenHandler._sortKopf('status', 'Status', ordnung)}</th><th>Aktionen</th>
         </tr></thead><tbody id="wvTableBody">
-          ${gruppen.map(g => (g.label == null ? '' : WiedervorlagenHandler._gruppenKopf(g)) + g.zeilen.map(w => `<tr data-id="${w.id}" data-status="${w.status}" data-versand="${w.versand_datum ? 1 : 0}" data-gruppe="${esc(g.key)}">
+          ${gruppen.map(g => (g.label == null ? '' : WiedervorlagenHandler._gruppenKopf(g)) + g.zeilen.map(w => `<tr data-id="${w.id}" data-status="${w.status}" data-versand="${w.versand_datum ? 1 : 0}" data-wh="${whWv.has(w.id) ? 1 : 0}" data-gruppe="${esc(g.key)}">
             <td><input type="checkbox" class="chk-wv" value="${w.id}" onclick="BulkWV.klick(event, this)" onchange="BulkWV.updateBar()" aria-label="Wiedervorlage von ${esc(w.nachname)}, ${esc(w.vorname)} auswählen"></td>
-            <td><strong><span class="wv-sn" data-roh="${esc(w.nachname)}">${esc(w.nachname)}</span></strong>, <span class="wv-sv" data-roh="${esc(w.vorname)}">${esc(w.vorname)}</span>${WiedervorlagenHandler._klasseVon(w) ? `<div class="wv-klasse">Klasse <span class="wv-sk" data-roh="${esc(WiedervorlagenHandler._klasseVon(w))}">${esc(WiedervorlagenHandler._klasseVon(w))}</span></div>` : ''}</td>
+            <td><strong><span class="wv-sn" data-roh="${esc(w.nachname)}">${esc(w.nachname)}</span></strong>, <span class="wv-sv" data-roh="${esc(w.vorname)}">${esc(w.vorname)}</span>${whWv.has(w.id) ? ' ' + Wiederholer.marke(whWv.get(w.id)) : ''}${WiedervorlagenHandler._klasseVon(w) ? `<div class="wv-klasse">Klasse <span class="wv-sk" data-roh="${esc(WiedervorlagenHandler._klasseVon(w))}">${esc(WiedervorlagenHandler._klasseVon(w))}</span></div>` : ''}</td>
             <td><span class="wv-sb" data-roh="${esc(w.ausbildungsstaette)}">${esc(w.ausbildungsstaette)}</span></td>
             <td data-sort="${w.art}"><small>${wvArtLabel(w.art)}</small></td>
             <td data-sort="${w.frist_datum || '9999'}">${w.frist_datum ? esc(App.wvFristText(w, true)) : `<span title="${App.wvFristArt(w) === 'naechste' ? 'Nachholung bei der nächsten Durchsicht – ohne festes Datum' : 'Kein Termin eingetragen – die Wiedervorlage bleibt offen, wird aber nicht überfällig'}">${App.wvFristText(w)}</span>`}${w.versand_datum ? `<div style="font-size:12px;color:var(--clr-text-light)" title="Versandnachweis">✉︎ ${formatDate(w.versand_datum)}${(w.mahnstufe || 0) > 1 ? ` · ${w.mahnstufe}. Anschreiben` : ''}</div>` : (w.status !== 'erledigt' ? '<div style="font-size:12px;color:var(--clr-amber)" title="Noch kein Anschreiben vermerkt">ohne Versand</div>' : '')}</td>
@@ -3174,7 +3184,7 @@ const Views = {
             <p style="margin-top:8px"><strong>Unten steht „Diese Programmdatei ist veraltet“ – was tun?</strong><br>
             Auf „Neu laden“ klicken; offene Eingaben werden vorher gesichert. Kommt der Hinweis danach wieder, ist eine alte Kopie geöffnet: das Programm aus dem gemeinsamen Arbeitsordner starten. Welche Stände im Einsatz sind, steht unter Wartung → Verbindung.</p>
             <p style="margin-top:8px"><strong>Muss jemand, der die Abschlussprüfung wiederholt, sein Berichtsheft noch vorlegen?</strong><br>
-            Nein. Wer schon zugelassen war, fällt automatisch aus geplanten Terminen, Kampagnen, Ankündigungen und Sammel-Erinnerungen heraus. Das Tool erkennt das am Prüfungserfolg „nicht bestanden“ aus IBYKUS oder an einer früheren Zulassung im Tool. Läuft ein Vertrag nur länger als üblich, fragt es nach (Startseite „vermutlich Wiederholer“ oder Stammdaten → Azubis → Liste → „Wiederholer prüfen“), weil auch eine nicht erfasste Teilzeit oder eine Verlängerung ohne frühere Zulassung dahinterstecken kann. Von Hand festlegen: Azubi-Seite → „Berichtsheft“.</p>
+            Nein. Wer schon zugelassen war, fällt automatisch aus geplanten Terminen, Kampagnen, Ankündigungen und Sammel-Erinnerungen heraus. Wer einem geplanten Termin <em>einzeln</em> zugeordnet ist oder noch eine offene Wiedervorlage hat, bleibt zunächst stehen und trägt die Marke „Wiederholer“ (Termine-Liste, Durchsicht, Wiedervorlagen); die Startseite nennt die Zahl, ein Klick nimmt alle auf einmal heraus und vermerkt die Wiedervorlagen als erledigt. Das Beratungsgespräch (§ 76) bleibt offen. Das Tool erkennt das am Prüfungserfolg „nicht bestanden“ aus IBYKUS oder an einer früheren Zulassung im Tool. Läuft ein Vertrag nur länger als üblich, fragt es nach (Startseite „vermutlich Wiederholer“ oder Stammdaten → Azubis → Liste → „Wiederholer prüfen“), weil auch eine nicht erfasste Teilzeit oder eine Verlängerung ohne frühere Zulassung dahinterstecken kann. Von Hand festlegen: Azubi-Seite → „Berichtsheft“.</p>
             <p style="margin-top:8px"><strong>Ein Azubi hat sein Berichtsheft nicht dabei und will es als PDF schicken – wie halte ich das fest?</strong><br>
             In der Übersicht der Durchsicht in der Spalte „Heft · Notiz“ „wird digital nachgereicht“ wählen und bei Bedarf eine Notiz eintragen. Beim Abschließen des Termins entsteht daraus eine Wiedervorlage mit Frist; kommt die PDF, die Durchsicht des Azubis öffnen und das Ergebnis eintragen. Einzelheiten: Hilfe → Durchsicht → „Berichtsheft digital vorgelegt oder nachgereicht“.</p>
             <p style="margin-top:8px"><strong>Ein Betrieb hat mehrere E-Mail-Adressen (Büro und Ausbilder) – wie bekommen alle die Schreiben?</strong><br>

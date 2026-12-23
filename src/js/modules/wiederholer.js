@@ -62,14 +62,68 @@ const Wiederholer = {
     if (wert === 'frei' && wvErledigen) {
       ids.forEach(sid => {
         App.query("SELECT id FROM wiedervorlagen WHERE schueler_id=? AND status IN ('offen','ueberfaellig') AND COALESCE(art,'')!='beratung_betrieb'", [sid]).forEach(w => {
-          App.run("UPDATE wiedervorlagen SET status='erledigt', erledigt_datum=?, erledigt_bemerkung=?, geaendert_am=datetime('now','localtime') WHERE id=?",
-            [App._heuteIso(), 'Wiederholer – bereits zur Abschlussprüfung zugelassen, Berichtsheft nicht mehr nötig', w.id]);
+          this._wvErledigen(w.id);
           wv++;
         });
       });
     }
     return { n, wv };
   },
+  // ── Bereinigen: Wiederholer, die noch in geplanten Terminen oder offenen
+  //    Wiedervorlagen stehen (z.B. weil IBYKUS „nicht bestanden“ erst jetzt meldet) ──
+  bereinigenStand() { return { termine: App.wiederholerTermine(), wvs: App.wiederholerWv() }; },
+  bereinigenDialog() {
+    const b = this.bereinigenStand();
+    const plaetze = b.termine.flatMap(t => t.schueler.map(s => ({ t, s })));
+    const name = (id, n, v) => `<a href="#" onclick="App.closeModal();AzubiSeite.oeffnen(${id});return false"><strong>${esc(n)}</strong>, ${esc(v)}</a>`;
+    const kopf = (id, spalten) => `<div class="wh-tabelle"><table class="data-table" id="${id}" data-kein-export><thead><tr>
+      <th><input type="checkbox" checked aria-label="Alle dieser Liste auswählen" onchange="document.querySelectorAll('#${id} tbody input').forEach(c=>{c.checked=this.checked})"></th>${spalten.map(s => `<th>${s}</th>`).join('')}</tr></thead><tbody>`;
+    App.openModal('Wiederholer in Terminen und Wiedervorlagen', `
+      <p style="font-size:13px;margin-bottom:10px">Diese Azubis waren schon zur Abschlussprüfung zugelassen und legen kein Berichtsheft mehr vor. Wer trotzdem vorlegen soll: Haken entfernen.</p>
+      <h4>Einzeln zugeordnet in geplanten Terminen (${plaetze.length})</h4>
+      ${plaetze.length ? kopf('whTermine', ['Azubi', 'Termin', 'Warum']) + plaetze.map(({ t, s }) => `<tr>
+        <td><input type="checkbox" class="chk-wh-t" value="${t.terminId}_${s.id}" checked aria-label="${esc(s.nachname)}, ${esc(s.vorname)} aus dem Termin nehmen"></td>
+        <td>${name(s.id, s.nachname, s.vorname)}</td><td>${esc(formatDate(t.datum))}${t.ort ? `<div class="wh-leise">${esc(t.ort)}</div>` : ''}</td><td>${esc(s.grund)}</td></tr>`).join('') + '</tbody></table></div>' : '<p class="wh-leise">Niemand. Wer nur über seine Klasse dazugehört, wird ohnehin nicht eingeladen.</p>'}
+      <h4 style="margin-top:14px">Offene Wiedervorlagen zum Berichtsheft (${b.wvs.length})</h4>
+      ${b.wvs.length ? kopf('whWvs', ['Azubi', 'Art', 'Frist', 'Warum']) + b.wvs.map(w => `<tr>
+        <td><input type="checkbox" class="chk-wh-w" value="${w.id}" checked aria-label="Wiedervorlage von ${esc(w.nachname)}, ${esc(w.vorname)} erledigen"></td>
+        <td>${name(w.schueler_id, w.nachname, w.vorname)}<div class="wh-leise">${esc(w.ausbildungsstaette || '')}</div></td><td>${esc(wvArtLabel(w.art))}</td><td>${esc(App.wvFristText(w, true))}</td><td>${esc(w.grund)}</td></tr>`).join('') + '</tbody></table></div>' : '<p class="wh-leise">Keine.</p>'}
+    `, `<button class="btn btn-secondary" onclick="App.closeModal()">Schließen</button>
+        ${plaetze.length || b.wvs.length ? `<button class="btn btn-primary" onclick="Wiederholer.bereinigenAusDialog()">✓ ${[plaetze.length ? 'Aus Terminen nehmen' : '', b.wvs.length ? 'Wiedervorlagen erledigen' : ''].filter(Boolean).join(', ')}</button>` : ''}`);
+    if (typeof _makeModalWide === 'function') _makeModalWide();
+  },
+  bereinigenAusDialog() {
+    const an = (k) => [...document.querySelectorAll(k)].filter(c => c.checked).map(c => c.value);
+    const t = an('.chk-wh-t').map(v => v.split('_').map(Number)), w = an('.chk-wh-w').map(Number);
+    if (!t.length && !w.length) return App.toast('Nichts ausgewählt', 'warning');
+    const r = this.bereinigen(t, w);
+    App.closeModal();
+    App.toast([r.termine ? `${r.termine} aus geplanten Terminen genommen` : '', r.wv ? `${r.wv} Wiedervorlage${r.wv === 1 ? '' : 'n'} erledigt` : ''].filter(Boolean).join(' · ') || 'Nichts zu ändern', 'success');
+    try { App.updateBadges(); } catch(e) {}
+    try { App.renderCurrentView(); } catch(e) {}
+  },
+  // paare: [[terminId, schuelerId]]; geprüft wird noch einmal am aktuellen Stand
+  // (ein Kollege kann inzwischen etwas eingetragen haben)
+  bereinigen(paare, wvIds) {
+    let termine = 0;
+    paare.forEach(([tid, sid]) => {
+      if (!App.terminWiederholer(tid).drin.some(s => s.id === sid)) return;
+      App.deleteKontrollergebnisKaskade(tid, sid);
+      App.invalidateTerminCache();
+      termine++;
+    });
+    const offen = new Set(App.wiederholerWv().map(w => w.id));
+    const wv = wvIds.filter(id => offen.has(id));
+    wv.forEach(id => this._wvErledigen(id));
+    return { termine, wv: wv.length };
+  },
+  _wvErledigen(id) {
+    App.run("UPDATE wiedervorlagen SET status='erledigt', erledigt_datum=?, erledigt_bemerkung=?, geaendert_am=datetime('now','localtime') WHERE id=?",
+      [App._heuteIso(), 'Wiederholer – bereits zur Abschlussprüfung zugelassen, Berichtsheft nicht mehr nötig', id]);
+  },
+  // Marke mit Grund für Listen
+  marke(grund) { return `<span class="wh-marke" title="${esc(grund)} – Berichtsheft nicht mehr nötig">Wiederholer</span>`; },
+
   // Einzeln zugeordnete Wiederholer aus einem geplanten Termin nehmen
   ausTerminNehmen(terminId) {
     const r = App.terminWiederholer(terminId);

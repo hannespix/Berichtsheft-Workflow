@@ -1989,6 +1989,9 @@ body.dark-mode .hp-code.an { color: #1F1D1B; }
 /* Wiederholer: Berichtsheft nicht mehr nötig */
 .wh-marke { font-size: 12px; padding: 1px 5px; border-radius: 8px; background: var(--clr-warm); color: var(--clr-text); border: 1px solid var(--clr-sand); }
 .wh-marke--frage { border-style: dashed; }
+.wh-marke--warn { background: var(--clr-amber-light); border-color: var(--clr-amber); cursor: pointer; font-family: inherit; white-space: nowrap; }
+.wh-hinweis { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; padding: 10px 14px; background: var(--clr-amber-light); border-left: 4px solid var(--clr-amber); border-radius: var(--radius); font-size: 13px; }
+.wh-hinweis > span { flex: 1 1 280px; }
 .badge-wiederholer { background: var(--clr-warm); color: var(--clr-text); border: 1px solid var(--clr-sand); }
 .wh-leise { font-size: 12px; color: var(--clr-text-light); margin: 2px 0 6px; }
 .wh-tabelle { max-height: 34vh; overflow: auto; font-size: 13px; }
