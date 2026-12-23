@@ -1993,3 +1993,7 @@ body.dark-mode .hp-code.an { color: #1F1D1B; }
 .wh-leise { font-size: 12px; color: var(--clr-text-light); margin: 2px 0 6px; }
 .wh-tabelle { max-height: 34vh; overflow: auto; font-size: 13px; }
 .az-heftpflicht { width: auto; max-width: 100%; font-size: 13px; padding: 4px 8px; }
+
+/* Hinweis: veraltete Programmdatei */
+.programm-banner { position: fixed; left: 50%; transform: translateX(-50%); bottom: 16px; z-index: 9998; max-width: min(820px, 92vw); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 14px; border-radius: var(--radius); background: var(--clr-gelb); color: var(--clr-text); border: 2px solid var(--clr-text); font-size: 13px; }
+.programm-banner span { flex: 1 1 320px; }

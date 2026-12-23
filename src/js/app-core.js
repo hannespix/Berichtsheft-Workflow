@@ -2685,6 +2685,104 @@ const App = {
     try { localStorage.setItem('bhk_ordner', JSON.stringify({ id: k.id, name: this.dirHandle.name || '', am: new Date().toISOString() })); } catch(e) {}
     return k;
   },
+  // ── Programmstand der Rechner: Warnung bei veralteter Programmdatei ──
+  // Zwei Rechner mit verschiedenen Ständen der HTML-Datei rechnen verschieden
+  // oder übergehen neue Angaben still. Jeder Rechner legt deshalb seinen Stand
+  // in _bhk/programm_<rechner>.json ab { build, wer, am }; liegt dort ein neuerer
+  // als der eigene, erscheint ein Hinweis mit „Neu laden“. Geprüft kurz nach dem
+  // Start und danach im Rundgang höchstens alle PROGRAMM_PRUEF_MS.
+  PROGRAMM_PRUEF_MS: 15 * 60000,
+  PROGRAMM_AKTIV_TAGE: 7,
+  _programmDatei() { return 'programm_' + this._getClientId() + '.json'; },
+  async programmStandPruefen(quelle) {
+    const dir = this._syncDirV3();
+    if (!dir || this.demoMode || this.offlineModus || this._netzWeg || !/^\d{4}-/.test(this.BUILD) || this._programmLaeuft) return null;
+    this._programmLaeuft = true;
+    this._programmGeprueft = Date.now();
+    const t0 = Date.now();
+    try {
+      const jetzt = this._serverJetzt(), grenze = jetzt - this.PROGRAMM_AKTIV_TAGE * 86400000;
+      const eigen = this._programmDatei(), prefix = this._oplogPrefix();
+      const staende = [], logs = new Map();
+      let meine = null;
+      for await (const [name, h] of dir.entries()) {
+        if (name.startsWith('programm_') && name.endsWith('.json')) {
+          try {
+            const s = JSON.parse(await (await h.getFile()).text());
+            if (name === eigen) meine = s; else staende.push({ ...s, rechner: name.slice(9, -5) });
+          } catch(e) {}
+        } else if (name.startsWith(prefix) && name.endsWith('.jsonl')) {
+          const m = name.slice(prefix.length).match(/^([a-z0-9]+)_g\d+\.jsonl$/);
+          if (m && m[1] !== this._getClientId()) logs.set(m[1], [...(logs.get(m[1]) || []), h]);
+        }
+      }
+      // Eigenen Stand ablegen: bei neuem Build, neuem Namen oder einmal am Tag
+      const wer = this.currentUser || (meine && meine.wer) || '';
+      // (eine zweite Registerkarte hat eine Wegwerf-Kennung und legt nichts ab)
+      if (this._tabIsPrimary !== false && (!meine || meine.build !== this.BUILD || meine.wer !== wer || !(Date.parse(meine.am) > jetzt - 86400000))) {
+        const h = await dir.getFileHandle(eigen, { create: true });
+        const w = await h.createWritable();
+        await w.write(JSON.stringify({ build: this.BUILD, wer, am: new Date(jetzt).toISOString() })); await w.close();
+      }
+      const aktiv = staende.filter(s => s.build && Date.parse(s.am) > grenze);
+      const neuer = aktiv.filter(s => s.build > this.BUILD).sort((a, b) => a.build < b.build ? 1 : -1)[0] || null;
+      const aelter = aktiv.filter(s => s.build < this.BUILD).map(s => ({ wer: s.wer || 'Rechner ' + s.rechner.slice(-4), build: s.build }));
+      // Rechner, die gerade schreiben, aber keinen Stand ablegen: Programm von vor dieser Funktion
+      // (Kennung + Anhang = zweite Registerkarte eines bekannten Rechners)
+      const bekannt = [...staende.map(s => s.rechner), this._getClientId()];
+      for (const [rechner, handles] of logs) {
+        if (bekannt.some(b => rechner.startsWith(b))) continue;
+        for (const h of handles) { try { if ((await h.getFile()).lastModified > jetzt - 2 * 86400000) { aelter.push({ wer: 'Rechner ' + rechner.slice(-4), build: '' }); break; } } catch(e) {} }
+      }
+      this._programmStand = { build: this.BUILD, neuer, aelter, geprueft: jetzt };
+      try { BhkSpur.notiere('netz', 'Programmstände verglichen', { ok: true, ms: Date.now() - t0, info: `${aktiv.length} Kollegen, ${aelter.length} älter${neuer ? ', hier veraltet' : ''} (${quelle || ''})`, nurStat: !neuer }); } catch(e) {}
+      if (neuer) this._programmBanner(neuer);
+      else {
+        try { const b = document.getElementById('programmBanner'); if (b && b.remove) b.remove(); } catch(e) {}
+        if (aelter.length && !this._programmAelterGemeldet) {
+          this._programmAelterGemeldet = true;
+          this.toast(`Ältere Programmdatei in Gebrauch: ${aelter.map(a => a.wer).join(', ')}. Bitte dort die Seite neu laden – sonst rechnen die Rechner verschieden.`, 'warning', 15000);
+        }
+      }
+      return this._programmStand;
+    } catch(e) {
+      try { BhkSpur.notiere('netz', 'Programmstände verglichen', { ok: false, ms: Date.now() - t0, fehler: e }); } catch(e2) {}
+      return null;
+    } finally { this._programmLaeuft = false; }
+  },
+  buildText(build) {
+    const m = String(build || '').match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) UTC$/);
+    if (!m) return build || 'unbekannt';
+    return new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5])).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  },
+  // Text des Hinweises: hat Neuladen nichts geändert, ist hier eine alte Kopie offen
+  _programmText(neuer, schonGeladen) {
+    const kopf = `Diese Programmdatei ist veraltet (Stand ${this.buildText(this.BUILD)}). ${neuer.wer || 'Ein Kollege'} arbeitet schon mit dem Stand ${this.buildText(neuer.build)}.`;
+    return schonGeladen
+      ? `${kopf} Neuladen hat nichts geändert – hier ist vermutlich eine alte Kopie geöffnet. Bitte das Programm aus dem gemeinsamen Arbeitsordner starten.`
+      : `${kopf} Bitte die Seite neu laden.`;
+  },
+  _programmBanner(neuer) {
+    if (this._programmSpaeter && Date.now() < this._programmSpaeter) return;
+    try {
+      let schon = false;
+      try { schon = sessionStorage.getItem('bhk_neugeladen') === this.BUILD; } catch(e) {}
+      let b = document.getElementById('programmBanner');
+      if (!b) { b = document.createElement('div'); b.id = 'programmBanner'; b.className = 'programm-banner'; b.setAttribute('role', 'alert'); document.body.appendChild(b); }
+      b.textContent = '';
+      const t = document.createElement('span'); t.textContent = this._programmText(neuer, schon); b.appendChild(t);
+      const knopf = (text, tun) => { const k = document.createElement('button'); k.type = 'button'; k.className = 'btn btn-sm btn-secondary'; k.textContent = text; k.onclick = tun; b.appendChild(k); };
+      if (!schon) knopf('Neu laden', () => this.programmNeuLaden());
+      knopf('Später', () => { this._programmSpaeter = Date.now() + 60 * 60000; b.remove(); });
+    } catch(e) {}
+  },
+  // Erst alles wegschreiben, dann neu laden. Bleibt etwas offen, liegt es im
+  // Absturzpuffer und kommt nach dem Start zurück.
+  async programmNeuLaden() {
+    try { sessionStorage.setItem('bhk_neugeladen', this.BUILD); } catch(e) {}
+    try { await Promise.race([this.sofortSpeichern('Programm neu laden'), new Promise(r => setTimeout(r, 15000))]); } catch(e) {}
+    location.reload();
+  },
   // Eine Ebene tief: Unterordner, die selbst eine Datenbank tragen (Datenbanken/,
   // _bhk/ oder eine .sqlite-Datei) – klassische Falle: „Kopie vom Juni“ neben
   // dem echten Bestand, ein Kollege wählt beim Start den falschen Ordner
@@ -3472,6 +3570,8 @@ const App = {
         await this._restoreDirtyOps();
       }
     })();
+    // Programmstände vergleichen, sobald der Start durch ist
+    if (/^\d{4}-/.test(this.BUILD)) this._startFertig.then(() => setTimeout(() => this.programmStandPruefen('Start'), 5000)).catch(() => {});
   },
 
   async _pollSyncMarker() {
@@ -5487,6 +5587,8 @@ const App = {
         this._smartRefresh();
       }
       await this._rotateOwnLogIfCovered();
+      // Programmstände nebenbei vergleichen (selten, nicht im Takt)
+      if (this._programmGeprueft && Date.now() - this._programmGeprueft > this.PROGRAMM_PRUEF_MS * (this.verbindungsStufe === 'auto' ? 1 : 4)) this.programmStandPruefen('Rundgang');
       // Positionen der Kollegen aus derselben Auflistung (kein zweiter Rundgang der Kontrolle)
       if (positionen) {
         try {
