@@ -81,6 +81,67 @@ const DbTools = {
   },
 
   // ─────────────────────────────────────────────
+  //  Löschfristen: erinnert, löscht nie von selbst.
+  //  Frist = N Jahre nach Ablauf des Kalenderjahres, in dem der Jahrgang zuletzt
+  //  etwas hatte (letztes Vertragsende, letzte Durchsicht, Prüfungsjahr). Damit
+  //  steht der Hinweis jeweils ab Januar. N ist eine Einstellung – die Frist gibt
+  //  die Aktenordnung vor, nicht das Programm.
+  // ─────────────────────────────────────────────
+  LOESCHFRIST_STANDARD: 3,
+  loeschfristJahre() {
+    const w = App.scalar("SELECT wert FROM einstellungen WHERE schluessel='loeschfrist_jahre'");
+    const n = parseInt(w);
+    return w == null || w === '' || !(n >= 0) ? this.LOESCHFRIST_STANDARD : Math.min(30, n);
+  },
+  loeschfristSetzen(wert) {
+    const n = Math.max(0, Math.min(30, parseInt(wert) || 0));
+    App.run("INSERT OR REPLACE INTO einstellungen (schluessel,wert) VALUES ('loeschfrist_jahre',?)", [String(n)]);
+    return n;
+  },
+  loeschfristFaellig(heute) {
+    const n = this.loeschfristJahre(), jahr = parseInt(String(heute || App._heuteIso()).slice(0, 4));
+    if (!n) return [];
+    const ende = new Map(App.query("SELECT jahrgang_id id, MAX(ausbildungsende) e FROM schueler WHERE jahrgang_id IS NOT NULL AND COALESCE(ausbildungsende,'') != '' GROUP BY jahrgang_id").map(r => [r.id, r.e]));
+    return this.jahrgangsUebersicht().filter(j => j.id && j.aktiv + j.inaktiv > 0).map(j => {
+      const e = ende.get(j.id) || '';
+      const letztes = Math.max(parseInt(j.jahr) || 0, parseInt(String(e).slice(0, 4)) || 0, parseInt(String(j.letzter_termin || '').slice(0, 4)) || 0);
+      return { ...j, vertragsende: e, letztesJahr: letztes, seit: letztes + n + 1 };
+    }).filter(j => j.letztesJahr && jahr >= j.seit).sort((a, b) => a.letztesJahr - b.letztesJahr || String(a.bezeichnung).localeCompare(String(b.bezeichnung), 'de'));
+  },
+  // Für die Startseite: dieses Jahr schon erledigt/zurückgestellt?
+  loeschfristHinweis(heute) {
+    const jahr = parseInt(String(heute || App._heuteIso()).slice(0, 4));
+    if ((parseInt(App.scalar("SELECT wert FROM einstellungen WHERE schluessel='loeschfrist_ruht'")) || 0) >= jahr) return [];
+    return this.loeschfristFaellig(heute);
+  },
+  loeschfristDialog() {
+    const l = this.loeschfristFaellig(), n = this.loeschfristJahre();
+    App.openModal('Löschfristen prüfen', `
+      <p class="ts-hinweis" style="margin-top:0">${n ? `Eingestellt: <strong>${n} Jahr${n === 1 ? '' : 'e'}</strong> nach Ablauf des Kalenderjahres, in dem zuletzt ein Vertrag endete oder eine Durchsicht war` : 'Die Erinnerung ist ausgeschaltet'} (Einstellungen → Regeln → Löschfristen). Maßgeblich ist die Aktenordnung.</p>
+      ${l.length ? `<table class="data-table" data-kein-export><thead><tr><th></th><th>Jahrgang</th><th>Azubis</th><th>Letztes Vertragsende</th><th>Letzte Durchsicht</th><th>Frist abgelaufen seit</th></tr></thead><tbody>
+        ${l.map(j => `<tr><td><input type="checkbox" class="chk-lf" value="${j.id}" ${j.aktiv || j.wv_offen ? '' : 'checked'} aria-label="${esc(j.bezeichnung)} auswählen"></td>
+          <td><strong>${esc(j.bezeichnung)}</strong>${j.aktiv || j.wv_offen ? `<div style="font-size:12px;color:var(--clr-amber)">${[j.aktiv ? `${j.aktiv} noch als aktiv geführt` : '', j.wv_offen ? `${j.wv_offen} offene Wiedervorlage${j.wv_offen === 1 ? '' : 'n'}` : ''].filter(Boolean).join(' · ')}</div>` : ''}</td>
+          <td>${j.aktiv + j.inaktiv}</td><td>${j.vertragsende ? formatDate(j.vertragsende) : '–'}</td><td>${j.letzter_termin ? formatDate(j.letzter_termin) : '–'}</td><td>01.01.${j.seit}</td></tr>`).join('')}
+      </tbody></table>
+      <p class="ts-hinweis">Beim Löschen schreibt das Tool zuerst ein Archiv nach <code>_bhk/${this.ARCHIV_ORDNER}/</code> und fragt noch einmal nach. <strong>Archiv und Sicherungen enthalten die Daten weiter</strong> – das Archiv löschen Sie im Ordner von Hand, sobald Sie es nicht mehr brauchen; alte Sicherungen verdrängt das Tool nach und nach.</p>` : `<p>Kein Jahrgang hat die Frist überschritten.</p>`}`,
+      `<button class="btn btn-secondary" onclick="App.closeModal()">Schließen</button>
+       ${l.length ? `<button class="btn btn-secondary" onclick="DbTools.loeschfristRuhen()" title="Der Hinweis auf der Startseite kommt im Januar wieder">Dieses Jahr nicht mehr erinnern</button>
+       <button class="btn btn-primary" onclick="DbTools._loeschfristWeiter()">Gewählte archivieren und löschen …</button>` : ''}`);
+  },
+  loeschfristRuhen() {
+    App.run("INSERT OR REPLACE INTO einstellungen (schluessel,wert) VALUES ('loeschfrist_ruht',?)", [App._heuteIso().slice(0, 4)]);
+    App.closeModal();
+    App.toast('Hinweis für dieses Jahr ausgeblendet – im Januar kommt er wieder', 'info');
+    if (App.currentView === 'dashboard') App.renderCurrentView();
+  },
+  _loeschfristWeiter() {
+    const ids = [...document.querySelectorAll('.chk-lf:checked')].map(x => parseInt(x.value));
+    if (!ids.length) return App.toast('Keinen Jahrgang ausgewählt', 'warning');
+    App.closeModal();
+    return this.jahrgaengeLoeschen(ids);
+  },
+
+  // ─────────────────────────────────────────────
   //  Verdichten: Wochendaten inaktiver Azubis entfernen,
   //  Ergebnisse/WV/Akte bleiben. Statistik bleibt stimmig.
   // ─────────────────────────────────────────────

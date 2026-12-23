@@ -443,5 +443,24 @@ console.log('══ Zentrale Selbstheilung und Neulade-Hinweis ══');
   sandbox.document.getElementById = echtesGetById;
 }
 
+console.log('\n══ Löschfristen ══');
+{
+  const d2 = new SQL.Database(); d2.run(APP_SRC.match(/SCHEMA: `([\s\S]*?)`,/)[1]);
+  const alt = App.db; App.db = d2; App.migrateDB();
+  d2.run("INSERT INTO abschlussjahrgaenge (id,bezeichnung,typ,jahr,aktiv) VALUES (1,'S2023','Sommer',2023,1),(2,'S2022','Sommer',2022,1),(3,'S2024','Sommer',2024,1),(4,'S2020','Sommer',2020,1),(5,'S2021','Sommer',2021,1)");
+  d2.run("INSERT INTO schueler (id,nachname,vorname,aktiv,jahrgang_id,ausbildungsende) VALUES (1,'A','A',0,1,'2023-08-31'),(2,'B','B',0,2,'2022-08-31'),(3,'W','W',0,2,'2024-02-28'),(4,'C','C',0,3,'2024-08-31'),(6,'E','E',0,5,'')");
+  d2.run("INSERT INTO kontrolltermine (id,geplant_datum,status,jahrgang_id) VALUES (1,'2023-11-10','durchgefuehrt',5)");
+  const f = (h) => T.loeschfristFaellig(h).map(j => j.bezeichnung).join();
+  check(T.loeschfristJahre() === 3 && f('2026-12-31') === '' && f('2027-01-01') === 'S2021,S2023', `Standard 3 Jahre, ab Januar nach Ablauf (${f('2027-01-01')}); die Durchsicht 2023 zählt für S2021`);
+  check(f('2028-01-01') === 'S2021,S2023,S2022,S2024', 'Ein Wiederholer verlängert die Frist seines Jahrgangs; leere Jahrgänge zählen nicht');
+  T.loeschfristSetzen(5); check(f('2028-01-01') === '' && f('2029-01-01') === 'S2021,S2023', 'Einstellung 5 Jahre');
+  T.loeschfristSetzen(0); check(f('2040-01-01') === '', '0 = keine Erinnerung');
+  T.loeschfristSetzen(3); App._heuteIso = () => '2027-01-10';
+  check(T.loeschfristHinweis().length === 2, 'Startseite: Hinweis');
+  T.loeschfristRuhen(); check(!T.loeschfristHinweis().length && T.loeschfristHinweis('2028-01-02').length === 4 && T.loeschfristFaellig().length === 2, '„Dieses Jahr nicht mehr“ gilt bis Januar, der Dialog zeigt sie weiter');
+  check(App.scalar('SELECT COUNT(*) FROM schueler') === 5, 'Gelöscht wird dabei nichts');
+  App.db = alt;
+}
+
 console.log(`\n═══ Ergebnis: ${passed} OK, ${failed} Fehler ═══`);
 process.exit(failed ? 1 : 0);
