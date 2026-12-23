@@ -1234,6 +1234,8 @@ const PlanungHandler = {
     }
     this._kampGruppen = gruppen;
     this._kampFensterAktuell = fenster;
+    const nWh = App._wiederholerWeggelassen || 0;
+    const whHinweis = nWh ? `<div style="font-size:12px;color:var(--clr-text-light);margin-top:6px">${nWh} Wiederholer nicht dabei – bereits zur Abschlussprüfung zugelassen, Berichtsheft nicht mehr nötig. <a href="#" onclick="App.closeModal();Wiederholer.dialog();return false">ansehen</a></div>` : '';
     if (!gruppen.length) {
       box.innerHTML = '<div style="padding:16px;text-align:center;color:var(--clr-text-light);font-size:13px">Keine Azubis für diese Auswahl gefunden.</div>';
       return;
@@ -1264,7 +1266,7 @@ const PlanungHandler = {
     <div style="font-size:12px;color:var(--clr-text-light);margin-top:6px">
       „§ n" = Azubis fremder Zuständigkeitsbereiche – sie werden mitkontrolliert;
       die Weitergabe der Ergebnisse läuft danach über „§ Ämter" am Termin.
-    </div>`;
+    </div>${whHinweis}`;
   },
   // Zeitfenster der Kampagne (von/bis als Date): das nächste noch nicht
   // abgelaufene Fenster ab „heute" – Grundlage für Kohortenjahre UND

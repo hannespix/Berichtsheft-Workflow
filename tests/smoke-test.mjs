@@ -971,6 +971,11 @@ console.log('\n══ Einzelansicht öffnet oben ══');
   const r = await page.evaluate(async () => {
     const warte = (ms) => new Promise(r => setTimeout(r, ms));
     const mc = document.getElementById('mainContent');
+    // Zu kleine Runde (Zufallsdaten der Demo): den Termin mit den meisten Azubis nehmen
+    if (KontrolleHandler.currentTerminId && KontrolleHandler.currentSchuelerList.length < 2) {
+      const t = App.query('SELECT id FROM kontrolltermine').map(x => ({ id: x.id, n: App.getTerminSchueler(x.id).length })).sort((a, b) => b.n - a.n)[0];
+      if (t && t.n > 1) { KontrolleHandler.loadTermin(t.id); await warte(600); }
+    }
     if (!KontrolleHandler.currentTerminId || KontrolleHandler.currentSchuelerList.length < 2) return null;
     KontrolleHandler._viewMode = 'uebersicht'; KontrolleHandler.renderUebersicht(); await warte(400);
     mc.scrollTop = mc.scrollHeight; await warte(400);

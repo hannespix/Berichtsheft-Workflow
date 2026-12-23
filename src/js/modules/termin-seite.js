@@ -188,6 +188,8 @@ const TerminSeite = {
       klassen.length ? klassen.map(kl => `${esc(kl.klassenbezeichnung)} (${esc(kl.schule)})`).join(', ') : (t.typ === 'einsendung' ? 'einzeln zugeordnet' : 'ohne Klasse'),
       st.fremde ? `${st.fremde} aus fremden Ämtern` : '',
     ].filter(Boolean).join(' · ');
+    const wh = App.terminWiederholer(id);
+    const namen = (l) => l.map(s => esc(`${s.nachname}, ${s.vorname}`)).join(' · ');
     const az = Workflows.azubiBccEmpfaenger(id, false);
     const azubis = `${az.kreis.length} Azubi${az.kreis.length === 1 ? '' : 's'}${az.kreis.length ? ` · ${az.emails.length} mit eigener E-Mail` : ''}`;
     return `
@@ -195,6 +197,8 @@ const TerminSeite = {
       ${this._zeile('Betriebe ankündigen', betriebe, st.abg ? '' : `<button class="btn btn-sm btn-secondary" onclick="Workflows.seriendruckBetriebe(${id})" title="Ankündigung je Betrieb: E-Mail, Brief oder CSV">▤ Betriebe anschreiben</button>`)}
       ${this._zeile('Azubis ankündigen', azubis, st.abg ? '' : `<button class="btn btn-sm btn-secondary" onclick="Workflows.emailAzubisBCC(${id})" title="Eine E-Mail an alle Azubis des Termins – alle Empfänger im BCC">✉︎ Azubis anschreiben (BCC)</button>`)}
       ${this._zeile('Teilnehmer', teilnehmer, `<button class="btn btn-sm btn-secondary" onclick="PlanungHandler.editTermin(${id})">✎ Termin bearbeiten</button>`)}
+      ${wh.weg.length ? this._zeile('Wiederholer', `${wh.weg.length} nicht eingeladen – Heft nicht mehr nötig: ${namen(wh.weg)}`, `<button class="btn btn-sm btn-secondary" onclick="Wiederholer.dialog()">Ansehen</button>`) : ''}
+      ${wh.drin.length ? this._zeile('Wiederholer im Termin', `${wh.drin.length} einzeln zugeordnet, Heft nicht mehr nötig: ${namen(wh.drin)}`, `<button class="btn btn-sm btn-secondary" onclick="Wiederholer.ausTerminNehmen(${id})">Herausnehmen</button>`) : ''}
       ${this._zeile('Ort und Zeit', `${formatDate(t.geplant_datum)} (KW ${getKW(t.geplant_datum)})${ortBs ? ' · ' + esc(ortBs.name) + (ortBs.ort ? ', ' + esc(ortBs.ort) : '') : ' · <em>ohne Ort</em>'}${t.pruefer ? ' · ' + esc(t.pruefer) : ''}`, '')}`;
   },
 

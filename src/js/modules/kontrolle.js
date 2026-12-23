@@ -95,7 +95,9 @@ const KontrolleHandler = {
     // (manually added via "+ Azubi hinzufügen")
     const extraIds = App.query(`SELECT DISTINCT schueler_id FROM kontrollergebnisse WHERE kontrolltermin_id=?`, [terminId]).map(r => r.schueler_id);
     const currentIds = new Set(this.currentSchuelerList.map(s => s.id));
-    const missingIds = extraIds.filter(id => !currentIds.has(id));
+    // Wiederholer mit leerem Bogen bleiben draußen (App.getTerminSchueler)
+    const wiederholerWeg = new Set(App.terminWiederholer(terminId).weg.map(s => s.id));
+    const missingIds = extraIds.filter(id => !currentIds.has(id) && !wiederholerWeg.has(id));
     if (missingIds.length) {
       const placeholders = missingIds.map(() => '?').join(',');
       const extras = App.query(`SELECT * FROM schueler WHERE id IN (${placeholders}) ORDER BY nachname`, missingIds);
@@ -135,7 +137,8 @@ const KontrolleHandler = {
     const kw = isNaN(d) ? '' : ' (KW ' + App._isoKW(d) + ')';
     const haupt = [`${wt ? wt + ' ' : ''}${formatDate(t.geplant_datum)}${kw}`, t.typ === 'einsendung' ? '✉︎ Einsendung' : '', ort, `${liste.length} Azubi${liste.length === 1 ? '' : 's'}`, t.pruefer || ''].filter(Boolean).join(' · ');
     const frAj = App.formatTerminFrAj(t.id);
-    const sub = [frAj && frAj !== '–' ? frAj : '', klassen.map(k => k.klassenbezeichnung).join(' + '), t.bemerkung || '', fremde ? `§ ${fremde} fremde Ämter` : ''].filter(Boolean).join(' · ');
+    const whWeg = App.terminWiederholer(t.id).weg.length;
+    const sub = [frAj && frAj !== '–' ? frAj : '', klassen.map(k => k.klassenbezeichnung).join(' + '), t.bemerkung || '', fremde ? `§ ${fremde} fremde Ämter` : '', whWeg ? `${whWeg} Wiederholer nicht aufgeführt (Heft nicht mehr nötig)` : ''].filter(Boolean).join(' · ');
     kurz.innerHTML = `<div class="termin-zeile">
       <span class="tz-label">Termin</span>
       <span class="tz-text"><strong class="tz-name">${esc(haupt)}</strong>${sub ? `<div class="tz-sub">${esc(sub)}</div>` : ''}</span>
@@ -1010,6 +1013,8 @@ const KontrolleHandler = {
     const fehlendeHefte = schueler.filter(s => { const ke = alleKE[s.id]; return ke && ke.anwesend === 0 && !ke.ergebnis && !App.istFremdesAmt(s); }).map(s => s.id);
     const ordnung = this.uebOrdnung();
     const uebCtx = this._uebKontext(terminId);
+    // Einzeln zugeordnete Wiederholer (Heft nicht mehr nötig) kennzeichnen
+    const wiederholerDrin = new Set(App.terminWiederholer(terminId).drin.map(s => s.id));
     const werte = [];
     const gewaehlt = this._uebAuswahl || (this._uebAuswahl = new Set());
     const suchExtra = this._uebSuchExtra = {};
@@ -1104,6 +1109,7 @@ const KontrolleHandler = {
           ${isExtraSchueler ? '<span style="font-size:12px;padding:1px 5px;background:var(--clr-blue-light);color:var(--clr-blue);border-radius:8px;margin-left:4px" title="Manuell hinzugefügt (andere Klasse)">Extra</span>' : ''}
           ${s.zustaendiges_amt && s.zustaendiges_amt !== App.EIGENES_AMT ? `<span style="font-size:12px;padding:1px 5px;background:var(--clr-blue-light);border-radius:8px;margin-left:4px;font-weight:600" title="Fremdes zuständiges Amt: ${esc(App.amtLabel(s.zustaendiges_amt))} – Ergebnis nach der Kontrolle über &quot;§ Ämter&quot; weitergeben">§ ${esc(s.zustaendiges_amt)}</span>` : ''}
           ${App.isVerkuerzer(s.ausbildungsbeginn, s.ausbildungsende, s.id) ? '<span style="font-size:12px;padding:1px 5px;background:var(--clr-purple-light);color:var(--clr-purple);border-radius:8px;margin-left:4px" title="Verkürzte Ausbildung">Verk.</span>' : ''}
+          ${wiederholerDrin.has(s.id) ? '<span class="wh-marke" title="Wiederholer – war bereits zur Abschlussprüfung zugelassen, Berichtsheft nicht mehr nötig">Whl.</span>' : ''}
           ${isPA ? '<span style="font-size:12px;padding:1px 5px;background:var(--clr-red);color:white;border-radius:8px;margin-left:4px;font-weight:700" title="An Prüfungsausschuss übergeben">PA</span>' : ''}
           <div style="font-size:12px;color:var(--clr-text-light)"><span title="${esc(ampel.label)}" aria-label="${esc(ampel.label)}">${ampel.icon}</span> <span class="ueb-sb">${esc(s.ausbildungsstaette||'')}</span>${frName !== '–' ? ` · ${esc(frName)}` : ''}${w.lehrjahr ? ` · ${w.lehrjahr}. Lj.` : ''} ${typeof AzubiSeite!=='undefined'?`<a href="#" onclick="event.preventDefault();AzubiSeite.oeffnen(${s.id}, 'uebersicht', { zurueck: { terminId: ${terminId}, schuelerId: ${s.id} } })" style="color:var(--clr-forest);text-decoration:none" title="Azubi-Seite (Kontakt, Betrieb, Schule, Ausbildungsstand) – mit Rückweg in diese Durchsicht">${svgIcon('dashboard', 12)}</a>`:''}</div>
         </td>

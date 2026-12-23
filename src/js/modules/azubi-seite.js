@@ -85,6 +85,7 @@ const AzubiSeite = {
             <span class="az-ampel" title="${esc(ampel.label || '')}">${ampel.icon || ''}</span>
             <h1>${esc(s.nachname)}, ${esc(s.vorname)}</h1>
             <span class="badge-status ${statusKlasse}">${esc(status)}</span>
+            ${s.aktiv && App.heftStandVon(s).frei ? '<span class="badge-status badge-wiederholer">Wiederholer – kein Heft mehr nötig</span>' : ''}
             ${s.ibykus_id ? `<span class="az-ident" title="IBYKUS-Ident">${esc(s.ibykus_id)}</span>` : ''}
             ${App.menue('Termin', [
               { label: '▸ Einzeltermin jetzt starten', onclick: `AzubiSeite.einzelterminStarten(${s.id})`, title: 'Legt einen Einzeltermin für heute nur mit diesem Azubi an und öffnet gleich die Durchsicht' },
@@ -116,6 +117,11 @@ const AzubiSeite = {
     if (this._springe) { const ziel = this._springe; this._springe = ''; setTimeout(() => this.springe(ziel), 60); }
   },
 
+  heftPflicht(id, wert) {
+    App.heftPflichtSetzen([id], wert);
+    App.toast(wert === 'frei' ? 'Kein Berichtsheft mehr nötig – wird nicht mehr eingeladen' : wert === 'pflicht' ? 'Legt das Berichtsheft weiter vor' : 'Automatisch nach Prüfung und Zulassung', 'success');
+    this.render();
+  },
   // ── Übersicht: alles Wesentliche auf einen Blick, nichts zum Tippen ──
   _uebersicht(s, k) {
     const el = document.getElementById('azTeil_uebersicht');
@@ -129,7 +135,13 @@ const AzubiSeite = {
     const link = (art, wert) => wert ? `<a href="${art}:${esc(String(wert).replace(/\s+/g, ''))}">${esc(wert)}</a>` : '';
     const alter = s.geburtsdatum && typeof Phasen !== 'undefined' ? Phasen.alterZuStichtag(s.geburtsdatum, new Date()) : null;
     const dauer = (s.regulaer_dauer_monate || 36) - (s.verkuerzung_monate || 0);
+    const heft = App.heftStandVon(s);
+    const heftWahl = String(s.heft_pflicht || '').split(':')[0];
+    const heftZeile = `<select class="form-control az-heftpflicht" aria-label="Berichtsheft vorlegen" onchange="AzubiSeite.heftPflicht(${s.id}, this.value)">
+        ${[['', 'automatisch'], ['frei', 'nicht mehr nötig (Wiederholer)'], ['pflicht', 'legt weiter vor']].map(([v, l]) => `<option value="${v}" ${heftWahl === v ? 'selected' : ''}>${l}</option>`).join('')}
+      </select>${heft.frei ? `<div>Kein Berichtsheft mehr nötig: ${esc(heft.grund)}</div>` : heft.art === 'vermutet' ? `<div>Vermutlich Wiederholer (${esc(heft.grund)}) – bitte festlegen.</div>` : heftWahl ? '' : '<div>Legt das Berichtsheft vor.</div>'}`;
     const statusZeilen = [
+      s.aktiv ? zeile('Berichtsheft', heftZeile, { roh: true }) : '',
       zeile('Status', s.status || (s.aktiv ? 'aktiv' : 'inaktiv')),
       s.inaktiv_datum ? zeile('Seit', formatDate(s.inaktiv_datum) + (s.inaktiv_grund ? ' · ' + s.inaktiv_grund : '')) : '',
       zeile('BAV-Status (IBYKUS)', s.bav_status),

@@ -7705,6 +7705,14 @@ body.dark-mode .hp-code.an { color: #1F1D1B; }
 .sig-vorschau-kopf { margin-top: 10px; font-size: 12px; color: var(--clr-text-light); }
 .sig-vorschau { margin-top: 4px; padding: 12px 14px; background: #ffffff; border: 1px solid var(--clr-sand); border-radius: var(--radius); max-height: 260px; overflow: auto; }
 .sig-vorschau-leer { font-size: 12px; color: #56524E; }
+
+/* Wiederholer: Berichtsheft nicht mehr nötig */
+.wh-marke { font-size: 12px; padding: 1px 5px; border-radius: 8px; background: var(--clr-warm); color: var(--clr-text); border: 1px solid var(--clr-sand); }
+.wh-marke--frage { border-style: dashed; }
+.badge-wiederholer { background: var(--clr-warm); color: var(--clr-text); border: 1px solid var(--clr-sand); }
+.wh-leise { font-size: 12px; color: var(--clr-text-light); margin: 2px 0 6px; }
+.wh-tabelle { max-height: 34vh; overflow: auto; font-size: 13px; }
+.az-heftpflicht { width: auto; max-width: 100%; font-size: 13px; padding: 4px 8px; }
 </style>
 </head>
 <body>
@@ -8312,7 +8320,7 @@ const App = {
   // Programmstand: build.sh setzt hier den Zeitpunkt des Builds ein. Zwei
   // Rechner mit verschiedenen Ständen der HTML-Datei sehen sich sonst nie an –
   // die Kennung steht im Zustandsbild und unter Wartung → Verbindung.
-  BUILD: '2026-12-22 12:17 UTC',
+  BUILD: '2026-12-23 07:43 UTC',
   db: null,
   dbFileHandle: null,
   dbLastModified: null,
@@ -8351,6 +8359,7 @@ const App = {
     ap_bestanden:     { cat: 'Prüfungen', label: 'AP bestanden', type: 'toggle', options: [{v:'ja',l:'Bestanden'},{v:'nein',l:'Nicht bestanden'}], sqlS: (v) => v === 'ja' ? "s.ap_bestanden = 1" : "s.ap_bestanden = 0" },
     pruefungserfolg:  { cat: 'Prüfungen', label: 'Prüfungserfolg', type: 'select', optionsSql: "SELECT DISTINCT pruefungserfolg FROM schueler WHERE pruefungserfolg != '' AND pruefungserfolg IS NOT NULL ORDER BY pruefungserfolg", optionKey: 'pruefungserfolg', sqlS: (v) => `s.pruefungserfolg = '${v.replace(/'/g,"''")}'` },
     zwischenpruefung: { cat: 'Prüfungen', label: 'Zwischenprüfung', type: 'select', optionsSql: "SELECT DISTINCT zwischenpruefung FROM schueler WHERE zwischenpruefung != '' AND zwischenpruefung IS NOT NULL ORDER BY zwischenpruefung", optionKey: 'zwischenpruefung', optionLabel: (r) => App.zpLabel ? App.zpLabel(r.zwischenpruefung) : r.zwischenpruefung, sqlS: (v) => `s.zwischenpruefung = '${v.replace(/'/g,"''")}'` },
+    heft_pflicht:     { cat: 'Prüfungen', label: 'Wiederholer / Heftpflicht', type: 'toggle', options: [{v:'frei',l:'Kein Heft mehr nötig'},{v:'vermutet',l:'Vermutlich Wiederholer'},{v:'pflicht',l:'Legt Heft vor'}], sqlS: (v) => App._heftIdsSql(v) },
     // Kategorie: Standort
     berufsschule:     { cat: 'Standort', label: 'Berufsschule', type: 'select', optionsSql: "SELECT DISTINCT bs.id, bs.name FROM berufsschulen bs JOIN klassen k ON k.berufsschule_id=bs.id JOIN schueler s ON s.klasse_id=k.id WHERE s.aktiv=1 ORDER BY bs.name", optionKey: 'name', optionValue: 'id', sqlS: (v) => `s.klasse_id IN (SELECT id FROM klassen WHERE berufsschule_id = ${parseInt(v)||0})` },
     klasse:           { cat: 'Standort', label: 'Klasse', type: 'select', optionsSql: "SELECT k.id, k.klassenbezeichnung || ' (' || bs.name || ')' as label FROM klassen k JOIN berufsschulen bs ON k.berufsschule_id=bs.id ORDER BY bs.name, k.klassenbezeichnung", optionKey: 'label', optionValue: 'id', sqlS: (v) => `s.klasse_id = ${parseInt(v)||0}` },
@@ -9437,6 +9446,7 @@ const App = {
       verkuerzung_monate INTEGER DEFAULT 0,
       vorzeitige_zulassung INTEGER DEFAULT 0,
       schulklasse TEXT DEFAULT '',
+      heft_pflicht TEXT DEFAULT '',
       vollzeit_wochenstunden REAL DEFAULT 39,
       beruf_id TEXT DEFAULT '',
       geburtsdatum TEXT DEFAULT '',
@@ -15937,6 +15947,8 @@ const App = {
     run("ALTER TABLE schueler ADD COLUMN vorzeitige_zulassung INTEGER DEFAULT 0");
     // Klasse an der Berufsschule, frei eingetragen (z.B. „G2a“) – unabhängig von klasse_id
     run("ALTER TABLE schueler ADD COLUMN schulklasse TEXT DEFAULT ''");
+    // Wiederholer: '' automatisch, 'frei' kein Heft mehr nötig, 'pflicht:<Anlass>' legt weiter vor
+    run("ALTER TABLE schueler ADD COLUMN heft_pflicht TEXT DEFAULT ''");
     run("ALTER TABLE schueler ADD COLUMN vollzeit_wochenstunden REAL DEFAULT 39");
     run("ALTER TABLE schueler ADD COLUMN beruf_id TEXT DEFAULT ''");
     run("ALTER TABLE schueler ADD COLUMN geburtsdatum TEXT DEFAULT ''");
@@ -16567,7 +16579,7 @@ const App = {
   },
 
   // Get all Azubi for a Termin (from all linked Klassen)
-  getTerminSchueler(terminId) {
+  getTerminSchueler(terminId, opts) {
     const klassenIds = this.getTerminKlassenIds(terminId);
     // Students from linked classes – nur AKTIVE (konsistent mit der Zählung im
     // Termin-Dialog und dem Aufräumen in saveTermin; bereits kontrollierte,
@@ -16586,9 +16598,133 @@ const App = {
     const mitKE = this.query(`SELECT DISTINCT s.* FROM schueler s JOIN kontrollergebnisse ke ON ke.schueler_id=s.id WHERE ke.kontrolltermin_id=?`, [terminId]);
     // Merge without duplicates
     const ids = new Set(schueler.map(s => s.id));
+    const direktIds = new Set(direkt.map(s => s.id));
     direkt.forEach(s => { if (!ids.has(s.id)) { schueler.push(s); ids.add(s.id); } });
     mitKE.forEach(s => { if (!ids.has(s.id)) { schueler.push(s); ids.add(s.id); } });
+    // Wiederholer legen kein Heft mehr vor: aus geplanten Terminen fallen sie
+    // heraus, solange noch nichts zu ihnen erfasst ist. Wer einzeln zugeordnet
+    // wurde, bleibt; durchgeführte Termine ändern sich nie.
+    if (!opts || !opts.mitWiederholern) {
+      const weg = this._terminWiederholerWeg(terminId, schueler, direktIds);
+      if (weg.size) schueler = schueler.filter(s => !weg.has(s.id));
+    }
     return schueler.sort((a,b) => (a.nachname||'').localeCompare(b.nachname||''));
+  },
+
+  // ── Wiederholer: Berichtsheft nicht mehr nötig ──
+  // Vorgabe der Sachbearbeitung (Dez. 2026): Wer einmal zur Abschlussprüfung
+  // zugelassen war, sie nicht besteht und länger in Ausbildung ist, legt sein
+  // Heft nicht mehr vor. heftStand liefert je Azubi { frei, art, grund }:
+  //   'hand'       von Hand festgelegt (schueler.heft_pflicht)
+  //   'pruefung'   Prüfungserfolg „nicht bestanden“ (IBYKUS) → frei
+  //   'zulassung'  Zulassung gesetzt und Prüfungszeitraum vorbei → frei
+  //   'vermutet'   Vertrag deutlich länger als die reguläre Dauer, keine
+  //                Teilzeit/Unterbrechung erfasst → NICHT frei, nur Rückfrage:
+  //                es kann auch jemand sein, der noch nie zugelassen wurde
+  //   ''           legt vor wie alle
+  // datum: Stichtag (Termindatum); die Vermutung gilt immer zum heutigen Tag.
+  HEFT_ZULASSUNG_MONATE: 10,
+  HEFT_UEBER_MONATE: 3,
+  _isoPlusMonate(iso, monate) {
+    const d = this._parseDate(iso);
+    if (!d) return '';
+    const tag = d.getDate();
+    d.setDate(1); d.setMonth(d.getMonth() + monate);
+    d.setDate(Math.min(tag, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  },
+  heftStand(liste, datum) {
+    const out = new Map();
+    if (!liste.length) return out;
+    const heute = this._heuteIso(), ref = datum || heute;
+    const ids = liste.map(s => parseInt(s.id)).filter(Boolean);
+    // Bei wenigen Azubis nur deren Zeilen lesen, sonst je eine Abfrage für alle
+    const nur = (spalte) => ids.length <= 300 ? ` AND ${spalte} IN (${ids.join(',') || '0'})` : '';
+    const zul = new Map(this.query(`SELECT ke.schueler_id AS sid, MAX(kt.geplant_datum) AS d FROM kontrollergebnisse ke
+      JOIN kontrolltermine kt ON ke.kontrolltermin_id=kt.id WHERE ke.zulassung_ap=1${nur('ke.schueler_id')} GROUP BY ke.schueler_id`).map(r => [r.sid, r.d]));
+    let teilzeit = new Set();
+    try { teilzeit = new Set(this.query(`SELECT DISTINCT schueler_id AS sid FROM ausbildungsphasen WHERE (typ='unterbrechung' OR COALESCE(teilzeit_prozent,100)<100)${nur('schueler_id')}`).map(r => r.sid)); } catch(e) {}
+    liste.forEach(s => {
+      const soll = s.ausbildungsbeginn ? this._isoPlusMonate(s.ausbildungsbeginn, Math.max(6, (parseInt(s.regulaer_dauer_monate) || 36) - (parseInt(s.verkuerzung_monate) || 0))) : '';
+      const erfolge = [s.pruefungserfolg, s.pruefungserfolg_wdh1, s.pruefungserfolg_wdh2];
+      const ueber = !!soll && ref >= soll;
+      const zulAm = zul.get(s.id) || '';
+      let art = '', grund = '';
+      if (erfolge.includes('bestanden')) { /* fertig – der Status regelt das */ }
+      else if (erfolge.includes('nicht_bestanden')) { art = 'pruefung'; grund = 'Abschlussprüfung nicht bestanden – war also zugelassen'; }
+      else if ((zulAm && (ueber || ref >= this._isoPlusMonate(zulAm, this.HEFT_ZULASSUNG_MONATE))) || (ueber && (s.ap_zugelassen || s.status === 'ap_zugelassen'))) {
+        art = 'zulassung'; grund = zulAm ? `Berichtsheft bei der Durchsicht am ${formatDate(zulAm)} zugelassen, seither länger in Ausbildung` : 'Zur Abschlussprüfung zugelassen, seither länger in Ausbildung';
+      } else if (s.aktiv && soll && s.ausbildungsende && s.ausbildungsende >= this._isoPlusMonate(soll, this.HEFT_UEBER_MONATE)
+        && s.ausbildungsende >= heute && heute >= this._isoPlusMonate(soll, -1) && !teilzeit.has(s.id)) {
+        art = 'vermutet'; grund = `Vertrag bis ${formatDate(s.ausbildungsende)}, regulär bis ${formatDate(soll)}`;
+      }
+      const hand = String(s.heft_pflicht || '');
+      if (hand === 'frei') { out.set(s.id, { frei: true, art: 'hand', grund: grund && art !== 'vermutet' ? grund : 'von Hand festgelegt' }); return; }
+      // „legt weiter vor“ gilt für den Anlass, zu dem es festgelegt wurde: Fällt
+      // die Person später durch die Prüfung, ist das ein neuer Anlass
+      if (hand.startsWith('pflicht') && (!art || hand === 'pflicht:' + art)) { out.set(s.id, { frei: false, art: 'hand', grund: 'von Hand festgelegt: legt weiter vor' }); return; }
+      out.set(s.id, { frei: art === 'pruefung' || art === 'zulassung', art, grund });
+    });
+    return out;
+  },
+  heftStandVon(s, datum) { return this.heftStand([s], datum).get(s.id); },
+  // wert: 'frei' | 'pflicht' | '' (automatisch). Schreibt nur Geändertes.
+  heftPflichtSetzen(ids, wert) {
+    let n = 0;
+    (Array.isArray(ids) ? ids : [ids]).map(Number).filter(Boolean).forEach(id => {
+      const s = this.query('SELECT * FROM schueler WHERE id=?', [id])[0];
+      if (!s) return;
+      const neu = wert === 'frei' ? 'frei' : wert === 'pflicht' ? 'pflicht:' + this.heftStandVon({ ...s, heft_pflicht: '' }).art : '';
+      if (String(s.heft_pflicht || '') === neu) return;
+      this.run('UPDATE schueler SET heft_pflicht=? WHERE id=?', [neu, id]);
+      this.logChange(id, 'heft_pflicht', s.heft_pflicht || '', neu, 'stammdaten_bearbeitet');
+      n++;
+    });
+    this._heftSqlCache = null;
+    this.invalidateTerminCache();
+    return n;
+  },
+  // SQL-Bedingung für Listen (Alias s): art 'frei' | 'vermutet' | 'pflicht'
+  _heftIdsSql(art) {
+    const now = Date.now();
+    if (!this._heftSqlCache || now - this._heftSqlCache.t > 10000) {
+      const m = { frei: [], vermutet: [] };
+      try {
+        const alle = this.query('SELECT * FROM schueler WHERE aktiv=1');
+        this.heftStand(alle).forEach((st, id) => { if (st.frei) m.frei.push(id); else if (st.art === 'vermutet') m.vermutet.push(id); });
+      } catch(e) {}
+      this._heftSqlCache = { t: now, m };
+    }
+    const m = this._heftSqlCache.m;
+    if (art === 'pflicht') return m.frei.length ? `s.id NOT IN (${m.frei.join(',')})` : '1=1';
+    const l = m[art] || [];
+    return l.length ? `s.id IN (${l.join(',')})` : '0';
+  },
+  // Welche Azubis eines GEPLANTEN Termins als Wiederholer herausfallen: nicht
+  // einzeln zugeordnet und noch ohne jede Eingabe in diesem Termin
+  _terminWiederholerWeg(terminId, schueler, direktIds) {
+    const weg = new Set();
+    const t = this.query('SELECT status, geplant_datum FROM kontrolltermine WHERE id=?', [terminId])[0];
+    if (!t || t.status !== 'geplant' || !schueler.length) return weg;
+    const kand = schueler.filter(s => !direktIds.has(s.id));
+    this.heftStand(kand, t.geplant_datum).forEach((st, id) => { if (st.frei) weg.add(id); });
+    if (!weg.size) return weg;
+    this.query(`SELECT schueler_id FROM kontrollergebnisse ke WHERE ke.kontrolltermin_id=? AND (COALESCE(ke.ergebnis,'')!='' OR ke.anwesend=0
+        OR COALESCE(ke.bemerkung,'')!='' OR COALESCE(ke.heft_form,'')!='' OR COALESCE(ke.heft_notiz,'')!=''
+        OR EXISTS (SELECT 1 FROM wiedervorlagen w WHERE w.kontrollergebnis_id=ke.id)
+        OR EXISTS (SELECT 1 FROM kw_maengel m WHERE m.kontrollergebnis_id=ke.id)
+        OR EXISTS (SELECT 1 FROM durchsicht_snapshots d WHERE d.kontrollergebnis_id=ke.id))`, [terminId]).forEach(r => weg.delete(r.schueler_id));
+    return weg;
+  },
+  // Für Anzeigen: { weg: nicht mehr aufgeführt, drin: trotzdem im Termin (einzeln zugeordnet, ohne Eingaben) }
+  terminWiederholer(terminId) {
+    const t = this.query('SELECT status, geplant_datum FROM kontrolltermine WHERE id=?', [terminId])[0];
+    if (!t || t.status !== 'geplant') return { weg: [], drin: [] };
+    const alle = this.getTerminSchueler(terminId, { mitWiederholern: true });
+    const ohneEingabe = this._terminWiederholerWeg(terminId, alle, new Set());
+    const direkt = new Set(this.query('SELECT schueler_id FROM kontrolltermin_schueler WHERE kontrolltermin_id=?', [terminId]).map(r => r.schueler_id));
+    const w = alle.filter(s => ohneEingabe.has(s.id));
+    return { weg: w.filter(s => !direkt.has(s.id)), drin: w.filter(s => direkt.has(s.id)) };
   },
 
   // Azubi eines fremden Zuständigkeitsbereichs? Wird bei uns mitkontrolliert,
@@ -17705,6 +17841,12 @@ const App = {
         return aj == null ? true : ljs.includes(aj);
       });
     }
+    // Wiederholer legen kein Heft mehr vor (heftStand) – weder in der Kampagne
+    // noch in den Standort-Vorschlägen des Termin-Dialogs
+    const heft = this.heftStand(schuelerList, opts.refDate);
+    const vorher = schuelerList.length;
+    schuelerList = schuelerList.filter(s => !heft.get(s.id).frei);
+    this._wiederholerWeggelassen = vorher - schuelerList.length;
     const gruppen = {}; // key = schulName → { schule, isLFK, schueler, klasse_ids }
 
     schuelerList.forEach(s => {
@@ -21025,6 +21167,8 @@ klein: Informationen zum Schutz personenbezogener Daten finden Sie [auf unserer 
       try { this.db.run("ALTER TABLE schueler ADD COLUMN vorzeitige_zulassung INTEGER DEFAULT 0"); } catch(e) {}
       // Klasse an der Berufsschule, frei eingetragen (z.B. „G2a“) – unabhängig von klasse_id
       try { this.db.run("ALTER TABLE schueler ADD COLUMN schulklasse TEXT DEFAULT ''"); } catch(e) {}
+      // Wiederholer: '' automatisch, 'frei' kein Heft mehr nötig, 'pflicht:<Anlass>' legt weiter vor
+      try { this.db.run("ALTER TABLE schueler ADD COLUMN heft_pflicht TEXT DEFAULT ''"); } catch(e) {}
       try { this.db.run("ALTER TABLE schueler ADD COLUMN vollzeit_wochenstunden REAL DEFAULT 39"); } catch(e) {}
       try { this.db.run("ALTER TABLE schueler ADD COLUMN beruf_id TEXT DEFAULT ''"); } catch(e) {}
       try { this.db.run("ALTER TABLE schueler ADD COLUMN geburtsdatum TEXT DEFAULT ''"); } catch(e) {}
@@ -21725,9 +21869,9 @@ const Views = {
         j.bezeichnung as jahrgang
         FROM schueler s LEFT JOIN betriebe b ON s.betrieb_id=b.id LEFT JOIN fachrichtungen f ON s.fachrichtung_id=f.id
         LEFT JOIN abschlussjahrgaenge j ON s.jahrgang_id=j.id
-        WHERE ${_ak} AND s.id NOT IN (SELECT DISTINCT schueler_id FROM kontrollergebnisse WHERE ergebnis != '') ${gf}
+        WHERE ${_ak} AND ${App._heftIdsSql('pflicht')} AND s.id NOT IN (SELECT DISTINCT schueler_id FROM kontrollergebnisse WHERE ergebnis != '') ${gf}
         ORDER BY s.nachname LIMIT 30`);
-      const total = App.scalar(`SELECT COUNT(*) FROM schueler s WHERE ${_ak} AND s.id NOT IN (SELECT DISTINCT schueler_id FROM kontrollergebnisse WHERE ergebnis != '') ${gf}`) || 0;
+      const total = App.scalar(`SELECT COUNT(*) FROM schueler s WHERE ${_ak} AND ${App._heftIdsSql('pflicht')} AND s.id NOT IN (SELECT DISTINCT schueler_id FROM kontrollergebnisse WHERE ergebnis != '') ${gf}`) || 0;
       countEl.textContent = total + ' Azubi noch nie kontrolliert';
       this._renderKontrollstatusTable(tableEl, rows, total);
     } else {
@@ -21742,7 +21886,7 @@ const Views = {
         (SELECT MAX(kt.geplant_datum) FROM kontrollergebnisse ke2 JOIN kontrolltermine kt ON ke2.kontrolltermin_id=kt.id WHERE ke2.schueler_id=s.id AND ke2.ergebnis != '') as letzte_kontrolle
         FROM schueler s LEFT JOIN betriebe b ON s.betrieb_id=b.id LEFT JOIN fachrichtungen f ON s.fachrichtung_id=f.id
         LEFT JOIN abschlussjahrgaenge j ON s.jahrgang_id=j.id
-        WHERE ${_ak} ${gf}
+        WHERE ${_ak} ${gf} AND ${App._heftIdsSql('pflicht')}
         AND (s.id NOT IN (SELECT DISTINCT schueler_id FROM kontrollergebnisse WHERE ergebnis != '')
           OR s.id IN (SELECT ke3.schueler_id FROM kontrollergebnisse ke3 JOIN kontrolltermine kt3 ON ke3.kontrolltermin_id=kt3.id
             WHERE ke3.ergebnis != '' GROUP BY ke3.schueler_id HAVING MAX(kt3.geplant_datum) < ?))
@@ -21839,6 +21983,7 @@ const Views = {
       termineNichtAngefragt.length ? { n: termineNichtAngefragt.length, text: `Schultermin${termineNichtAngefragt.length > 1 ? 'e' : ''} in den nächsten 3 Wochen noch nicht bei der Schule angefragt`, farbe: 'var(--clr-blue)', view: 'planung' } : null,
       termineOhnePruefer.length ? { n: termineOhnePruefer.length, text: `Termin${termineOhnePruefer.length > 1 ? 'e' : ''} ohne Prüfer`, farbe: 'var(--clr-amber)', view: 'planung' } : null,
       (() => { const wb = App.wiederholungsbetriebe().length; return wb ? { n: wb, text: `Wiederholungsbetrieb${wb > 1 ? 'e' : ''} (mehrere Azubis mit Mängeln in 24 Monaten) – Ampel in den Stammdaten`, farbe: 'var(--clr-red)', view: 'stammdaten', tab: 'betriebe' } : null; })(),
+      (() => { const n = App.scalar(`SELECT COUNT(*) FROM schueler s WHERE s.aktiv=1 AND ${App._heftIdsSql('vermutet')}`) || 0; return n ? { n, text: `vermutlich Wiederholer – bestätigen, dass ${n > 1 ? 'sie' : 'er oder sie'} kein Berichtsheft mehr vorlegen ${n > 1 ? 'müssen' : 'muss'}`, farbe: 'var(--clr-blue)', aktion: 'Wiederholer.dialog()' } : null; })(),
     ].filter(Boolean);
 
     // ── Jahresablauf: Wo stehen wir? / Schnellstart ──
@@ -21896,7 +22041,7 @@ const Views = {
         <strong style="font-size:14px;color:var(--clr-forest-dark)">☑ Arbeitsliste – heute / diese Woche</strong>
         <div style="margin-top:8px;display:flex;flex-direction:column;gap:4px;font-size:13px">
           ${arbeitsliste.map(a => `<div role="button" tabindex="0" style="display:flex;align-items:center;gap:10px;padding:4px 8px;border-radius:var(--radius);cursor:pointer;background:var(--clr-warm)"
-              onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}" onclick="${a.terminId ? `App.navigate('kontrolle');setTimeout(()=>KontrolleHandler.startKontrolle(${a.terminId}),100)` : a.tab ? `App.navigate('${a.view}');setTimeout(()=>StammdatenTab.show('${a.tab}'),100)` : a.filter ? `App.navigate('${a.view}');setTimeout(()=>{const f=document.getElementById('wvFilter');if(f){f.value='${a.filter}';WiedervorlagenHandler.filter('${a.filter}')}},150)` : `App.navigate('${a.view}')`}">
+              onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}" onclick="${a.aktion ? a.aktion : a.terminId ? `App.navigate('kontrolle');setTimeout(()=>KontrolleHandler.startKontrolle(${a.terminId}),100)` : a.tab ? `App.navigate('${a.view}');setTimeout(()=>StammdatenTab.show('${a.tab}'),100)` : a.filter ? `App.navigate('${a.view}');setTimeout(()=>{const f=document.getElementById('wvFilter');if(f){f.value='${a.filter}';WiedervorlagenHandler.filter('${a.filter}')}},150)` : `App.navigate('${a.view}')`}">
             <strong style="min-width:28px;text-align:right;color:${a.farbe}">${a.n}</strong><span>${a.text}</span><span style="margin-left:auto;color:var(--clr-text-light)">→</span>
           </div>`).join('')}
         </div>
@@ -24856,6 +25001,8 @@ const Views = {
             Stellen Sie sicher, dass Sie die aktuelle Version der Anwendung verwenden. Die Anwendung erkennt hochauflösende Bildschirme (HiDPI/Retina) automatisch und passt die Rendering-Qualität der Diagramme entsprechend an.</p>
             <p style="margin-top:8px"><strong>Auszubildende sind nach dem Import nicht mehr sichtbar.</strong><br>
             Prüfen Sie den BAV-Status-Filter in der Topbar (▤-Schaltfläche). Ist der Filter auf „Aktive BAV" eingestellt, werden Auszubildende mit dem BAV-Status „ENDE" (beendetes Ausbildungsverhältnis) ausgeblendet. Setzen Sie den Filter auf „Alle BAV", um sämtliche Datensätze anzuzeigen.</p>
+            <p style="margin-top:8px"><strong>Muss jemand, der die Abschlussprüfung wiederholt, sein Berichtsheft noch vorlegen?</strong><br>
+            Nein. Wer schon zugelassen war, fällt automatisch aus geplanten Terminen, Kampagnen, Ankündigungen und Sammel-Erinnerungen heraus. Das Tool erkennt das am Prüfungserfolg „nicht bestanden“ aus IBYKUS oder an einer früheren Zulassung im Tool. Läuft ein Vertrag nur länger als üblich, fragt es nach (Startseite „vermutlich Wiederholer“ oder Stammdaten → Azubis → Liste → „Wiederholer prüfen“), weil auch eine nicht erfasste Teilzeit oder eine Verlängerung ohne frühere Zulassung dahinterstecken kann. Von Hand festlegen: Azubi-Seite → „Berichtsheft“.</p>
             <p style="margin-top:8px"><strong>Ein Azubi hat sein Berichtsheft nicht dabei und will es als PDF schicken – wie halte ich das fest?</strong><br>
             In der Übersicht der Durchsicht in der Spalte „Heft · Notiz“ „wird digital nachgereicht“ wählen und bei Bedarf eine Notiz eintragen. Beim Abschließen des Termins entsteht daraus eine Wiedervorlage mit Frist; kommt die PDF, die Durchsicht des Azubis öffnen und das Ergebnis eintragen. Einzelheiten: Hilfe → Durchsicht → „Berichtsheft digital vorgelegt oder nachgereicht“.</p>
             <p style="margin-top:8px"><strong>Ein Betrieb hat mehrere E-Mail-Adressen (Büro und Ausbilder) – wie bekommen alle die Schreiben?</strong><br>
@@ -25336,6 +25483,7 @@ const StammdatenTab = {
           { label: '▤ Als Excel exportieren', onclick: 'StammdatenTab._exportAzubiExcel()', title: 'Gefilterte Liste als Excel' },
           { label: '▤ Tabelle kopieren', onclick: 'StammdatenTab._copyAzubiTable()', title: 'In die Zwischenablage' },
           { trenner: true },
+          { label: '↻ Wiederholer prüfen…', onclick: 'Wiederholer.dialog()', title: 'Wer schon zur Abschlussprüfung zugelassen war, legt kein Berichtsheft mehr vor' },
           { label: '⚑ Jahrgang abschließen…', onclick: 'SchuelerView.abschliessenJahrgang()', title: 'Alle Azubis eines Jahrgangs als AP bestanden markieren und inaktiv setzen' },
           { label: '✕ Jahrgang komplett löschen…', onclick: 'ImportHandler.deleteAllJahrgang()', title: 'Alle Azubis eines Jahrgangs samt Ergebnissen entfernen (z.B. vor einem Neu-Import)' },
         ], 'Export, Jahrgang abschließen oder löschen')}
@@ -25540,6 +25688,7 @@ const StammdatenTab = {
     if (!(this._azubiPage >= 0)) this._azubiPage = 0;
     if (this._azubiPage >= seiten) this._azubiPage = seiten - 1;
     const sichtbar = azubis.slice(this._azubiPage * this.AZUBI_SEITE, (this._azubiPage + 1) * this.AZUBI_SEITE);
+    const heftStand = App.heftStand(sichtbar);
     const pager = seiten > 1 ? `<div class="azubi-pager"><span>Seite ${this._azubiPage + 1} von ${seiten} · ${azubis.length} Azubis</span><div class="btn-group">
         <button class="btn btn-sm btn-secondary" ${this._azubiPage <= 0 ? 'disabled' : ''} onclick="StammdatenTab._azubiSeite(0)" title="Erste Seite">«</button>
         <button class="btn btn-sm btn-secondary" ${this._azubiPage <= 0 ? 'disabled' : ''} onclick="StammdatenTab._azubiSeite(${this._azubiPage - 1})" title="Vorherige Seite">‹</button>
@@ -25579,6 +25728,7 @@ const StammdatenTab = {
           <td><input type="checkbox" class="chk-azubi" value="${s.id}" onchange="StammdatenTab._bulkUpdateBar()"></td>
           <td><strong>${esc(s.nachname)}</strong>, ${esc(s.vorname)} <span title="${esc(amp.label)}">${amp.icon}</span>
             ${vk?'<span style="font-size:12px;padding:1px 4px;background:var(--clr-purple-light);color:var(--clr-purple);border-radius:8px" title="Verkürzte Ausbildung (weniger als 3 Jahre)">V</span>':''}
+            ${s.aktiv && heftStand.get(s.id).frei ? `<span class="wh-marke" title="Wiederholer – kein Berichtsheft mehr nötig: ${esc(heftStand.get(s.id).grund)}">Whl.</span>` : s.aktiv && heftStand.get(s.id).art === 'vermutet' ? `<span class="wh-marke wh-marke--frage" title="Vermutlich Wiederholer: ${esc(heftStand.get(s.id).grund)}">Whl.?</span>` : ''}
             ${oMgl>0?'<span style="font-size:12px;padding:1px 4px;background:var(--clr-red);color:white;border-radius:8px" title="'+oMgl+' Kalenderwoche(n) mit offenen Mängeln (ohne Fehltage)">'+oMgl+'M</span>':''}
             ${wvO?'<span style="font-size:12px;padding:1px 4px;background:var(--clr-amber);color:white;border-radius:8px" title="Offene oder überfällige Wiedervorlage vorhanden">WV</span>':''}
             <div style="font-size:12px;color:var(--clr-text-light)">${esc(s.ibykus_id||'')}${s.zustaendiges_amt && s.zustaendiges_amt !== '93' ? ' <span style="padding:0 3px;background:var(--clr-blue-light);border-radius:4px;font-weight:600">'+esc(App.amtLabel(s.zustaendiges_amt))+'</span>' : ''}</div></td>
@@ -30206,6 +30356,8 @@ const PlanungHandler = {
     }
     this._kampGruppen = gruppen;
     this._kampFensterAktuell = fenster;
+    const nWh = App._wiederholerWeggelassen || 0;
+    const whHinweis = nWh ? `<div style="font-size:12px;color:var(--clr-text-light);margin-top:6px">${nWh} Wiederholer nicht dabei – bereits zur Abschlussprüfung zugelassen, Berichtsheft nicht mehr nötig. <a href="#" onclick="App.closeModal();Wiederholer.dialog();return false">ansehen</a></div>` : '';
     if (!gruppen.length) {
       box.innerHTML = '<div style="padding:16px;text-align:center;color:var(--clr-text-light);font-size:13px">Keine Azubis für diese Auswahl gefunden.</div>';
       return;
@@ -30236,7 +30388,7 @@ const PlanungHandler = {
     <div style="font-size:12px;color:var(--clr-text-light);margin-top:6px">
       „§ n" = Azubis fremder Zuständigkeitsbereiche – sie werden mitkontrolliert;
       die Weitergabe der Ergebnisse läuft danach über „§ Ämter" am Termin.
-    </div>`;
+    </div>${whHinweis}`;
   },
   // Zeitfenster der Kampagne (von/bis als Date): das nächste noch nicht
   // abgelaufene Fenster ab „heute" – Grundlage für Kohortenjahre UND
@@ -31640,7 +31792,9 @@ const KontrolleHandler = {
     // (manually added via "+ Azubi hinzufügen")
     const extraIds = App.query(`SELECT DISTINCT schueler_id FROM kontrollergebnisse WHERE kontrolltermin_id=?`, [terminId]).map(r => r.schueler_id);
     const currentIds = new Set(this.currentSchuelerList.map(s => s.id));
-    const missingIds = extraIds.filter(id => !currentIds.has(id));
+    // Wiederholer mit leerem Bogen bleiben draußen (App.getTerminSchueler)
+    const wiederholerWeg = new Set(App.terminWiederholer(terminId).weg.map(s => s.id));
+    const missingIds = extraIds.filter(id => !currentIds.has(id) && !wiederholerWeg.has(id));
     if (missingIds.length) {
       const placeholders = missingIds.map(() => '?').join(',');
       const extras = App.query(`SELECT * FROM schueler WHERE id IN (${placeholders}) ORDER BY nachname`, missingIds);
@@ -31680,7 +31834,8 @@ const KontrolleHandler = {
     const kw = isNaN(d) ? '' : ' (KW ' + App._isoKW(d) + ')';
     const haupt = [`${wt ? wt + ' ' : ''}${formatDate(t.geplant_datum)}${kw}`, t.typ === 'einsendung' ? '✉︎ Einsendung' : '', ort, `${liste.length} Azubi${liste.length === 1 ? '' : 's'}`, t.pruefer || ''].filter(Boolean).join(' · ');
     const frAj = App.formatTerminFrAj(t.id);
-    const sub = [frAj && frAj !== '–' ? frAj : '', klassen.map(k => k.klassenbezeichnung).join(' + '), t.bemerkung || '', fremde ? `§ ${fremde} fremde Ämter` : ''].filter(Boolean).join(' · ');
+    const whWeg = App.terminWiederholer(t.id).weg.length;
+    const sub = [frAj && frAj !== '–' ? frAj : '', klassen.map(k => k.klassenbezeichnung).join(' + '), t.bemerkung || '', fremde ? `§ ${fremde} fremde Ämter` : '', whWeg ? `${whWeg} Wiederholer nicht aufgeführt (Heft nicht mehr nötig)` : ''].filter(Boolean).join(' · ');
     kurz.innerHTML = `<div class="termin-zeile">
       <span class="tz-label">Termin</span>
       <span class="tz-text"><strong class="tz-name">${esc(haupt)}</strong>${sub ? `<div class="tz-sub">${esc(sub)}</div>` : ''}</span>
@@ -32555,6 +32710,8 @@ const KontrolleHandler = {
     const fehlendeHefte = schueler.filter(s => { const ke = alleKE[s.id]; return ke && ke.anwesend === 0 && !ke.ergebnis && !App.istFremdesAmt(s); }).map(s => s.id);
     const ordnung = this.uebOrdnung();
     const uebCtx = this._uebKontext(terminId);
+    // Einzeln zugeordnete Wiederholer (Heft nicht mehr nötig) kennzeichnen
+    const wiederholerDrin = new Set(App.terminWiederholer(terminId).drin.map(s => s.id));
     const werte = [];
     const gewaehlt = this._uebAuswahl || (this._uebAuswahl = new Set());
     const suchExtra = this._uebSuchExtra = {};
@@ -32649,6 +32806,7 @@ const KontrolleHandler = {
           ${isExtraSchueler ? '<span style="font-size:12px;padding:1px 5px;background:var(--clr-blue-light);color:var(--clr-blue);border-radius:8px;margin-left:4px" title="Manuell hinzugefügt (andere Klasse)">Extra</span>' : ''}
           ${s.zustaendiges_amt && s.zustaendiges_amt !== App.EIGENES_AMT ? `<span style="font-size:12px;padding:1px 5px;background:var(--clr-blue-light);border-radius:8px;margin-left:4px;font-weight:600" title="Fremdes zuständiges Amt: ${esc(App.amtLabel(s.zustaendiges_amt))} – Ergebnis nach der Kontrolle über &quot;§ Ämter&quot; weitergeben">§ ${esc(s.zustaendiges_amt)}</span>` : ''}
           ${App.isVerkuerzer(s.ausbildungsbeginn, s.ausbildungsende, s.id) ? '<span style="font-size:12px;padding:1px 5px;background:var(--clr-purple-light);color:var(--clr-purple);border-radius:8px;margin-left:4px" title="Verkürzte Ausbildung">Verk.</span>' : ''}
+          ${wiederholerDrin.has(s.id) ? '<span class="wh-marke" title="Wiederholer – war bereits zur Abschlussprüfung zugelassen, Berichtsheft nicht mehr nötig">Whl.</span>' : ''}
           ${isPA ? '<span style="font-size:12px;padding:1px 5px;background:var(--clr-red);color:white;border-radius:8px;margin-left:4px;font-weight:700" title="An Prüfungsausschuss übergeben">PA</span>' : ''}
           <div style="font-size:12px;color:var(--clr-text-light)"><span title="${esc(ampel.label)}" aria-label="${esc(ampel.label)}">${ampel.icon}</span> <span class="ueb-sb">${esc(s.ausbildungsstaette||'')}</span>${frName !== '–' ? ` · ${esc(frName)}` : ''}${w.lehrjahr ? ` · ${w.lehrjahr}. Lj.` : ''} ${typeof AzubiSeite!=='undefined'?`<a href="#" onclick="event.preventDefault();AzubiSeite.oeffnen(${s.id}, 'uebersicht', { zurueck: { terminId: ${terminId}, schuelerId: ${s.id} } })" style="color:var(--clr-forest);text-decoration:none" title="Azubi-Seite (Kontakt, Betrieb, Schule, Ausbildungsstand) – mit Rückweg in diese Durchsicht">${svgIcon('dashboard', 12)}</a>`:''}</div>
         </td>
@@ -40087,9 +40245,14 @@ const Workflows = {
       FROM wiedervorlagen w JOIN schueler s ON s.id=w.schueler_id LEFT JOIN betriebe b ON b.id=s.betrieb_id
       WHERE w.status IN ('offen','ueberfaellig') ORDER BY b.name, s.nachname`);
     const gruppen = {};
+    // Wiederholer müssen kein Heft mehr nachreichen: keine Erinnerung, außer
+    // die Wiedervorlage wurde ausdrücklich angehakt
+    const sids = [...new Set(rows.map(w => w.schueler_id))];
+    const heft = wahl || !sids.length ? null : App.heftStand(App.query(`SELECT * FROM schueler WHERE id IN (${sids.join(',')})`));
     rows.forEach(w => {
       if (wahl && !wahl.has(Number(w.id))) return;
       if (App.istFremdesAmt(w)) return;
+      if (heft && w.art !== 'beratung_betrieb' && heft.get(w.schueler_id)?.frei) return;
       const ueberfaellig = w.status === 'ueberfaellig' || (w.frist_datum && w.frist_datum < heute);
       if (nurUeberfaellig && !ueberfaellig) return;
       const key = w.betrieb_id || ('n:' + (w.ausbildungsstaette || '?'));
@@ -43944,6 +44107,7 @@ const AzubiSeite = {
             <span class="az-ampel" title="${esc(ampel.label || '')}">${ampel.icon || ''}</span>
             <h1>${esc(s.nachname)}, ${esc(s.vorname)}</h1>
             <span class="badge-status ${statusKlasse}">${esc(status)}</span>
+            ${s.aktiv && App.heftStandVon(s).frei ? '<span class="badge-status badge-wiederholer">Wiederholer – kein Heft mehr nötig</span>' : ''}
             ${s.ibykus_id ? `<span class="az-ident" title="IBYKUS-Ident">${esc(s.ibykus_id)}</span>` : ''}
             ${App.menue('Termin', [
               { label: '▸ Einzeltermin jetzt starten', onclick: `AzubiSeite.einzelterminStarten(${s.id})`, title: 'Legt einen Einzeltermin für heute nur mit diesem Azubi an und öffnet gleich die Durchsicht' },
@@ -43975,6 +44139,11 @@ const AzubiSeite = {
     if (this._springe) { const ziel = this._springe; this._springe = ''; setTimeout(() => this.springe(ziel), 60); }
   },
 
+  heftPflicht(id, wert) {
+    App.heftPflichtSetzen([id], wert);
+    App.toast(wert === 'frei' ? 'Kein Berichtsheft mehr nötig – wird nicht mehr eingeladen' : wert === 'pflicht' ? 'Legt das Berichtsheft weiter vor' : 'Automatisch nach Prüfung und Zulassung', 'success');
+    this.render();
+  },
   // ── Übersicht: alles Wesentliche auf einen Blick, nichts zum Tippen ──
   _uebersicht(s, k) {
     const el = document.getElementById('azTeil_uebersicht');
@@ -43988,7 +44157,13 @@ const AzubiSeite = {
     const link = (art, wert) => wert ? `<a href="${art}:${esc(String(wert).replace(/\s+/g, ''))}">${esc(wert)}</a>` : '';
     const alter = s.geburtsdatum && typeof Phasen !== 'undefined' ? Phasen.alterZuStichtag(s.geburtsdatum, new Date()) : null;
     const dauer = (s.regulaer_dauer_monate || 36) - (s.verkuerzung_monate || 0);
+    const heft = App.heftStandVon(s);
+    const heftWahl = String(s.heft_pflicht || '').split(':')[0];
+    const heftZeile = `<select class="form-control az-heftpflicht" aria-label="Berichtsheft vorlegen" onchange="AzubiSeite.heftPflicht(${s.id}, this.value)">
+        ${[['', 'automatisch'], ['frei', 'nicht mehr nötig (Wiederholer)'], ['pflicht', 'legt weiter vor']].map(([v, l]) => `<option value="${v}" ${heftWahl === v ? 'selected' : ''}>${l}</option>`).join('')}
+      </select>${heft.frei ? `<div>Kein Berichtsheft mehr nötig: ${esc(heft.grund)}</div>` : heft.art === 'vermutet' ? `<div>Vermutlich Wiederholer (${esc(heft.grund)}) – bitte festlegen.</div>` : heftWahl ? '' : '<div>Legt das Berichtsheft vor.</div>'}`;
     const statusZeilen = [
+      s.aktiv ? zeile('Berichtsheft', heftZeile, { roh: true }) : '',
       zeile('Status', s.status || (s.aktiv ? 'aktiv' : 'inaktiv')),
       s.inaktiv_datum ? zeile('Seit', formatDate(s.inaktiv_datum) + (s.inaktiv_grund ? ' · ' + s.inaktiv_grund : '')) : '',
       zeile('BAV-Status (IBYKUS)', s.bav_status),
@@ -44242,6 +44417,89 @@ const AzubiSeite = {
   },
 };
 
+// ── wiederholer.js ──
+// ═══════════════════════════════════════════════════════════════════
+//  Wiederholer: wer einmal zur Abschlussprüfung zugelassen war, legt sein
+//  Berichtsheft nicht mehr vor (Vorgabe der Sachbearbeitung, Dez. 2026).
+//  Die Regel steht im Kern (App.heftStand); hier ist der Dialog, in dem
+//  vermutete Wiederholer mit einem Klick bestätigt werden.
+// ═══════════════════════════════════════════════════════════════════
+const Wiederholer = {
+  // Zeilen des Dialogs: vermutete zuerst, dann die sicher erkannten
+  zeilen() {
+    const alle = App.query(`SELECT s.*, j.bezeichnung AS jahrgang FROM schueler s
+      LEFT JOIN abschlussjahrgaenge j ON s.jahrgang_id=j.id WHERE s.aktiv=1 ORDER BY s.nachname, s.vorname`);
+    const stand = App.heftStand(alle);
+    const wv = new Map(App.query("SELECT schueler_id, COUNT(*) AS n FROM wiedervorlagen WHERE status IN ('offen','ueberfaellig') AND COALESCE(art,'')!='beratung_betrieb' GROUP BY schueler_id").map(r => [r.schueler_id, r.n]));
+    const mit = alle.map(s => ({ s, st: stand.get(s.id), wv: wv.get(s.id) || 0 }));
+    return {
+      vermutet: mit.filter(x => x.st.art === 'vermutet'),
+      frei: mit.filter(x => x.st.frei),
+      pflicht: mit.filter(x => x.st.art === 'hand' && !x.st.frei),
+    };
+  },
+  dialog() {
+    const z = this.zeilen();
+    const zeile = (x, an) => `<tr>
+        <td><input type="checkbox" class="chk-wh" value="${x.s.id}" ${an ? 'checked' : ''} aria-label="${esc(x.s.nachname)}, ${esc(x.s.vorname)} auswählen"></td>
+        <td><a href="#" onclick="App.closeModal();AzubiSeite.oeffnen(${x.s.id});return false"><strong>${esc(x.s.nachname)}</strong>, ${esc(x.s.vorname)}</a><div class="wh-leise">${esc(x.s.ausbildungsstaette || '')}</div></td>
+        <td>${esc(x.s.jahrgang || '–')}</td>
+        <td>${x.s.ausbildungsbeginn ? formatDate(x.s.ausbildungsbeginn) : '–'} – ${x.s.ausbildungsende ? formatDate(x.s.ausbildungsende) : '–'}</td>
+        <td>${esc(x.st.grund)}</td>
+        <td>${x.wv || '–'}</td></tr>`;
+    const tabelle = (liste, an, id) => `<div class="wh-tabelle"><table class="data-table" id="${id}" data-kein-export><thead><tr>
+        <th><input type="checkbox" ${an ? 'checked' : ''} aria-label="Alle dieser Liste auswählen" onchange="document.querySelectorAll('#${id} .chk-wh').forEach(c=>{c.checked=this.checked})"></th>
+        <th>Azubi</th><th>Jahrgang</th><th>Ausbildung</th><th>Warum</th><th title="Offene Wiedervorlagen zum Berichtsheft">Offene WV</th></tr></thead><tbody>
+        ${liste.map(x => zeile(x, an)).join('')}</tbody></table></div>`;
+    App.openModal('Wiederholer – Berichtsheft nicht mehr nötig', `
+      <p style="font-size:13px;margin-bottom:10px">Wer schon einmal zur Abschlussprüfung zugelassen war und die Ausbildung verlängert, muss sein Berichtsheft nicht mehr vorlegen. Diese Azubis fallen aus geplanten Terminen, Kampagnen, Ankündigungen und Sammel-Erinnerungen heraus.</p>
+      <h4>Vermutlich Wiederholer – bitte bestätigen (${z.vermutet.length})</h4>
+      ${z.vermutet.length ? `<p class="wh-leise">Der Vertrag läuft länger als die reguläre Ausbildungszeit, eine Teilzeit oder Unterbrechung ist nicht eingetragen. Das kann auch eine Verlängerung ohne frühere Zulassung oder eine nicht erfasste Teilzeit sein. Bis zur Bestätigung werden diese Azubis weiter eingeladen.</p>${tabelle(z.vermutet, true, 'whVermutet')}`
+        : '<p class="wh-leise">Zurzeit niemand.</p>'}
+      <h4 style="margin-top:14px">Kein Berichtsheft mehr nötig (${z.frei.length})</h4>
+      ${z.frei.length ? tabelle(z.frei, false, 'whFrei') : '<p class="wh-leise">Zurzeit niemand.</p>'}
+      ${z.pflicht.length ? `<h4 style="margin-top:14px">Von Hand: legt weiter vor (${z.pflicht.length})</h4>${tabelle(z.pflicht, false, 'whPflicht')}` : ''}
+      <label style="display:flex;gap:6px;align-items:center;margin-top:12px;font-size:13px;cursor:pointer"><input type="checkbox" id="whWv" checked> Bei „Kein Heft mehr nötig“: offene Wiedervorlagen zum Berichtsheft als erledigt vermerken</label>
+    `, `<button class="btn btn-secondary" onclick="App.closeModal()">Schließen</button>
+        <button class="btn btn-secondary" onclick="Wiederholer.setzen('pflicht')" title="Die Angehakten legen ihr Heft weiter vor (z.B. Teilzeit oder noch nie zugelassen)">Muss weiter vorlegen</button>
+        <button class="btn btn-primary" onclick="Wiederholer.setzen('frei')">✓ Kein Heft mehr nötig</button>`);
+    if (typeof _makeModalWide === 'function') _makeModalWide();
+  },
+  setzen(wert) {
+    const ids = [...document.querySelectorAll('.chk-wh')].filter(c => c.checked).map(c => parseInt(c.value));
+    if (!ids.length) return App.toast('Bitte mindestens einen Azubi anhaken', 'warning');
+    const wvZu = wert === 'frei' && !!document.getElementById('whWv')?.checked;
+    const r = this.anwenden(ids, wert, wvZu);
+    App.closeModal();
+    App.toast(wert === 'frei'
+      ? `${ids.length} Azubi${ids.length === 1 ? '' : 's'}: kein Berichtsheft mehr nötig${r.wv ? ` · ${r.wv} Wiedervorlage${r.wv === 1 ? '' : 'n'} erledigt` : ''}`
+      : `${ids.length} Azubi${ids.length === 1 ? '' : 's'}: Heft wird weiter vorgelegt`, 'success');
+    try { App.renderCurrentView(); } catch(e) {}
+  },
+  anwenden(ids, wert, wvErledigen) {
+    const n = App.heftPflichtSetzen(ids, wert);
+    let wv = 0;
+    if (wert === 'frei' && wvErledigen) {
+      ids.forEach(sid => {
+        App.query("SELECT id FROM wiedervorlagen WHERE schueler_id=? AND status IN ('offen','ueberfaellig') AND COALESCE(art,'')!='beratung_betrieb'", [sid]).forEach(w => {
+          App.run("UPDATE wiedervorlagen SET status='erledigt', erledigt_datum=?, erledigt_bemerkung=?, geaendert_am=datetime('now','localtime') WHERE id=?",
+            [App._heuteIso(), 'Wiederholer – bereits zur Abschlussprüfung zugelassen, Berichtsheft nicht mehr nötig', w.id]);
+          wv++;
+        });
+      });
+    }
+    return { n, wv };
+  },
+  // Einzeln zugeordnete Wiederholer aus einem geplanten Termin nehmen
+  ausTerminNehmen(terminId) {
+    const r = App.terminWiederholer(terminId);
+    r.drin.forEach(s => App.deleteKontrollergebnisKaskade(terminId, s.id));
+    App.invalidateTerminCache();
+    App.toast(`${r.drin.length} Wiederholer aus dem Termin genommen`, 'success');
+    try { App.renderCurrentView(); } catch(e) {}
+  },
+};
+
 // ── termin-seite.js ──
 // ══════════════════════════════════════════════════════════════
 //  TERMIN-SEITE: ein Ort je Termin statt vier (UI-Vereinfachung Paket 7)
@@ -44433,6 +44691,8 @@ const TerminSeite = {
       klassen.length ? klassen.map(kl => `${esc(kl.klassenbezeichnung)} (${esc(kl.schule)})`).join(', ') : (t.typ === 'einsendung' ? 'einzeln zugeordnet' : 'ohne Klasse'),
       st.fremde ? `${st.fremde} aus fremden Ämtern` : '',
     ].filter(Boolean).join(' · ');
+    const wh = App.terminWiederholer(id);
+    const namen = (l) => l.map(s => esc(`${s.nachname}, ${s.vorname}`)).join(' · ');
     const az = Workflows.azubiBccEmpfaenger(id, false);
     const azubis = `${az.kreis.length} Azubi${az.kreis.length === 1 ? '' : 's'}${az.kreis.length ? ` · ${az.emails.length} mit eigener E-Mail` : ''}`;
     return `
@@ -44440,6 +44700,8 @@ const TerminSeite = {
       ${this._zeile('Betriebe ankündigen', betriebe, st.abg ? '' : `<button class="btn btn-sm btn-secondary" onclick="Workflows.seriendruckBetriebe(${id})" title="Ankündigung je Betrieb: E-Mail, Brief oder CSV">▤ Betriebe anschreiben</button>`)}
       ${this._zeile('Azubis ankündigen', azubis, st.abg ? '' : `<button class="btn btn-sm btn-secondary" onclick="Workflows.emailAzubisBCC(${id})" title="Eine E-Mail an alle Azubis des Termins – alle Empfänger im BCC">✉︎ Azubis anschreiben (BCC)</button>`)}
       ${this._zeile('Teilnehmer', teilnehmer, `<button class="btn btn-sm btn-secondary" onclick="PlanungHandler.editTermin(${id})">✎ Termin bearbeiten</button>`)}
+      ${wh.weg.length ? this._zeile('Wiederholer', `${wh.weg.length} nicht eingeladen – Heft nicht mehr nötig: ${namen(wh.weg)}`, `<button class="btn btn-sm btn-secondary" onclick="Wiederholer.dialog()">Ansehen</button>`) : ''}
+      ${wh.drin.length ? this._zeile('Wiederholer im Termin', `${wh.drin.length} einzeln zugeordnet, Heft nicht mehr nötig: ${namen(wh.drin)}`, `<button class="btn btn-sm btn-secondary" onclick="Wiederholer.ausTerminNehmen(${id})">Herausnehmen</button>`) : ''}
       ${this._zeile('Ort und Zeit', `${formatDate(t.geplant_datum)} (KW ${getKW(t.geplant_datum)})${ortBs ? ' · ' + esc(ortBs.name) + (ortBs.ort ? ', ' + esc(ortBs.ort) : '') : ' · <em>ohne Ort</em>'}${t.pruefer ? ' · ' + esc(t.pruefer) : ''}`, '')}`;
   },
 
