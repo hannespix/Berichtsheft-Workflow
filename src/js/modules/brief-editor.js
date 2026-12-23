@@ -195,6 +195,7 @@ const BriefEditor = {
     try {
       App.downloadBlob(Workflows.briefPdfBytes(ms), this._dateiname(ms, 'pdf'), 'application/pdf');
       App.toast(ms.length === 1 ? 'Brief als PDF erstellt' : `PDF mit ${ms.length} Briefen erstellt`, 'success');
+      this._versandMerken(ms, 'brief');
     } catch(e) { console.error('Brief-PDF:', e); App.toast('PDF konnte nicht erstellt werden: ' + (e.message || e), 'error'); }
   },
   word(alle) {
@@ -202,6 +203,7 @@ const BriefEditor = {
     try {
       App.downloadBlob(this.docxBytes(ms), this._dateiname(ms, 'docx'), App.EML_TYPEN.docx);
       App.toast(ms.length === 1 ? 'Brief als Word-Datei erstellt' : `Word-Datei mit ${ms.length} Briefen erstellt (je Brief ein Abschnitt)`, 'success');
+      this._versandMerken(ms, 'brief');
     } catch(e) { console.error('Brief-Word:', e); App.toast('Word-Datei konnte nicht erstellt werden: ' + (e.message || e), 'error'); }
   },
   eml(alle) {
@@ -227,8 +229,20 @@ const BriefEditor = {
         App.downloadBlob(zip.generate({ type: 'uint8array', compression: 'DEFLATE' }), this._dateiname(ms, 'zip'), 'application/zip');
       }
       ms.forEach(m => this._versandVermerken(m));
+      this._versandMerken(ms, 'entwurf');
       App.toast(ms.length === 1 ? 'E-Mail-Entwurf erstellt – doppelklicken, in Outlook senden' : `${ms.length} E-Mail-Entwürfe als ZIP erstellt`, 'success', 8000);
     } catch(e) { console.error('Brief-E-Mail:', e); App.toast('E-Mail-Entwurf konnte nicht erstellt werden: ' + (e.message || e), 'error'); }
+  },
+  // Stand am Termin (für alle sichtbar), auch in der E-Mail-Liste und auf der Termin-Seite
+  _versandMerken(ms, weg) {
+    const tid = this._stand && this._stand.terminId; if (!tid) return;
+    ms.forEach(m => {
+      const stand = {};
+      (m.azubiIds || []).forEach(id => { stand[String(id)] = App.ergebnisStand(App.query('SELECT * FROM kontrollergebnisse WHERE kontrolltermin_id=? AND schueler_id=?', [tid, id])[0]); });
+      App.versandMerken(tid, m.isDone ? 'betrieb' : 'betrieb_vor', m.azubiIds || [], { weg, typ: m.typ, stand });
+    });
+    if (Workflows._nachbereitungMelden) Workflows._nachbereitungMelden(tid);
+    try { if (App.currentView === 'termin' && typeof TerminSeite !== 'undefined') TerminSeite.render(); } catch(e) {}
   },
   // Versandnachweis an den offenen Wiedervorlagen (Mängel/Nachholung)
   _versandVermerken(m) {

@@ -325,7 +325,7 @@ console.log('\n══ Art der E-Mails wählen: Alle · Mängel · In Ordnung · 
   check(download === null, 'Ohne gewählte Art entsteht kein ZIP');
   Workflows.mailArt('maengel', true);
   check(offen() === 'A' && azubis() === 'Maier' && sichtbar() === 'AE' && !/id="mailArtAlle" checked/.test(Workflows._mailArtenHtml()), 'Nur Mängel: Mängelmitteilung an den Betrieb, eigene E-Mail nur des Azubis mit Nacharbeit, Betrieb ohne E-Mail (Brief) bleibt');
-  check(/3 Betriebe mit einer anderen Art von E-Mail sind ausgeblendet/.test(Workflows._betriebMailListeHtml()) && /Nächste öffnen \(1 von 1\)/.test(Workflows._betriebMailFussHtml()), 'Hinweis auf die ausgeblendeten Betriebe; Fußzeile zählt nur die Auswahl');
+  check(/3 Betriebe mit einer anderen Art von E-Mail sind ausgeblendet/.test(Workflows._betriebMailListeHtml()) && /Outlook-Entwürfe \(ZIP\): 1 Betrieb \+ 1 Azubi</.test(Workflows._betriebMailFussHtml()), 'Hinweis auf die ausgeblendeten Betriebe; Fußzeile zählt nur die Auswahl');
   // nur In Ordnung
   Workflows.mailArt('maengel', false); Workflows.mailArt('ok', true);
   check(offen() === 'BC' && azubis() === 'Nagel' && sichtbar() === 'ABC', 'Nur In Ordnung: Bestätigungen an die Betriebe; der Azubi ohne Beanstandung im Mängel-Betrieb bekommt seine eigene E-Mail');
@@ -351,8 +351,15 @@ console.log('\n══ Art der E-Mails wählen: Alle · Mängel · In Ordnung · 
   check(offen() === 'AB' && sichtbar() === 'ABCDE' && /id="mailArtAlle" checked/.test(Workflows._mailArtenHtml()), '„Alle“ stellt die ganze Liste wieder her; offen sind nur noch die übrigen');
   Workflows.betriebMailsAlsZip();
   zip = new sandbox.PizZip(download.bytes);
-  check(Object.keys(zip.files).filter(n => /_Betrieb_/.test(n)).length === 4 && !/Auswahl:/.test(zip.file('LIESMICH.txt').asText()) && !!App.scalar("SELECT COALESCE(nachbereitet_am,'') FROM kontrolltermine WHERE id=600"),
-    'Alle Arten: ZIP mit allen vier Betrieben, danach gilt der Termin als nachbereitet');
+  check(Object.keys(zip.files).filter(n => /_Betrieb_/.test(n)).length === 2 && !/Auswahl:/.test(zip.file('LIESMICH.txt').asText()) && /Nur die noch offenen/.test(zip.file('LIESMICH.txt').asText()) && Workflows._betriebMailOffen().length === 0,
+    'Alle Arten: ZIP mit den zwei noch offenen Betrieben, danach ist keiner mehr offen');
+  const schritt = () => App.nachbereitungStand(600).schritte.find(x => x.key === 'betriebe');
+  check(schritt().offen.length === 1 && schritt().offen[0].ohneMail && !App.scalar("SELECT COALESCE(nachbereitet_am,'') FROM kontrolltermine WHERE id=600"), 'Der Betrieb ohne E-Mail (Brief) ist noch offen – nicht nachbereitet');
+  Workflows.versandVonHand(ix(24), true);
+  App.nachbereitungStand(600).schritte.forEach(x => { if (x.key !== 'betriebe') App.nachbereitungVonHand(600, x.key, 'hand'); });
+  check(App.nachbereitungStand(600).ok && !!App.scalar("SELECT COALESCE(nachbereitet_am,'') FROM kontrolltermine WHERE id=600"), 'Alle Schritte erledigt: nachbereitet');
+  Workflows.betriebMailsAlsZip(true);
+  check(Object.keys(new sandbox.PizZip(download.bytes).files).filter(n => /_Betrieb_/.test(n)).length === 4, 'Menü „Alle noch einmal“: wieder alle vier Betriebe');
   // Auswahl bleibt beim erneuten Öffnen desselben Termins, gilt nicht vor der Durchsicht
   Workflows.mailArt('ok', false);
   Workflows.emailBetriebIndividuell(600);
@@ -360,7 +367,7 @@ console.log('\n══ Art der E-Mails wählen: Alle · Mängel · In Ordnung · 
   Workflows.emailBetriebIndividuell(400);
   check(!/mailArten/.test(Workflows._betriebMailOptionenHtml()) && Workflows._betriebMailInAuswahl(0) && Workflows._individualData.arten.ok === true, 'Vor der Durchsicht (Ankündigung): keine Auswahl, alle E-Mails in der Liste');
   const W = read('src/js/modules/workflows.js'), C = read('src/css/styles.css'), V = read('src/js/modules/views.js');
-  check((W.match(/!this\._betriebMailOffen\(true\)\.length/g) || []).length === 3, '„Termin nachbereitet“ prüft alle Betriebe, nicht nur die Auswahl');
+  check((W.match(/this\._nachbereitungMelden\(/g) || []).length >= 5, 'Jeder Versandweg prüft danach alle Schritte des Termins');
   check(/\.mail-arten \{[^}]*font-size: 12px/.test(C) && !/\.mail-arten[a-z-]*[^{]*\{[^}]*#[0-9a-fA-F]{3,6}/.test(C) && /Art der E-Mails wählen/.test(V), 'Gestaltung ohne feste Farben, Hilfe erklärt die Auswahl');
 }
 

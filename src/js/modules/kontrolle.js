@@ -4072,9 +4072,6 @@ const KontrolleHandler = {
           <input type="checkbox" id="wizNachholungWV" checked style="accent-color:var(--clr-forest)"> Wiedervorlage „Nachholung" anlegen, Frist
           <input type="date" class="form-control" id="wizNachholungFrist" value="${nachholFrist}" style="width:140px;padding:3px 6px;font-size:12px">
         </label>
-        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;margin-top:4px">
-          <input type="checkbox" id="wizNachholungMail" checked style="accent-color:var(--clr-forest)"> ✉︎ Nachhol-Aufforderung an die Betriebe öffnen
-        </label>
       </div>` : ''}
       <div style="display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap">
         ${Object.entries(results).map(([k,v]) => `<span style="padding:4px 10px;background:${k==='in_ordnung'?'var(--clr-green-light)':'var(--clr-red-light)'};border-radius:10px;font-size:12px">${eLbl[k]||k}: <strong>${v}</strong></span>`).join('')}
@@ -4101,28 +4098,10 @@ const KontrolleHandler = {
         </div>
       </div>` : ''}
 
-      <!-- Step 3: Nachbereitungs-Optionen -->
-      <div style="border:1px solid var(--clr-sand);border-radius:var(--radius);padding:12px;margin-bottom:12px">
-        <strong style="font-size:13px;color:var(--clr-forest)">Nachbereitung</strong>
-        <div style="display:flex;flex-direction:column;gap:6px;margin-top:8px;font-size:13px">
-          <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
-            <input type="checkbox" id="wizPDF" checked style="accent-color:var(--clr-forest)"> ▤ PDFs für mangelhafte Azubis generieren (${mangelhafte.length})
-          </label>
-          <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
-            <input type="checkbox" id="wizEmailSchule" style="accent-color:var(--clr-forest)"> ✉︎ Ergebnis-Zusammenfassung an Schule senden
-          </label>
-          <label style="display:flex;align-items:center;gap:6px;cursor:pointer">
-            <input type="checkbox" id="wizBetriebe" ${mangelhafte.length?'checked':''} style="accent-color:var(--clr-forest)"> ▤ Betriebe bei Mängeln anschreiben (Seriendruck)
-          </label>
-          ${fremde.length ? `<label style="display:flex;align-items:center;gap:6px;cursor:pointer">
-            <input type="checkbox" id="wizAemter" checked style="accent-color:var(--clr-forest)"> § Ergebnisse an ${fremdeAemter.length} fremde(s) Amt/Ämter weitergeben (${fremde.length} Azubis: ${esc(fremdeAemter.map(a => App.amtLabel(a)).join(', '))})
-          </label>` : ''}
-        </div>
-      </div>
-
+      <p class="ts-hinweis" style="margin-bottom:12px">Danach öffnet sich die Termin-Seite mit den Schritten der Nachbereitung: Ergebnisse an die Schule, Mitteilungen an die Betriebe (mit Bögen)${fremde.length ? `, Übergabe an ${fremdeAemter.length} andere${fremdeAemter.length === 1 ? 's Amt' : ' Ämter'}` : ''}. Was verschickt ist, hakt sich dort ab.</p>
       <div class="form-group"><label>Durchführungsdatum</label><input type="date" class="form-control" id="mAbschlDatum" value="${todayStr()}"></div>
     `, `<button class="btn btn-secondary" onclick="App.closeModal()">Abbrechen</button>
-        <button class="btn btn-success" onclick="KontrolleHandler.doAbschliessen()">✓ Abschließen + Nachbereitung starten</button>`);
+        <button class="btn btn-success" onclick="KontrolleHandler.doAbschliessen()">✓ Abschließen, weiter zur Nachbereitung</button>`);
   },
 
   doAbschliessen() {
@@ -4169,6 +4148,13 @@ const KontrolleHandler = {
       });
     }
 
+    // Die Frist aus dem Dialog gilt auch für die E-Mails der Nachbereitung –
+    // solange dort nichts eingetragen und kein Nachholtermin angelegt ist
+    if (nachholIds.length) {
+      const frist = document.getElementById('wizNachholungFrist')?.value, n = App.nachholung(tid);
+      if (frist && n.quelle === 'standard' && frist !== n.datum) App.nachholungSetzen(tid, { datum: frist });
+    }
+
     // 1c) „Wird digital nachgereicht“ → Wiedervorlage mit Frist (folgt später dem Ergebnis)
     let digitalWV = 0;
     if (document.getElementById('wizDigitalWV')?.checked) {
@@ -4200,69 +4186,25 @@ const KontrolleHandler = {
 
     // 3) Set termin status
     App.run("UPDATE kontrolltermine SET status='durchgefuehrt', durchgefuehrt_datum=? WHERE id=?", [datum, tid]);
-    // Statuskette: Abschluss-Assistent = Nachbereitung (Archiv, WV, Mitteilungen)
-    App.terminSchritt(tid, 'nachbereitet');
-    App.closeModal();
-
-    // 4) Post-actions
-    const doPDF = document.getElementById('wizPDF')?.checked;
-    const doEmail = document.getElementById('wizEmailSchule')?.checked;
-    const doBetriebe = document.getElementById('wizBetriebe')?.checked;
-
-    if (doPDF) {
-      // Generate PDFs for mangelhafte only
-      const mangelIds = [];
-      this.currentSchuelerList.forEach(s => {
-        const ke = App.query('SELECT ergebnis FROM kontrollergebnisse WHERE kontrolltermin_id=? AND schueler_id=?', [tid, s.id])[0];
-        if (ke?.ergebnis && ke.ergebnis !== 'in_ordnung') mangelIds.push(s.id);
-      });
-      if (mangelIds.length) {
-        setTimeout(() => PlanungHandler.exportTerminPDF(tid, mangelIds), 300);
-      } else {
-        App.toast('Keine mangelhaften Bögen – kein PDF erzeugt', 'info');
-      }
-    }
-    const doAemter = document.getElementById('wizAemter')?.checked;
-    const doNachholMail = document.getElementById('wizNachholungMail')?.checked && nachholIds.length;
+    // „Nachbereitet“ folgt aus den Schritten (Schule, Betriebe, Ämter) – nicht
+    // schon aus dem Abschluss; nur wenn nichts zu verschicken ist oder alles
+    // schon verschickt war, ist der Termin damit fertig
     const anzWV = document.querySelectorAll('.wv-auto:checked').length;
-    const nachholFrist = document.getElementById('wizNachholungFrist')?.value;
-    this._folgeDialoge([
-      doEmail && ['Ergebnisse an die Schule', () => Workflows.emailSchule(tid)],
-      doBetriebe && ['Betriebe anschreiben', () => Workflows.seriendruckBetriebe(tid)],
-      doAemter && ['Fremde Ämter', () => PlanungHandler.fremdeAemter(tid)],
-      doNachholMail && ['Nachhol-Aufforderung', () => Workflows.emailNachholung(tid, nachholIds, nachholFrist)],
-    ].filter(Boolean), tid, doPDF ? 1000 : 300);
+    try { App.invalidateTerminCache(); } catch(e) {}
+    const fertig = App.nachbereitungPruefen(tid);
+    App.closeModal();
 
     App.hideLoading();
     App.toast(`Kontrolle abgeschlossen – Archiv-Bögen erstellt, ${anzWV} Wiedervorlage(n)${nachholIds.length ? `, ${nachholIds.length} Nachholung(en) für Abwesende` : ''}${digitalWV ? `, ${digitalWV} Berichtsheft(e) werden digital nachgereicht` : ''}`, 'success');
-    // Zurück in die Übersicht (mit Abschluss-Banner), nicht auf einen beliebigen Azubi
+    // Weiter auf der Termin-Seite: dort stehen die Schritte der Nachbereitung
     this._viewMode = 'uebersicht';
-    this.renderUebersicht();
-  },
-
-  // Nachbereitung Schritt für Schritt: das nächste Fenster öffnet sich erst,
-  // wenn das vorige geschlossen ist. Vorher liefen alle auf Zeit – „Betriebe
-  // anschreiben“ wurde nach 0,7 s vom nächsten Fenster verdrängt und ging unter.
-  async _folgeDialoge(liste, tid, wartezeit) {
-    const warte = ms => new Promise(r => setTimeout(r, ms));
-    const offen = () => ['modalOverlay', 'dlgOverlay'].some(id => { const el = document.getElementById(id); return el && el.classList.contains('active'); });
-    await warte(wartezeit);
-    for (let i = 0; i < liste.length; i++) {
-      while (offen()) await warte(300);
-      // Termin oder Ansicht verlassen: nicht mehr hineinplatzen, sondern sagen, was fehlt
-      if (App.currentView !== 'kontrolle' || this.currentTerminId !== tid) {
-        App.toast(`Nachbereitung noch offen: ${liste.slice(i).map(x => x[0]).join(' · ')} – auf der Termin-Seite unter „Nachbereitung“`, 'warning', 12000);
-        return;
-      }
-      if (liste.length > 1) App.toast(`Nachbereitung ${i + 1} von ${liste.length}: ${liste[i][0]}`, 'info');
-      try { await liste[i][1](); } catch(e) { console.warn('Nachbereitung:', liste[i][0], e); }
-      await warte(500);
-    }
+    if (typeof TerminSeite !== 'undefined') TerminSeite.oeffnen(tid, fertig ? 'export' : 'nachbereitung');
+    else this.renderUebersicht();
   },
 
   async reopenKontrolle() {
     if (!(await App.confirm('Termin wieder öffnen?\n\nDer Status wird auf „geplant" zurückgesetzt und das Durchführungsdatum gelöscht. Die archivierten Durchsichtsbögen bleiben erhalten und werden beim erneuten Abschließen aktualisiert (kein Doppel-Eintrag).', { titel: 'Kontrolle öffnen', ok: 'Wieder öffnen' }))) return;
-    App.run("UPDATE kontrolltermine SET status='geplant', durchgefuehrt_datum='' WHERE id=?", [this.currentTerminId]);
+    App.run("UPDATE kontrolltermine SET status='geplant', durchgefuehrt_datum='', nachbereitet_am='' WHERE id=?", [this.currentTerminId]);
     App.toast('Kontrolle wieder geöffnet', 'success');
     this.renderKontrolleView();
   },

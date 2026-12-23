@@ -452,21 +452,26 @@ console.log('\n══ E-Mails an Betriebe: Arbeitsliste, kompakter Mängel-Block
   let modal = null; App.openModal = (t, b, f) => { modal = { t, b, f }; }; App.closeModal = () => {};
   Workflows.emailBetriebIndividuell(900);
   check(modal && /E-Mails an 2 Betriebe/.test(modal.t) && /id="betriebMailListe"/.test(modal.b) && /id="betriebMailFuss"/.test(modal.f), 'Ein Dialog mit Liste und Fußzeile');
-  check(/✉︎ Nächste öffnen \(1 von 1\)/.test(modal.f), 'Fußzeile: „Nächste öffnen (1 von 1)“ – der Betrieb ohne E-Mail zählt nicht');
+  check(Workflows._betriebMailOffen().length === 1 && /✉︎ Nächste einzeln öffnen \(Gärtnerei Mail\)/.test(modal.f), 'Fußzeile: „Nächste einzeln öffnen“ im Menü – der Betrieb ohne E-Mail zählt nicht');
   check(/Gärtnerei Mail/.test(modal.b) && /Mängelmitteilung/.test(modal.b) && /→ Unterschriften des\/der Auszubildenden nachholen \(1 Woche: AJ 2: KW 40\)/.test(modal.b) && /Keine E-Mail hinterlegt/.test(modal.b) && /✎ Brief/.test(modal.b) && /Workflows\.briefeBearbeiten\(900, \{ nurKey:/.test(modal.b), 'Zeilen: Vorlage, Nachzuholendes je Azubi, Brief-Knopf ohne E-Mail');
   check(!/E-Mail \$\{i\} von \$\{mit\.length\}/.test(W_SRC) && !/btnNaechsteMail/.test(W_SRC) && /_naechsteBetriebMail\(\) \{/.test(W_SRC), 'Keine Kette von Zwischendialogen mehr');
   const d = Workflows._individualData;
   check(Workflows._betriebMailOffen().length === 1 && Workflows._betriebMailOffen()[0].g.name === 'Gärtnerei Mail', 'Offen ist genau der Betrieb mit E-Mail');
   toasts.length = 0;
   Workflows._naechsteBetriebMail();
-  check(d.status[0] && /^\d{2}:\d{2}$/.test(d.status[0].zeit) && /^mailto:mail@example\.org\?subject=/.test(sandbox.location.href), 'Nächste öffnen: Outlook-Link gestartet, Zeile als geöffnet gemerkt');
+  check(d.status[0] && /^geöffnet \d{2}\.\d{2}\.\d{4}, \d{2}:\d{2}/.test(d.status[0].zeit) && /^mailto:mail@example\.org\?subject=/.test(sandbox.location.href), 'Nächste öffnen: Outlook-Link gestartet, Zeile als geöffnet gemerkt');
   const w950 = App.query('SELECT * FROM wiedervorlagen WHERE id=950')[0];
   check(w950.versand_datum === '2026-09-15' && w950.versand_art === 'email' && w950.mahnstufe === 1, `Versandnachweis an der Wiedervorlage des Azubis (${w950.versand_datum}, Stufe ${w950.mahnstufe})`);
   const notizen = () => App.scalar('SELECT COUNT(*) FROM wiedervorlage_notizen WHERE wiedervorlage_id=950');
   check(notizen() === 1 && /Mängelmitteilung per E-Mail versendet/.test(App.scalar('SELECT notiz FROM wiedervorlage_notizen WHERE wiedervorlage_id=950')), 'Notiz „Mängelmitteilung per E-Mail versendet“');
-  check(App.scalar('SELECT nachbereitet_am FROM kontrolltermine WHERE id=900') === App._heuteIso(), 'Alle Betriebe mit E-Mail geöffnet → Termin nachbereitet');
+  {
+    const offen = App.nachbereitungStand(900).schritte.flatMap(x => x.offen.map(o => o.name));
+    check(!App.scalar('SELECT nachbereitet_am FROM kontrolltermine WHERE id=900') && offen.includes('Gärtnerei Brief') && offen.length === 2, `Noch offen: Schule und der Betrieb ohne E-Mail (${offen.join(', ')})`);
+    App.nachbereitungVonHand(900, 'schule', 'hand'); App.nachbereitungVonHand(900, 'betriebe', 'hand');
+    check(App.scalar('SELECT nachbereitet_am FROM kontrolltermine WHERE id=900') === App._heuteIso(), 'Alle Schritte erledigt → Termin nachbereitet');
+  }
   check(Workflows._betriebMailOffen().length === 0 && /Alle 1 E-Mails an Betriebe erledigt/.test(Workflows._betriebMailFussHtml()), 'Fußzeile: alle erledigt');
-  check(/✓ geöffnet/.test(Workflows._betriebMailZeile(d.betriebe[0], 0)) && /Erneut öffnen/.test(Workflows._betriebMailZeile(d.betriebe[0], 0)), 'Zeile zeigt „geöffnet“ und „Erneut öffnen“');
+  check(/✓ geöffnet/.test(Workflows._betriebMailZeile(d.betriebe[0], 0)) && /E-Mail-Link erneut öffnen/.test(Workflows._betriebMailZeile(d.betriebe[0], 0)), 'Zeile zeigt „geöffnet“, das Menü „erneut öffnen“');
   Workflows._openIndividualEmail(900, 0);
   check(notizen() === 1 && App.scalar('SELECT mahnstufe FROM wiedervorlagen WHERE id=950') === 1, 'Erneutes Öffnen ist kein zweites Anschreiben (keine zweite Notiz, Mahnstufe bleibt)');
   check(!toasts.some(m => /geöffnet$/.test(m)), 'Kein „E-Mail an … geöffnet“-Toast mehr – der Stand steht in der Zeile');
@@ -474,7 +479,7 @@ console.log('\n══ E-Mails an Betriebe: Arbeitsliste, kompakter Mängel-Block
   d.betriebe[0].azubis[0].maengel = Array.from({ length: 20 }, (_, i) => ({ ausbildungsjahr: 1 + (i % 3), kalenderwoche: 36 + i, maengel_codes: 'A,B,C,E,F,G' }));
   check(Workflows._betriebMailPasst(0) === false && /Text zu lang für den Link/.test(Workflows._betriebMailZeile(d.betriebe[0], 0).replace(/✓ geöffnet[^<]*/, '')) === false, 'Geöffnete Zeile zeigt den Vorab-Hinweis nicht mehr (Status hat Vorrang)');
   delete d.status[0];
-  check(/Text zu lang für den Link → wird beim Öffnen kopiert/.test(Workflows._betriebMailZeile(d.betriebe[0], 0)), 'Nicht geöffnete Zeile kündigt „Text zu lang“ vorab an');
+  check(/er ist zu lang für den Link und wird kopiert/.test(Workflows._betriebMailZeile(d.betriebe[0], 0)), 'Der Menüeintrag kündigt „zu lang für den Link“ an');
   clip.length = 0;
   Workflows._openIndividualEmail(900, 0);
   check(d.status[0].zwischenablage === true && clip.length === 1 && /Fehlende Tagesberichte nachholen/.test(clip[0]) && /^Berichtsheftkontrolle – Ergebnis für Eins, Erik(?: \(\d\. Lj\.\))? \/ Zwei, Zoe(?: \(\d\. Lj\.\))?$/.test(decodeURIComponent(String(sandbox.location.href).replace(/^mailto:mail@example\.org\?subject=/, ''))) && !/[&?]body=/.test(sandbox.location.href), 'Zu lang: Link nur mit Betreff (ohne CC), Text in der Zwischenablage, Zeile merkt es');
@@ -521,7 +526,8 @@ console.log('\n══ Outlook-Entwürfe (.eml) mit Durchsichtsbögen als ZIP ═
   Workflows.emailBetriebIndividuell(900);
   const d = Workflows._individualData;
   d.status = {};
-  check(/btn-primary" onclick="Workflows\.betriebMailsAlsZip\(\)"[^>]*>⬇ Alle \d+ als Outlook-Entwürfe \(ZIP\) · 1 Betriebe \+ \d+ Azubis/.test(Workflows._betriebMailFussHtml()) && /btn-secondary" onclick="Workflows\._naechsteBetriebMail\(\)"/.test(Workflows._betriebMailFussHtml()), 'ZIP ist der Hauptknopf, „Nächste öffnen“ der zweite Weg');
+  d.statusAzubi = {};
+  check(/btn-primary" onclick="Workflows\.betriebMailsAlsZip\(\)"[^>]*>⬇ Alle als Outlook-Entwürfe \(ZIP\): 1 Betrieb \+ \d+ Azubis?</.test(Workflows._betriebMailFussHtml()) && (Workflows._betriebMailFussHtml().match(/class="btn btn-primary/g) || []).length === 1, 'ZIP ist der einzige Hauptknopf, der E-Mail-Link steht im Menü');
   Workflows.betriebMailsAlsZip();
   check(download && download.name === 'E-Mails_Betriebe_BS_Freiburg_Hauptstelle_2026-09-16.zip' && download.mime === 'application/zip', `ZIP heruntergeladen (${download && download.name})`);
   const zip = new sandbox.PizZip(download.bytes);
@@ -619,7 +625,7 @@ console.log('\n══ Outlook-Entwürfe (.eml) mit Durchsichtsbögen als ZIP ═
   check(andere.length >= 1 && andere.every(n => !textA.includes(n)) && !/\n{3,}/.test(textA), `Azubi-Text nennt keinen anderen Azubi des Betriebs (${andere.join(', ')}) und hat keine Leerlücken`);
   check(Workflows._azubiMailEmpfaenger().every(x => x.to && x.to.includes('@')) && Workflows._azubiMailAdresse({ email: ' a@x.de ' }) === 'a@x.de' && Workflows._azubiMailAdresse({ email: 'kein-at' }) === '' && Workflows._azubiMailAdresse({}) === '', 'Azubi-Adressen: getrimmt, ohne ungültige oder leere');
   const zeileB = Workflows._betriebMailZeile(d.betriebe[0], 0);
-  check(/eigene E-Mail an Erik\.Eins@example\.org/.test(zeileB) && !/CC Azubi/.test(zeileB) && /Workflows\._openAzubiEmail\(0,\s*\d+\)/.test(zeileB) && /Workflows\._azubiMailVorschau\(0,\s*\d+\)/.test(zeileB) && /Entwurf \(\.eml\) erzeugt/.test(zeileB), 'Betriebszeile: je Azubi „eigene E-Mail an …“ mit Öffnen/Vorschau statt „CC Azubi“');
+  check(/eigene E-Mail an Erik\.Eins@example\.org/.test(zeileB) && !/CC Azubi/.test(zeileB) && /Workflows\._openAzubiEmail\(0,\s*\d+\)/.test(zeileB) && /Workflows\._azubiMailVorschau\(0,\s*\d+\)/.test(zeileB) && /azubiEntwurfLaden\(0,\s*\d+\)/.test(zeileB) && /✓ Entwurf erzeugt \d\d\.\d\d\.\d{4}/.test(zeileB), 'Betriebszeile: je Azubi „eigene E-Mail an …“ mit Öffnen/Vorschau statt „CC Azubi“');
   // Typ je Azubi: in Ordnung → eigene Bestätigung, auch wenn der Betrieb eine Mängelmitteilung bekommt
   {
     const ia = d.betriebe[0].azubis.findIndex(x => x.id === 901);
@@ -746,7 +752,7 @@ console.log('\n══ Outlook-Entwürfe (.eml) mit Durchsichtsbögen als ZIP ═
   }
   check(/Fehlende Tagesberichte nachholen \(1 Woche: AJ 2: KW 40\)/.test(teilA(emlB)), 'Text des Entwurfs = Mängelmitteilung mit kompaktem Mängel-Block');
   check(/Doppelklick|doppelklicken/.test(zip.file('LIESMICH.txt').asText()) && /\d+ Durchsichtsbögen/.test(zip.file('LIESMICH.txt').asText()) && /1 Entwürfe? an Betriebe/.test(zip.file('LIESMICH.txt').asText()) && /\d+ Entwürfe? an Auszubildende/.test(zip.file('LIESMICH.txt').asText()), 'LIESMICH erklärt den Weg, zählt Betriebe, Azubis und Bögen');
-  check(d.status[0] && d.status[0].entwurf === true && /Entwurf \(\.eml\) erzeugt/.test(Workflows._betriebMailZeile(d.betriebe[0], 0)), 'Zeile zeigt „Entwurf (.eml) erzeugt“');
+  check(d.status[0] && d.status[0].entwurf === true && /✓ Entwurf erzeugt \d\d\.\d\d\.\d{4}, \d\d:\d\d/.test(Workflows._betriebMailZeile(d.betriebe[0], 0)), 'Zeile zeigt „Entwurf erzeugt“ mit Datum und Uhrzeit');
   const w = App.query('SELECT * FROM wiedervorlagen WHERE id=950')[0];
   check(w.versand_datum === '2026-09-15' && w.mahnstufe === 1 && /Entwurf \(\.eml\) erzeugt/.test(App.scalar('SELECT notiz FROM wiedervorlage_notizen WHERE wiedervorlage_id=950')), 'Versandnachweis mit Notiz „Entwurf (.eml) erzeugt“');
   check(App.scalar('SELECT nachbereitet_am FROM kontrolltermine WHERE id=900') === App._heuteIso() && /Alle 1 E-Mails an Betriebe erledigt/.test(Workflows._betriebMailFussHtml()), 'Termin nachbereitet, Fußzeile „alle erledigt“');
@@ -909,7 +915,7 @@ console.log('\n══ Serien-E-Mail mit allen im BCC: Betriebe und Azubis ══
   check(!/\r\nBcc:/.test(ohneBcc) && /\r\nBcc: a@x\.de,\r\n b@x\.de\r\n/.test(App.emlErzeugen({ to: '', bcc: 'a@x.de; b@x.de', subject: 'x', body: 'y' })), 'emlErzeugen: Bcc nur auf Wunsch, Liste oder Text mit ; / ,');
   check(App.VORLAGEN.azubi_bcc && /BCC/.test(App.VORLAGEN.azubi_bcc.titel) && /Wetterbeobachtungen/.test(App.VORLAGEN.azubi_bcc.body) && /Mit freundlichen Grüßen\n\{pruefer\}\n\{rp_adresse\}$/.test(App.VORLAGEN.azubi_bcc.body), 'Vorlage „azubi_bcc“ steht unter den Vorlagen (anpassbar), Schlussblock für die Signatur');
   check(/this\._mailVorlage\('azubi_bcc', this\._antwortCtx\(t\.ctx\)\)/.test(W_SRC) && /this\._mailVorlage\('betrieb_bcc', this\._antwortCtx\(t\.ctx\)\)/.test(W_SRC), 'Beide Serien-E-Mails über _mailVorlage (Signatur) und die Antwortadresse');
-  check(/this\._zeile\('Azubis ankündigen', azubis, st\.abg \? '' : `<button[^`]*onclick="Workflows\.emailAzubisBCC\(\$\{id\}\)"/.test(TS_SRC) && /Workflows\.azubiBccEmpfaenger\(id, false\)/.test(TS_SRC), 'Termin-Seite → Vorbereitung: Zeile „Azubis ankündigen“ mit Zahl der Adressen');
+  check(/this\._zeile\('Azubis ankündigen', azubis \+ angek\('azubi_vor'\), st\.abg \? '' : `<button[^`]*onclick="Workflows\.emailAzubisBCC\(\$\{id\}\)"/.test(TS_SRC) && /Workflows\.azubiBccEmpfaenger\(id, false\)/.test(TS_SRC), 'Termin-Seite → Vorbereitung: Zeile „Azubis ankündigen“ mit Zahl der Adressen');
   check(/onclick: `Workflows\.emailAzubisBCC\(\$\{tid\}\)`/.test(K_SRC2) && /onclick: `Workflows\.emailAzubisBCC\(\$\{t\.id\}\)`/.test(V_SRC) && /onclick="Workflows\.emailAzubisBCC\(\$\{terminId\}\);return false"/.test(W_SRC), 'Einstiege: Menü „Termin“ der Durchsicht, ⋯-Menü der Termine-Liste, Dialog „Betriebe anschreiben“');
   check(/Azubis anschreiben \(BCC\)<\/strong>/.test(V_SRC), 'Hilfe beschreibt die Serien-E-Mail an die Azubis');
   db.run('DELETE FROM kontrolltermin_schueler WHERE kontrolltermin_id=950'); db.run('DELETE FROM kontrolltermine WHERE id=950'); db.run('DELETE FROM schueler WHERE id BETWEEN 951 AND 955');

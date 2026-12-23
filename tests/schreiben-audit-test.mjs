@@ -104,7 +104,7 @@ console.log('══ Bestätigung bei gemischtem Betrieb ══');
 console.log('══ Stand der Liste ══');
 {
   const d = Workflows._individualData, k = d.betriebe.findIndex(g => g.name.includes('Zwei'));
-  d.status[k] = { zeit: '10:00' }; d.vorlage[k] = 'betrieb_maengel'; d.statusAzubi[k + '_0'] = { zeit: '10:01' };
+  Workflows._versandBetrieb(k, 'link'); d.vorlage[k] = 'betrieb_maengel'; Workflows._versandAzubi(k, 0, 'link');
   db.run("INSERT INTO betriebe (id,name,betriebsnummer,email) VALUES (9,'Aaa neu','B9','neu@example.org')"); App.run('UPDATE schueler SET betrieb_id=9 WHERE id=4');
   Workflows.emailBetriebIndividuell(100);
   const n = Workflows._individualData, k2 = n.betriebe.findIndex(g => g.name.includes('Zwei'));

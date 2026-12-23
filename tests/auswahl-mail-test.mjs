@@ -135,11 +135,14 @@ console.log('══ Abgeschlossener Termin: Auswahl und ganze Liste ══');
   Workflows.emailBetriebIndividuell(200, { nurIds: [2, 3] });
   let d = D();
   check(d.betriebe.length === 2 && d.auswahl.ids.slice().sort().join() === '2,3' && !/noch nicht abgeschlossen/.test(modal.body), 'Abgeschlossen: auch ein Azubi ohne Ergebnis gehört zur Auswahl (wie in der Nachbereitung)');
-  d.status[0] = { zeit: '10:00', entwurf: true };
+  const iZ = d.betriebe.findIndex(g => namen(g) === 'Berg');
+  Workflows._versandBetrieb(iZ, 'entwurf');
   Workflows.emailBetriebIndividuell(200, { nurIds: [3, 2] });
-  check(D().status[0] && D().status[0].entwurf, 'Dieselbe Auswahl erneut geöffnet: der Stand der Zeilen bleibt');
+  check(D().status[iZ] && D().status[iZ].entwurf && !D().status[1 - iZ], 'Dieselbe Auswahl erneut geöffnet: der Stand der Zeilen bleibt');
   Workflows.emailBetriebIndividuell(200, { nurIds: [2] });
-  check(!D().status[0], 'Andere Auswahl: frischer Stand (die Zeilennummern gehören zur Liste)');
+  check(D().status[0] && /Muster, Max/.test(D().status[0].zeit), 'Andere Auswahl mit demselben Azubi: der Versand ist bekannt (gemerkt je Azubi)');
+  Workflows.versandVonHand(0, false);
+  check(!D().status[0], '„Wieder als offen führen“ nimmt ihn zurück');
   dateien.length = 0; schritte.length = 0;
   Workflows.betriebEntwurfLaden(0);
   check(dateien.length === 1 && schritte.length === 0 && status(200).n === '', 'Entwurf aus der Auswahl: Termin nicht „nachbereitet“');
@@ -150,7 +153,9 @@ console.log('══ Abgeschlossener Termin: Auswahl und ganze Liste ══');
   check(d.auswahl === null && d.auswahlKey === '' && d.betriebe.length === 2 && namen(d.betriebe.find(g => g.name === 'Gärtnerei Zwei')) === 'Adler,Berg' && /^✉︎ E-Mails an 2 Betriebe$/.test(modal.titel) && !/mail-auswahl-hinweis/.test(modal.body), 'Ohne Auswahl: die ganze Liste wie bisher');
   dateien.length = 0; schritte.length = 0;
   Workflows.betriebMailsAlsZip();
-  check(dateien.length === 1 && !/Auswahl/.test(dateien[0].name) && schritte.some(s => s[0] === 200 && s[1] === 'nachbereitet'), 'Ganze Liste: ZIP ohne „Auswahl“ im Namen, Termin wird nachbereitet');
+  check(dateien.length === 1 && !/Auswahl/.test(dateien[0].name) && status(200).n === '' && App.nachbereitungStand(200).schritte.find(s => s.key === 'betriebe').offen.length === 0, 'Ganze Liste: ZIP ohne „Auswahl“ im Namen; Betriebe erledigt, die Schule fehlt noch');
+  App.versandMerken(200, 'schule', '', { weg: 'link' }); App.nachbereitungPruefen(200);
+  check(schritte.some(s => s[0] === 200 && s[1] === 'nachbereitet') && status(200).n !== '', 'Mit der Schule sind alle Schritte erledigt: nachbereitet');
 }
 
 console.log('══ Brief nur für die Auswahl ══');
@@ -171,7 +176,7 @@ console.log('══ Verdrahtung in der Durchsicht ══');
   check(/betriebMailFuer\(ids\) \{[\s\S]{0,300}Workflows\.emailBetriebIndividuell\(this\.currentTerminId, \{ nurIds: liste \}\);/.test(K) && /uebMailAuswahl\(\) \{[\s\S]{0,200}this\.betriebMailFuer\(ids\);/.test(K), 'E-Mail der Auswahl öffnet die Arbeitsliste nur für die markierten Azubis');
   check(/label: '✉︎ E-Mail an den Betrieb \(mit Bogen\)', onclick: `KontrolleHandler\.betriebMailFuer\(\[\$\{s\.id\}\]\)`/.test(K), 'Einzelansicht: ⋯ → „✉︎ E-Mail an den Betrieb (mit Bogen)“');
   check(/\.mail-auswahl-hinweis \{[^}]*var\(--clr-text\)[^}]*var\(--clr-warm\)/.test(C), 'Hinweis ohne feste Farben');
-  check(/_nachbereitetMoeglich\(\) \{ const d = this\._individualData; return !!\(d && d\.isDone && !d\.auswahl\); \}/.test(read('src/js/modules/workflows.js')) && (read('src/js/modules/workflows.js').match(/this\._nachbereitetMoeglich\(\) &&/g) || []).length === 3, 'Alle drei Wege (ZIP, Entwurf, Öffnen) vermerken „nachbereitet“ nie aus einer Auswahl');
+  check(!/terminSchritt\([^)]*'nachbereitet'\)/.test(read('src/js/modules/workflows.js')), 'Kein Versandweg vermerkt „nachbereitet“ selbst – das folgt nur aus den Schritten');
 }
 
 console.log(`\n═══ ${passed} OK, ${failed} Fehler ═══`);
