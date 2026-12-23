@@ -25,9 +25,9 @@ const Views = {
         j.bezeichnung as jahrgang
         FROM schueler s LEFT JOIN betriebe b ON s.betrieb_id=b.id LEFT JOIN fachrichtungen f ON s.fachrichtung_id=f.id
         LEFT JOIN abschlussjahrgaenge j ON s.jahrgang_id=j.id
-        WHERE ${_ak} AND s.id NOT IN (SELECT DISTINCT schueler_id FROM kontrollergebnisse WHERE ergebnis != '') ${gf}
+        WHERE ${_ak} AND ${App._heftIdsSql('pflicht')} AND s.id NOT IN (SELECT DISTINCT schueler_id FROM kontrollergebnisse WHERE ergebnis != '') ${gf}
         ORDER BY s.nachname LIMIT 30`);
-      const total = App.scalar(`SELECT COUNT(*) FROM schueler s WHERE ${_ak} AND s.id NOT IN (SELECT DISTINCT schueler_id FROM kontrollergebnisse WHERE ergebnis != '') ${gf}`) || 0;
+      const total = App.scalar(`SELECT COUNT(*) FROM schueler s WHERE ${_ak} AND ${App._heftIdsSql('pflicht')} AND s.id NOT IN (SELECT DISTINCT schueler_id FROM kontrollergebnisse WHERE ergebnis != '') ${gf}`) || 0;
       countEl.textContent = total + ' Azubi noch nie kontrolliert';
       this._renderKontrollstatusTable(tableEl, rows, total);
     } else {
@@ -42,7 +42,7 @@ const Views = {
         (SELECT MAX(kt.geplant_datum) FROM kontrollergebnisse ke2 JOIN kontrolltermine kt ON ke2.kontrolltermin_id=kt.id WHERE ke2.schueler_id=s.id AND ke2.ergebnis != '') as letzte_kontrolle
         FROM schueler s LEFT JOIN betriebe b ON s.betrieb_id=b.id LEFT JOIN fachrichtungen f ON s.fachrichtung_id=f.id
         LEFT JOIN abschlussjahrgaenge j ON s.jahrgang_id=j.id
-        WHERE ${_ak} ${gf}
+        WHERE ${_ak} ${gf} AND ${App._heftIdsSql('pflicht')}
         AND (s.id NOT IN (SELECT DISTINCT schueler_id FROM kontrollergebnisse WHERE ergebnis != '')
           OR s.id IN (SELECT ke3.schueler_id FROM kontrollergebnisse ke3 JOIN kontrolltermine kt3 ON ke3.kontrolltermin_id=kt3.id
             WHERE ke3.ergebnis != '' GROUP BY ke3.schueler_id HAVING MAX(kt3.geplant_datum) < ?))
@@ -139,6 +139,7 @@ const Views = {
       termineNichtAngefragt.length ? { n: termineNichtAngefragt.length, text: `Schultermin${termineNichtAngefragt.length > 1 ? 'e' : ''} in den nächsten 3 Wochen noch nicht bei der Schule angefragt`, farbe: 'var(--clr-blue)', view: 'planung' } : null,
       termineOhnePruefer.length ? { n: termineOhnePruefer.length, text: `Termin${termineOhnePruefer.length > 1 ? 'e' : ''} ohne Prüfer`, farbe: 'var(--clr-amber)', view: 'planung' } : null,
       (() => { const wb = App.wiederholungsbetriebe().length; return wb ? { n: wb, text: `Wiederholungsbetrieb${wb > 1 ? 'e' : ''} (mehrere Azubis mit Mängeln in 24 Monaten) – Ampel in den Stammdaten`, farbe: 'var(--clr-red)', view: 'stammdaten', tab: 'betriebe' } : null; })(),
+      (() => { const n = App.scalar(`SELECT COUNT(*) FROM schueler s WHERE s.aktiv=1 AND ${App._heftIdsSql('vermutet')}`) || 0; return n ? { n, text: `vermutlich Wiederholer – bestätigen, dass ${n > 1 ? 'sie' : 'er oder sie'} kein Berichtsheft mehr vorlegen ${n > 1 ? 'müssen' : 'muss'}`, farbe: 'var(--clr-blue)', aktion: 'Wiederholer.dialog()' } : null; })(),
     ].filter(Boolean);
 
     // ── Jahresablauf: Wo stehen wir? / Schnellstart ──
@@ -196,7 +197,7 @@ const Views = {
         <strong style="font-size:14px;color:var(--clr-forest-dark)">☑ Arbeitsliste – heute / diese Woche</strong>
         <div style="margin-top:8px;display:flex;flex-direction:column;gap:4px;font-size:13px">
           ${arbeitsliste.map(a => `<div role="button" tabindex="0" style="display:flex;align-items:center;gap:10px;padding:4px 8px;border-radius:var(--radius);cursor:pointer;background:var(--clr-warm)"
-              onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}" onclick="${a.terminId ? `App.navigate('kontrolle');setTimeout(()=>KontrolleHandler.startKontrolle(${a.terminId}),100)` : a.tab ? `App.navigate('${a.view}');setTimeout(()=>StammdatenTab.show('${a.tab}'),100)` : a.filter ? `App.navigate('${a.view}');setTimeout(()=>{const f=document.getElementById('wvFilter');if(f){f.value='${a.filter}';WiedervorlagenHandler.filter('${a.filter}')}},150)` : `App.navigate('${a.view}')`}">
+              onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}" onclick="${a.aktion ? a.aktion : a.terminId ? `App.navigate('kontrolle');setTimeout(()=>KontrolleHandler.startKontrolle(${a.terminId}),100)` : a.tab ? `App.navigate('${a.view}');setTimeout(()=>StammdatenTab.show('${a.tab}'),100)` : a.filter ? `App.navigate('${a.view}');setTimeout(()=>{const f=document.getElementById('wvFilter');if(f){f.value='${a.filter}';WiedervorlagenHandler.filter('${a.filter}')}},150)` : `App.navigate('${a.view}')`}">
             <strong style="min-width:28px;text-align:right;color:${a.farbe}">${a.n}</strong><span>${a.text}</span><span style="margin-left:auto;color:var(--clr-text-light)">→</span>
           </div>`).join('')}
         </div>
@@ -3156,6 +3157,8 @@ const Views = {
             Stellen Sie sicher, dass Sie die aktuelle Version der Anwendung verwenden. Die Anwendung erkennt hochauflösende Bildschirme (HiDPI/Retina) automatisch und passt die Rendering-Qualität der Diagramme entsprechend an.</p>
             <p style="margin-top:8px"><strong>Auszubildende sind nach dem Import nicht mehr sichtbar.</strong><br>
             Prüfen Sie den BAV-Status-Filter in der Topbar (▤-Schaltfläche). Ist der Filter auf „Aktive BAV" eingestellt, werden Auszubildende mit dem BAV-Status „ENDE" (beendetes Ausbildungsverhältnis) ausgeblendet. Setzen Sie den Filter auf „Alle BAV", um sämtliche Datensätze anzuzeigen.</p>
+            <p style="margin-top:8px"><strong>Muss jemand, der die Abschlussprüfung wiederholt, sein Berichtsheft noch vorlegen?</strong><br>
+            Nein. Wer schon zugelassen war, fällt automatisch aus geplanten Terminen, Kampagnen, Ankündigungen und Sammel-Erinnerungen heraus. Das Tool erkennt das am Prüfungserfolg „nicht bestanden“ aus IBYKUS oder an einer früheren Zulassung im Tool. Läuft ein Vertrag nur länger als üblich, fragt es nach (Startseite „vermutlich Wiederholer“ oder Stammdaten → Azubis → Liste → „Wiederholer prüfen“), weil auch eine nicht erfasste Teilzeit oder eine Verlängerung ohne frühere Zulassung dahinterstecken kann. Von Hand festlegen: Azubi-Seite → „Berichtsheft“.</p>
             <p style="margin-top:8px"><strong>Ein Azubi hat sein Berichtsheft nicht dabei und will es als PDF schicken – wie halte ich das fest?</strong><br>
             In der Übersicht der Durchsicht in der Spalte „Heft · Notiz“ „wird digital nachgereicht“ wählen und bei Bedarf eine Notiz eintragen. Beim Abschließen des Termins entsteht daraus eine Wiedervorlage mit Frist; kommt die PDF, die Durchsicht des Azubis öffnen und das Ergebnis eintragen. Einzelheiten: Hilfe → Durchsicht → „Berichtsheft digital vorgelegt oder nachgereicht“.</p>
             <p style="margin-top:8px"><strong>Ein Betrieb hat mehrere E-Mail-Adressen (Büro und Ausbilder) – wie bekommen alle die Schreiben?</strong><br>

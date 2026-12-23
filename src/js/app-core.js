@@ -357,6 +357,7 @@ const App = {
     ap_bestanden:     { cat: 'Prüfungen', label: 'AP bestanden', type: 'toggle', options: [{v:'ja',l:'Bestanden'},{v:'nein',l:'Nicht bestanden'}], sqlS: (v) => v === 'ja' ? "s.ap_bestanden = 1" : "s.ap_bestanden = 0" },
     pruefungserfolg:  { cat: 'Prüfungen', label: 'Prüfungserfolg', type: 'select', optionsSql: "SELECT DISTINCT pruefungserfolg FROM schueler WHERE pruefungserfolg != '' AND pruefungserfolg IS NOT NULL ORDER BY pruefungserfolg", optionKey: 'pruefungserfolg', sqlS: (v) => `s.pruefungserfolg = '${v.replace(/'/g,"''")}'` },
     zwischenpruefung: { cat: 'Prüfungen', label: 'Zwischenprüfung', type: 'select', optionsSql: "SELECT DISTINCT zwischenpruefung FROM schueler WHERE zwischenpruefung != '' AND zwischenpruefung IS NOT NULL ORDER BY zwischenpruefung", optionKey: 'zwischenpruefung', optionLabel: (r) => App.zpLabel ? App.zpLabel(r.zwischenpruefung) : r.zwischenpruefung, sqlS: (v) => `s.zwischenpruefung = '${v.replace(/'/g,"''")}'` },
+    heft_pflicht:     { cat: 'Prüfungen', label: 'Wiederholer / Heftpflicht', type: 'toggle', options: [{v:'frei',l:'Kein Heft mehr nötig'},{v:'vermutet',l:'Vermutlich Wiederholer'},{v:'pflicht',l:'Legt Heft vor'}], sqlS: (v) => App._heftIdsSql(v) },
     // Kategorie: Standort
     berufsschule:     { cat: 'Standort', label: 'Berufsschule', type: 'select', optionsSql: "SELECT DISTINCT bs.id, bs.name FROM berufsschulen bs JOIN klassen k ON k.berufsschule_id=bs.id JOIN schueler s ON s.klasse_id=k.id WHERE s.aktiv=1 ORDER BY bs.name", optionKey: 'name', optionValue: 'id', sqlS: (v) => `s.klasse_id IN (SELECT id FROM klassen WHERE berufsschule_id = ${parseInt(v)||0})` },
     klasse:           { cat: 'Standort', label: 'Klasse', type: 'select', optionsSql: "SELECT k.id, k.klassenbezeichnung || ' (' || bs.name || ')' as label FROM klassen k JOIN berufsschulen bs ON k.berufsschule_id=bs.id ORDER BY bs.name, k.klassenbezeichnung", optionKey: 'label', optionValue: 'id', sqlS: (v) => `s.klasse_id = ${parseInt(v)||0}` },
@@ -1443,6 +1444,7 @@ const App = {
       verkuerzung_monate INTEGER DEFAULT 0,
       vorzeitige_zulassung INTEGER DEFAULT 0,
       schulklasse TEXT DEFAULT '',
+      heft_pflicht TEXT DEFAULT '',
       vollzeit_wochenstunden REAL DEFAULT 39,
       beruf_id TEXT DEFAULT '',
       geburtsdatum TEXT DEFAULT '',
@@ -7943,6 +7945,8 @@ const App = {
     run("ALTER TABLE schueler ADD COLUMN vorzeitige_zulassung INTEGER DEFAULT 0");
     // Klasse an der Berufsschule, frei eingetragen (z.B. „G2a“) – unabhängig von klasse_id
     run("ALTER TABLE schueler ADD COLUMN schulklasse TEXT DEFAULT ''");
+    // Wiederholer: '' automatisch, 'frei' kein Heft mehr nötig, 'pflicht:<Anlass>' legt weiter vor
+    run("ALTER TABLE schueler ADD COLUMN heft_pflicht TEXT DEFAULT ''");
     run("ALTER TABLE schueler ADD COLUMN vollzeit_wochenstunden REAL DEFAULT 39");
     run("ALTER TABLE schueler ADD COLUMN beruf_id TEXT DEFAULT ''");
     run("ALTER TABLE schueler ADD COLUMN geburtsdatum TEXT DEFAULT ''");
@@ -8573,7 +8577,7 @@ const App = {
   },
 
   // Get all Azubi for a Termin (from all linked Klassen)
-  getTerminSchueler(terminId) {
+  getTerminSchueler(terminId, opts) {
     const klassenIds = this.getTerminKlassenIds(terminId);
     // Students from linked classes – nur AKTIVE (konsistent mit der Zählung im
     // Termin-Dialog und dem Aufräumen in saveTermin; bereits kontrollierte,
@@ -8592,9 +8596,133 @@ const App = {
     const mitKE = this.query(`SELECT DISTINCT s.* FROM schueler s JOIN kontrollergebnisse ke ON ke.schueler_id=s.id WHERE ke.kontrolltermin_id=?`, [terminId]);
     // Merge without duplicates
     const ids = new Set(schueler.map(s => s.id));
+    const direktIds = new Set(direkt.map(s => s.id));
     direkt.forEach(s => { if (!ids.has(s.id)) { schueler.push(s); ids.add(s.id); } });
     mitKE.forEach(s => { if (!ids.has(s.id)) { schueler.push(s); ids.add(s.id); } });
+    // Wiederholer legen kein Heft mehr vor: aus geplanten Terminen fallen sie
+    // heraus, solange noch nichts zu ihnen erfasst ist. Wer einzeln zugeordnet
+    // wurde, bleibt; durchgeführte Termine ändern sich nie.
+    if (!opts || !opts.mitWiederholern) {
+      const weg = this._terminWiederholerWeg(terminId, schueler, direktIds);
+      if (weg.size) schueler = schueler.filter(s => !weg.has(s.id));
+    }
     return schueler.sort((a,b) => (a.nachname||'').localeCompare(b.nachname||''));
+  },
+
+  // ── Wiederholer: Berichtsheft nicht mehr nötig ──
+  // Vorgabe der Sachbearbeitung (Dez. 2026): Wer einmal zur Abschlussprüfung
+  // zugelassen war, sie nicht besteht und länger in Ausbildung ist, legt sein
+  // Heft nicht mehr vor. heftStand liefert je Azubi { frei, art, grund }:
+  //   'hand'       von Hand festgelegt (schueler.heft_pflicht)
+  //   'pruefung'   Prüfungserfolg „nicht bestanden“ (IBYKUS) → frei
+  //   'zulassung'  Zulassung gesetzt und Prüfungszeitraum vorbei → frei
+  //   'vermutet'   Vertrag deutlich länger als die reguläre Dauer, keine
+  //                Teilzeit/Unterbrechung erfasst → NICHT frei, nur Rückfrage:
+  //                es kann auch jemand sein, der noch nie zugelassen wurde
+  //   ''           legt vor wie alle
+  // datum: Stichtag (Termindatum); die Vermutung gilt immer zum heutigen Tag.
+  HEFT_ZULASSUNG_MONATE: 10,
+  HEFT_UEBER_MONATE: 3,
+  _isoPlusMonate(iso, monate) {
+    const d = this._parseDate(iso);
+    if (!d) return '';
+    const tag = d.getDate();
+    d.setDate(1); d.setMonth(d.getMonth() + monate);
+    d.setDate(Math.min(tag, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  },
+  heftStand(liste, datum) {
+    const out = new Map();
+    if (!liste.length) return out;
+    const heute = this._heuteIso(), ref = datum || heute;
+    const ids = liste.map(s => parseInt(s.id)).filter(Boolean);
+    // Bei wenigen Azubis nur deren Zeilen lesen, sonst je eine Abfrage für alle
+    const nur = (spalte) => ids.length <= 300 ? ` AND ${spalte} IN (${ids.join(',') || '0'})` : '';
+    const zul = new Map(this.query(`SELECT ke.schueler_id AS sid, MAX(kt.geplant_datum) AS d FROM kontrollergebnisse ke
+      JOIN kontrolltermine kt ON ke.kontrolltermin_id=kt.id WHERE ke.zulassung_ap=1${nur('ke.schueler_id')} GROUP BY ke.schueler_id`).map(r => [r.sid, r.d]));
+    let teilzeit = new Set();
+    try { teilzeit = new Set(this.query(`SELECT DISTINCT schueler_id AS sid FROM ausbildungsphasen WHERE (typ='unterbrechung' OR COALESCE(teilzeit_prozent,100)<100)${nur('schueler_id')}`).map(r => r.sid)); } catch(e) {}
+    liste.forEach(s => {
+      const soll = s.ausbildungsbeginn ? this._isoPlusMonate(s.ausbildungsbeginn, Math.max(6, (parseInt(s.regulaer_dauer_monate) || 36) - (parseInt(s.verkuerzung_monate) || 0))) : '';
+      const erfolge = [s.pruefungserfolg, s.pruefungserfolg_wdh1, s.pruefungserfolg_wdh2];
+      const ueber = !!soll && ref >= soll;
+      const zulAm = zul.get(s.id) || '';
+      let art = '', grund = '';
+      if (erfolge.includes('bestanden')) { /* fertig – der Status regelt das */ }
+      else if (erfolge.includes('nicht_bestanden')) { art = 'pruefung'; grund = 'Abschlussprüfung nicht bestanden – war also zugelassen'; }
+      else if ((zulAm && (ueber || ref >= this._isoPlusMonate(zulAm, this.HEFT_ZULASSUNG_MONATE))) || (ueber && (s.ap_zugelassen || s.status === 'ap_zugelassen'))) {
+        art = 'zulassung'; grund = zulAm ? `Berichtsheft bei der Durchsicht am ${formatDate(zulAm)} zugelassen, seither länger in Ausbildung` : 'Zur Abschlussprüfung zugelassen, seither länger in Ausbildung';
+      } else if (s.aktiv && soll && s.ausbildungsende && s.ausbildungsende >= this._isoPlusMonate(soll, this.HEFT_UEBER_MONATE)
+        && s.ausbildungsende >= heute && heute >= this._isoPlusMonate(soll, -1) && !teilzeit.has(s.id)) {
+        art = 'vermutet'; grund = `Vertrag bis ${formatDate(s.ausbildungsende)}, regulär bis ${formatDate(soll)}`;
+      }
+      const hand = String(s.heft_pflicht || '');
+      if (hand === 'frei') { out.set(s.id, { frei: true, art: 'hand', grund: grund && art !== 'vermutet' ? grund : 'von Hand festgelegt' }); return; }
+      // „legt weiter vor“ gilt für den Anlass, zu dem es festgelegt wurde: Fällt
+      // die Person später durch die Prüfung, ist das ein neuer Anlass
+      if (hand.startsWith('pflicht') && (!art || hand === 'pflicht:' + art)) { out.set(s.id, { frei: false, art: 'hand', grund: 'von Hand festgelegt: legt weiter vor' }); return; }
+      out.set(s.id, { frei: art === 'pruefung' || art === 'zulassung', art, grund });
+    });
+    return out;
+  },
+  heftStandVon(s, datum) { return this.heftStand([s], datum).get(s.id); },
+  // wert: 'frei' | 'pflicht' | '' (automatisch). Schreibt nur Geändertes.
+  heftPflichtSetzen(ids, wert) {
+    let n = 0;
+    (Array.isArray(ids) ? ids : [ids]).map(Number).filter(Boolean).forEach(id => {
+      const s = this.query('SELECT * FROM schueler WHERE id=?', [id])[0];
+      if (!s) return;
+      const neu = wert === 'frei' ? 'frei' : wert === 'pflicht' ? 'pflicht:' + this.heftStandVon({ ...s, heft_pflicht: '' }).art : '';
+      if (String(s.heft_pflicht || '') === neu) return;
+      this.run('UPDATE schueler SET heft_pflicht=? WHERE id=?', [neu, id]);
+      this.logChange(id, 'heft_pflicht', s.heft_pflicht || '', neu, 'stammdaten_bearbeitet');
+      n++;
+    });
+    this._heftSqlCache = null;
+    this.invalidateTerminCache();
+    return n;
+  },
+  // SQL-Bedingung für Listen (Alias s): art 'frei' | 'vermutet' | 'pflicht'
+  _heftIdsSql(art) {
+    const now = Date.now();
+    if (!this._heftSqlCache || now - this._heftSqlCache.t > 10000) {
+      const m = { frei: [], vermutet: [] };
+      try {
+        const alle = this.query('SELECT * FROM schueler WHERE aktiv=1');
+        this.heftStand(alle).forEach((st, id) => { if (st.frei) m.frei.push(id); else if (st.art === 'vermutet') m.vermutet.push(id); });
+      } catch(e) {}
+      this._heftSqlCache = { t: now, m };
+    }
+    const m = this._heftSqlCache.m;
+    if (art === 'pflicht') return m.frei.length ? `s.id NOT IN (${m.frei.join(',')})` : '1=1';
+    const l = m[art] || [];
+    return l.length ? `s.id IN (${l.join(',')})` : '0';
+  },
+  // Welche Azubis eines GEPLANTEN Termins als Wiederholer herausfallen: nicht
+  // einzeln zugeordnet und noch ohne jede Eingabe in diesem Termin
+  _terminWiederholerWeg(terminId, schueler, direktIds) {
+    const weg = new Set();
+    const t = this.query('SELECT status, geplant_datum FROM kontrolltermine WHERE id=?', [terminId])[0];
+    if (!t || t.status !== 'geplant' || !schueler.length) return weg;
+    const kand = schueler.filter(s => !direktIds.has(s.id));
+    this.heftStand(kand, t.geplant_datum).forEach((st, id) => { if (st.frei) weg.add(id); });
+    if (!weg.size) return weg;
+    this.query(`SELECT schueler_id FROM kontrollergebnisse ke WHERE ke.kontrolltermin_id=? AND (COALESCE(ke.ergebnis,'')!='' OR ke.anwesend=0
+        OR COALESCE(ke.bemerkung,'')!='' OR COALESCE(ke.heft_form,'')!='' OR COALESCE(ke.heft_notiz,'')!=''
+        OR EXISTS (SELECT 1 FROM wiedervorlagen w WHERE w.kontrollergebnis_id=ke.id)
+        OR EXISTS (SELECT 1 FROM kw_maengel m WHERE m.kontrollergebnis_id=ke.id)
+        OR EXISTS (SELECT 1 FROM durchsicht_snapshots d WHERE d.kontrollergebnis_id=ke.id))`, [terminId]).forEach(r => weg.delete(r.schueler_id));
+    return weg;
+  },
+  // Für Anzeigen: { weg: nicht mehr aufgeführt, drin: trotzdem im Termin (einzeln zugeordnet, ohne Eingaben) }
+  terminWiederholer(terminId) {
+    const t = this.query('SELECT status, geplant_datum FROM kontrolltermine WHERE id=?', [terminId])[0];
+    if (!t || t.status !== 'geplant') return { weg: [], drin: [] };
+    const alle = this.getTerminSchueler(terminId, { mitWiederholern: true });
+    const ohneEingabe = this._terminWiederholerWeg(terminId, alle, new Set());
+    const direkt = new Set(this.query('SELECT schueler_id FROM kontrolltermin_schueler WHERE kontrolltermin_id=?', [terminId]).map(r => r.schueler_id));
+    const w = alle.filter(s => ohneEingabe.has(s.id));
+    return { weg: w.filter(s => !direkt.has(s.id)), drin: w.filter(s => direkt.has(s.id)) };
   },
 
   // Azubi eines fremden Zuständigkeitsbereichs? Wird bei uns mitkontrolliert,
@@ -9711,6 +9839,12 @@ const App = {
         return aj == null ? true : ljs.includes(aj);
       });
     }
+    // Wiederholer legen kein Heft mehr vor (heftStand) – weder in der Kampagne
+    // noch in den Standort-Vorschlägen des Termin-Dialogs
+    const heft = this.heftStand(schuelerList, opts.refDate);
+    const vorher = schuelerList.length;
+    schuelerList = schuelerList.filter(s => !heft.get(s.id).frei);
+    this._wiederholerWeggelassen = vorher - schuelerList.length;
     const gruppen = {}; // key = schulName → { schule, isLFK, schueler, klasse_ids }
 
     schuelerList.forEach(s => {
@@ -13031,6 +13165,8 @@ klein: Informationen zum Schutz personenbezogener Daten finden Sie [auf unserer 
       try { this.db.run("ALTER TABLE schueler ADD COLUMN vorzeitige_zulassung INTEGER DEFAULT 0"); } catch(e) {}
       // Klasse an der Berufsschule, frei eingetragen (z.B. „G2a“) – unabhängig von klasse_id
       try { this.db.run("ALTER TABLE schueler ADD COLUMN schulklasse TEXT DEFAULT ''"); } catch(e) {}
+      // Wiederholer: '' automatisch, 'frei' kein Heft mehr nötig, 'pflicht:<Anlass>' legt weiter vor
+      try { this.db.run("ALTER TABLE schueler ADD COLUMN heft_pflicht TEXT DEFAULT ''"); } catch(e) {}
       try { this.db.run("ALTER TABLE schueler ADD COLUMN vollzeit_wochenstunden REAL DEFAULT 39"); } catch(e) {}
       try { this.db.run("ALTER TABLE schueler ADD COLUMN beruf_id TEXT DEFAULT ''"); } catch(e) {}
       try { this.db.run("ALTER TABLE schueler ADD COLUMN geburtsdatum TEXT DEFAULT ''"); } catch(e) {}

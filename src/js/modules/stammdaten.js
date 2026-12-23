@@ -105,6 +105,7 @@ const StammdatenTab = {
           { label: '▤ Als Excel exportieren', onclick: 'StammdatenTab._exportAzubiExcel()', title: 'Gefilterte Liste als Excel' },
           { label: '▤ Tabelle kopieren', onclick: 'StammdatenTab._copyAzubiTable()', title: 'In die Zwischenablage' },
           { trenner: true },
+          { label: '↻ Wiederholer prüfen…', onclick: 'Wiederholer.dialog()', title: 'Wer schon zur Abschlussprüfung zugelassen war, legt kein Berichtsheft mehr vor' },
           { label: '⚑ Jahrgang abschließen…', onclick: 'SchuelerView.abschliessenJahrgang()', title: 'Alle Azubis eines Jahrgangs als AP bestanden markieren und inaktiv setzen' },
           { label: '✕ Jahrgang komplett löschen…', onclick: 'ImportHandler.deleteAllJahrgang()', title: 'Alle Azubis eines Jahrgangs samt Ergebnissen entfernen (z.B. vor einem Neu-Import)' },
         ], 'Export, Jahrgang abschließen oder löschen')}
@@ -309,6 +310,7 @@ const StammdatenTab = {
     if (!(this._azubiPage >= 0)) this._azubiPage = 0;
     if (this._azubiPage >= seiten) this._azubiPage = seiten - 1;
     const sichtbar = azubis.slice(this._azubiPage * this.AZUBI_SEITE, (this._azubiPage + 1) * this.AZUBI_SEITE);
+    const heftStand = App.heftStand(sichtbar);
     const pager = seiten > 1 ? `<div class="azubi-pager"><span>Seite ${this._azubiPage + 1} von ${seiten} · ${azubis.length} Azubis</span><div class="btn-group">
         <button class="btn btn-sm btn-secondary" ${this._azubiPage <= 0 ? 'disabled' : ''} onclick="StammdatenTab._azubiSeite(0)" title="Erste Seite">«</button>
         <button class="btn btn-sm btn-secondary" ${this._azubiPage <= 0 ? 'disabled' : ''} onclick="StammdatenTab._azubiSeite(${this._azubiPage - 1})" title="Vorherige Seite">‹</button>
@@ -348,6 +350,7 @@ const StammdatenTab = {
           <td><input type="checkbox" class="chk-azubi" value="${s.id}" onchange="StammdatenTab._bulkUpdateBar()"></td>
           <td><strong>${esc(s.nachname)}</strong>, ${esc(s.vorname)} <span title="${esc(amp.label)}">${amp.icon}</span>
             ${vk?'<span style="font-size:12px;padding:1px 4px;background:var(--clr-purple-light);color:var(--clr-purple);border-radius:8px" title="Verkürzte Ausbildung (weniger als 3 Jahre)">V</span>':''}
+            ${s.aktiv && heftStand.get(s.id).frei ? `<span class="wh-marke" title="Wiederholer – kein Berichtsheft mehr nötig: ${esc(heftStand.get(s.id).grund)}">Whl.</span>` : s.aktiv && heftStand.get(s.id).art === 'vermutet' ? `<span class="wh-marke wh-marke--frage" title="Vermutlich Wiederholer: ${esc(heftStand.get(s.id).grund)}">Whl.?</span>` : ''}
             ${oMgl>0?'<span style="font-size:12px;padding:1px 4px;background:var(--clr-red);color:white;border-radius:8px" title="'+oMgl+' Kalenderwoche(n) mit offenen Mängeln (ohne Fehltage)">'+oMgl+'M</span>':''}
             ${wvO?'<span style="font-size:12px;padding:1px 4px;background:var(--clr-amber);color:white;border-radius:8px" title="Offene oder überfällige Wiedervorlage vorhanden">WV</span>':''}
             <div style="font-size:12px;color:var(--clr-text-light)">${esc(s.ibykus_id||'')}${s.zustaendiges_amt && s.zustaendiges_amt !== '93' ? ' <span style="padding:0 3px;background:var(--clr-blue-light);border-radius:4px;font-weight:600">'+esc(App.amtLabel(s.zustaendiges_amt))+'</span>' : ''}</div></td>

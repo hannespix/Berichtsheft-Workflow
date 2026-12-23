@@ -2324,9 +2324,14 @@ const Workflows = {
       FROM wiedervorlagen w JOIN schueler s ON s.id=w.schueler_id LEFT JOIN betriebe b ON b.id=s.betrieb_id
       WHERE w.status IN ('offen','ueberfaellig') ORDER BY b.name, s.nachname`);
     const gruppen = {};
+    // Wiederholer müssen kein Heft mehr nachreichen: keine Erinnerung, außer
+    // die Wiedervorlage wurde ausdrücklich angehakt
+    const sids = [...new Set(rows.map(w => w.schueler_id))];
+    const heft = wahl || !sids.length ? null : App.heftStand(App.query(`SELECT * FROM schueler WHERE id IN (${sids.join(',')})`));
     rows.forEach(w => {
       if (wahl && !wahl.has(Number(w.id))) return;
       if (App.istFremdesAmt(w)) return;
+      if (heft && w.art !== 'beratung_betrieb' && heft.get(w.schueler_id)?.frei) return;
       const ueberfaellig = w.status === 'ueberfaellig' || (w.frist_datum && w.frist_datum < heute);
       if (nurUeberfaellig && !ueberfaellig) return;
       const key = w.betrieb_id || ('n:' + (w.ausbildungsstaette || '?'));

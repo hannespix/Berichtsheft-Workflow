@@ -1985,3 +1985,11 @@ body.dark-mode .hp-code.an { color: #1F1D1B; }
 .sig-vorschau-kopf { margin-top: 10px; font-size: 12px; color: var(--clr-text-light); }
 .sig-vorschau { margin-top: 4px; padding: 12px 14px; background: #ffffff; border: 1px solid var(--clr-sand); border-radius: var(--radius); max-height: 260px; overflow: auto; }
 .sig-vorschau-leer { font-size: 12px; color: #56524E; }
+
+/* Wiederholer: Berichtsheft nicht mehr nötig */
+.wh-marke { font-size: 12px; padding: 1px 5px; border-radius: 8px; background: var(--clr-warm); color: var(--clr-text); border: 1px solid var(--clr-sand); }
+.wh-marke--frage { border-style: dashed; }
+.badge-wiederholer { background: var(--clr-warm); color: var(--clr-text); border: 1px solid var(--clr-sand); }
+.wh-leise { font-size: 12px; color: var(--clr-text-light); margin: 2px 0 6px; }
+.wh-tabelle { max-height: 34vh; overflow: auto; font-size: 13px; }
+.az-heftpflicht { width: auto; max-width: 100%; font-size: 13px; padding: 4px 8px; }
