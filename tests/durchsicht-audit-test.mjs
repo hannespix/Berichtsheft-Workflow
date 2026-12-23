@@ -181,15 +181,6 @@ console.log('══ Sprung, Auto-Weiter, Folge-Dialoge, Suche ══');
   KH.currentIndex = 0; KH.saveField('ergebnis', ''); KH.saveField('ergebnis', 'in_ordnung'); lauf();
   check(sprung === 1 && KH._viewMode === 'uebersicht', 'Sonst zurück zur Übersicht wie angekündigt');
   KH.loadTermin = lt; KH.enterSchüler = es;
-  // Folge-Dialoge nacheinander
-  const echt = sandbox.setTimeout; sandbox.setTimeout = (f, ms) => setTimeout(f, Math.min(ms, 5));
-  let offen = false; elems.modalOverlay = { classList: { contains: () => offen } }; App.currentView = 'kontrolle';
-  const spur = []; const p = KH._folgeDialoge([['A', () => { spur.push('A'); offen = true; }], ['B', () => { spur.push('B'); }]], 10, 1);
-  await new Promise(r => setTimeout(r, 60)); check(spur.join() === 'A', 'Zweites Fenster wartet, solange das erste offen ist');
-  offen = false; await p; check(spur.join() === 'A,B', 'Nach dem Schließen folgt das nächste');
-  toasts.length = 0; App.currentView = 'dashboard'; await KH._folgeDialoge([['Betriebe anschreiben', () => spur.push('C')]], 10, 1);
-  check(!spur.includes('C') && toasts.some(t => /noch offen: Betriebe anschreiben/.test(t)), 'Ansicht verlassen: Hinweis statt hereinplatzendem Fenster');
-  sandbox.setTimeout = echt; delete elems.modalOverlay;
   elems.searchDropdown = el(); KH.searchSchueler('weiss');
   check(/Weiß/.test(elems.searchDropdown.innerHTML), 'Suche in der Einzelansicht: „weiss“ findet „Weiß“');
 }

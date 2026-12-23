@@ -221,7 +221,8 @@ const Workflows = {
     const p = window._pendingEmail || {};
     this.openMailto(adresse || p.to, p.subject, p.body, p.cc);
     if (p.terminId) {
-      App.terminSchritt(p.terminId, p.isDone ? 'nachbereitet' : 'angefragt');
+      if (p.isDone) { App.versandMerken(p.terminId, 'schule', '', { weg: 'link' }); App.nachbereitungPruefen(p.terminId); }
+      else App.terminSchritt(p.terminId, 'angefragt');
       try { if (App.currentView === 'planung') Views.planung(); else if (App.currentView === 'termin' && typeof TerminSeite !== 'undefined') TerminSeite.render(); } catch(e) {}
     }
     App.closeModal();
@@ -725,11 +726,13 @@ const Workflows = {
         Bei vielen Empfängern ist der <strong>Outlook-Entwurf</strong> der sichere Weg: der E-Mail-Link fasst nur eine begrenzte Länge.
       </div>
     `, `<div class="mail-fuss"><button class="btn btn-secondary" onclick="App.closeModal()">Abbrechen</button>
-        <button class="btn btn-sm btn-secondary" onclick="Workflows._kopiereBccText()">▤ Text kopieren</button>
-        <button class="btn btn-sm btn-secondary" onclick="Workflows._kopiereBccAdressen()" ${o.emails.length ? '' : 'disabled'}>▤ Adressen kopieren</button>
+        ${App.menue('Andere Wege', [
+          o.emails.length ? { label: '✉︎ Über den E-Mail-Link öffnen', onclick: 'Workflows._openBCCMail()', title: 'Fasst nur eine begrenzte Zahl von Empfängern' } : null,
+          o.emails.length ? { label: '▤ Adressen kopieren', onclick: 'Workflows._kopiereBccAdressen()' } : null,
+          { label: '▤ Text kopieren', onclick: 'Workflows._kopiereBccText()' },
+        ].filter(Boolean), 'E-Mail-Link oder Zwischenablage', 'oben')}
         ${o.extra || ''}
-        <button class="btn btn-secondary" onclick="Workflows._bccEntwurf()" ${o.emails.length ? '' : 'disabled'} title="Als Outlook-Entwurf (.eml) speichern: per Doppelklick öffnen, prüfen, senden – alle Empfänger stehen im Bcc">⬇ Outlook-Entwurf</button>
-        <button class="btn btn-primary" onclick="Workflows._openBCCMail()" ${o.emails.length ? '' : 'disabled'}>✉︎ E-Mail öffnen</button></div>`);
+        <button class="btn btn-primary" onclick="Workflows._bccEntwurf()" ${o.emails.length ? '' : 'disabled'} title="Als Outlook-Entwurf (.eml) speichern: per Doppelklick öffnen, prüfen, senden – alle Empfänger stehen im Bcc">⬇ Outlook-Entwurf</button></div>`);
     this._bcc = { schluessel: o.schluessel, wer: o.wer, emails: o.emails, datei: o.datei || ['Serien-E-Mail', o.wer], rpEmail };
     this._bccEmails = o.emails;
   },
@@ -741,12 +744,20 @@ const Workflows = {
     const n = (this._bccEmails || []).length;
     App.kopieren((this._bccEmails || []).join('; '), `${n} Adresse${n === 1 ? '' : 'n'} kopiert (durch ; getrennt) – ins Feld „Bcc“ einfügen`);
   },
+  // Rundmail vor der Durchsicht: am Termin vermerken (Schlüssel „azubis:12“ / „betriebe:12“)
+  _bccMerken(weg) {
+    const [wer, tid] = String((this._bcc && this._bcc.schluessel) || '').split(':');
+    if (!parseInt(tid)) return;
+    App.versandMerken(parseInt(tid), wer === 'azubis' ? 'azubi_vor' : 'betrieb_vor', '*', { weg: 'bcc', typ: weg });
+    if (App.currentView === 'termin' && typeof TerminSeite !== 'undefined') TerminSeite.render();
+  },
   _openBCCMail() {
     const { subject, body } = this._bccFelder();
     const bcc = (this._bccEmails || []).join(',');
     const rpEmail = (this._bcc && this._bcc.rpEmail) || App.scalar("SELECT wert FROM einstellungen WHERE schluessel='rp_email'") || '';
     this.openMailto(rpEmail, subject, body, '', bcc);
     App.closeModal();
+    this._bccMerken('link');
   },
   // Outlook-Entwurf (.eml, X-Unsent) mit allen Empfängern im Bcc
   bccEml() {
@@ -760,6 +771,7 @@ const Workflows = {
     App.downloadBlob(this.bccEml(), App.safeFilename([...(st.datei || ['Serien-E-Mail']), todayStr()], 'eml'), 'message/rfc822');
     App.toast(`Entwurf mit ${st.emails.length} ${st.wer || 'Empfängern'} im Bcc gespeichert – per Doppelklick in Outlook öffnen, prüfen, senden`, 'success', 9000);
     App.closeModal();
+    this._bccMerken('entwurf');
   },
 
   // ── BCC Serien-E-Mail an alle Betriebe ──
@@ -851,6 +863,7 @@ const Workflows = {
       vorlageAlle: (altV && altV.vorlageAlle) || '', vorlage: mit(altV && altV.vorlage, neuB), vorlageAzubi: mit(altV && altV.vorlageAzubi, neuA),
       arten: (altV && altV.arten) || { maengel: true, ok: true, nachholung: true },
       auswahl: auswahl ? { ids: auswahl.ids, anzahl: auswahl.ids.length } : null, auswahlKey: key };
+    this._versandstandLaden();
     const withEmail = betriebe.filter(g => g.email).length;
     App.openModal('✉︎ E-Mails an ' + betriebe.length + (betriebe.length === 1 ? ' Betrieb' : ' Betriebe') + (auswahl ? ` – Auswahl: ${auswahl.ids.length} Azubi${auswahl.ids.length === 1 ? '' : 's'}` : ''), `
       ${auswahl ? `<div class="mail-auswahl-hinweis" id="mailAuswahlHinweis">Nur die <strong>${auswahl.ids.length}</strong> ausgewählten Azubi${auswahl.ids.length === 1 ? '' : 's'}: Text, Tabellen und Bögen nennen niemanden sonst – auch nicht die übrigen Azubis desselben Betriebs.${auswahl.hinweise.length ? ' ' + auswahl.hinweise.map(h => esc(h)).join(' ') : ''}${abgeschlossen ? '' : ' Der Termin ist noch nicht abgeschlossen; er gilt dadurch nicht als nachbereitet.'}</div>` : ''}
@@ -866,8 +879,6 @@ const Workflows = {
   // an das zuständige Amt) und – solange der Termin läuft – Azubis ohne Ergebnis,
   // die weder abwesend sind noch ihr Heft digital nachreichen (es gibt noch
   // nichts mitzuteilen). Liefert null ohne Auswahl.
-  // „Termin nachbereitet“ gibt es nur aus der ganzen Liste eines abgeschlossenen
-  // Termins – eine Auswahl deckt nicht alle Betriebe ab
   // Auswahl aus der Durchsicht: was nichts zu wählen lässt, bleibt weg – die
   // Häkchen „E-Mails für“ bei nur einem Betrieb, die Zeile „Nachholung“, wenn
   // kein gewählter Azubi abwesend ist oder sein Heft nachreicht
@@ -877,7 +888,48 @@ const Workflows = {
     if (was === 'arten') return d.betriebe.length < 2;
     return !d.betriebe.some(g => g.azubis.some(a => this._nachholAzubi(a)));
   },
-  _nachbereitetMoeglich() { const d = this._individualData; return !!(d && d.isDone && !d.auswahl); },
+  // ── Versandstand der Arbeitsliste: in der Datenbank (termin_versand), also für
+  //    alle Kollegen und nach dem Neuladen sichtbar ──
+  _versandArt(basis) { const d = this._individualData; return basis + (d && d.isDone ? '' : '_vor'); },
+  _versandstandLaden() {
+    const d = this._individualData; if (!d) return;
+    const v = App.versandVon(d.terminId);
+    const st = (r, alt) => ({ zeit: App.versandText(r), weg: r.weg, entwurf: r.weg === 'entwurf', gespeichert: true, veraltet: !!(alt && alt.veraltet), zwischenablage: !!(alt && alt.zwischenablage) });
+    d.ergebnisGeaendert = {};
+    d.betriebe.forEach((g, idx) => {
+      const s = App.versandStandAzubis(g.azubis, v, this._versandArt('betrieb'));
+      if (s.fertig) d.status[idx] = st(s.letzte, d.status[idx]);
+      else { delete d.status[idx]; if (s.geaendert) d.ergebnisGeaendert[idx] = App.versandText(s.letzte); }
+      g.azubis.forEach((a, ai) => {
+        const r = v.get(this._versandArt('azubi') + '|' + a.id), k = idx + '_' + ai;
+        if (r && (!d.isDone || r.stand === App.ergebnisStand(a.ke))) d.statusAzubi[k] = st(r, d.statusAzubi[k]); else delete d.statusAzubi[k];
+      });
+    });
+  },
+  _versandBetrieb(idx, weg, extra) {
+    const d = this._individualData, g = d.betriebe[idx];
+    App.versandMerken(d.terminId, this._versandArt('betrieb'), g.azubis.map(a => a.id), { weg, typ: weg === 'hand' ? '' : this._betriebVorlageFuer(idx), stand: App.versandStaende(g.azubis) });
+    d.status[idx] = { zeit: App.versandText({ weg, am: App._zeitText(new Date(App._serverJetzt())), wer: App.currentUser || '' }), weg, entwurf: weg === 'entwurf', gespeichert: true, ...(extra || {}) };
+    if (d.ergebnisGeaendert) delete d.ergebnisGeaendert[idx];
+  },
+  _versandAzubi(idx, ai, weg, extra) {
+    const d = this._individualData, a = d.betriebe[idx].azubis[ai];
+    App.versandMerken(d.terminId, this._versandArt('azubi'), a.id, { weg, typ: this._azubiVorlageFuer(idx, ai), stand: App.ergebnisStand(a.ke) });
+    d.statusAzubi[idx + '_' + ai] = { zeit: App.versandText({ weg, am: App._zeitText(new Date(App._serverJetzt())), wer: App.currentUser || '' }), weg, entwurf: weg === 'entwurf', gespeichert: true, ...(extra || {}) };
+  },
+  // Zeile von Hand abhaken (z.B. am Telefon erledigt) oder wieder öffnen
+  versandVonHand(idx, an) {
+    const d = this._individualData; if (!d) return;
+    const g = d.betriebe[idx];
+    if (an) this._versandBetrieb(idx, 'hand');
+    else {
+      App.versandMerken(d.terminId, this._versandArt('betrieb'), g.azubis.map(a => a.id), { zurueck: true });
+      if (d.isDone) App.run("UPDATE kontrolltermine SET nachbereitet_am='' WHERE id=?", [d.terminId]);
+      delete d.status[idx];
+    }
+    this._nachbereitungMelden(d.terminId);
+    this._betriebMailZeileAuffrischen(idx);
+  },
   _betriebAuswahl(terminId, betriebe, nurIds, abgeschlossen) {
     if (!Array.isArray(nurIds) || !nurIds.length) return null;
     const wahl = new Set(nurIds.map(Number).filter(Boolean));
@@ -949,7 +1001,7 @@ const Workflows = {
       <strong>E-Mails für</strong>
       <label title="Alle Arten an- oder abwählen"><input type="checkbox" id="mailArtAlle" ${this._mailArtenAlle() ? 'checked' : ''} onchange="Workflows.mailArt('alle', this.checked)"> Alle</label>
       ${this.MAIL_ARTEN.map(([k, l]) => `<label title="${esc(tipp[k])}"><input type="checkbox" class="mail-art" value="${k}" ${d.arten[k] !== false ? 'checked' : ''} onchange="Workflows.mailArt('${k}', this.checked)"> ${esc(l)} <span class="mail-arten-zahl">${zahl[k]}</span></label>`).join('')}
-      <span class="mail-arten-stand">${keine ? '<span class="mail-arten-leer">Keine Art gewählt – die Liste ist leer</span>' : this._mailArtenAlle() ? 'Liste, „Nächste öffnen“ und ZIP nehmen alle E-Mails' : 'Liste, „Nächste öffnen“ und ZIP nehmen nur die gewählten Arten'}</span>
+      <span class="mail-arten-stand">${keine ? '<span class="mail-arten-leer">Keine Art gewählt – die Liste ist leer</span>' : this._mailArtenAlle() ? 'Liste und ZIP nehmen alle E-Mails' : 'Liste und ZIP nehmen nur die gewählten Arten'}</span>
     </div>`;
   },
   mailArt(key, an) {
@@ -1146,42 +1198,59 @@ const Workflows = {
     if (!mit && !anAzubis) return this._mailArtenAlle() ? '' : '<span class="mail-fuss-fertig">Keine E-Mail in der gewählten Art</span>';
     // Hauptweg: ZIP mit Outlook-Entwürfen (keine Längengrenze, Bögen als
     // Anhang); „Nächste öffnen“ (mailto) bleibt als zweiter Weg
-    const zipKnopf = typeof PizZip !== 'undefined'
-      ? `<button class="btn btn-primary" onclick="Workflows.betriebMailsAlsZip()" title="Je Betrieb eine .eml-Datei mit Empfänger, Betreff, Text${d.isDone ? ' und den Durchsichtsbögen als PDF-Anhang' : ''}${anAzubis ? `; dazu je Azubi mit E-Mail-Adresse ein eigener Entwurf nur mit den eigenen Angaben (${anAzubis})` : ''} – ZIP entpacken, in Outlook per Doppelklick als Entwurf öffnen und senden. Keine Längengrenze, kein Strg+V, niemand in Kopie.">⬇ Alle ${mit + anAzubis} als Outlook-Entwürfe (ZIP)${anAzubis ? ` · ${mit} Betriebe + ${anAzubis} Azubis` : ''}</button>`
+    const u = this._zipUmfang(), n = u.betriebe.length + u.azubis.length;
+    const wen = [u.betriebe.length ? `${u.betriebe.length} Betrieb${u.betriebe.length === 1 ? '' : 'e'}` : '', u.azubis.length ? `${u.azubis.length} Azubi${u.azubis.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(' + ');
+    const fertig = !offen.length && mit && !u.teil;
+    const zipKnopf = typeof PizZip !== 'undefined' && n
+      ? `<button class="btn ${fertig ? 'btn-secondary' : 'btn-primary'}" onclick="Workflows.betriebMailsAlsZip()" title="Je Empfänger eine .eml-Datei mit Betreff, Text${d.isDone ? ' und Durchsichtsbögen' : ''} – entpacken, doppelklicken, in Outlook senden">⬇ ${u.teil ? 'Noch offene' : fertig ? 'Noch einmal alle' : 'Alle'} als Outlook-Entwürfe (ZIP): ${wen}</button>`
       : '';
-    if (!mit) return zipKnopf;
-    if (!offen.length) return `${zipKnopf}<span class="mail-fuss-fertig">✓ Alle ${mit} E-Mails an Betriebe erledigt${this._mailArtenAlle() ? '' : ` (${esc(this._mailArtenText())})`}</span>`;
-    const n = mit - offen.length + 1;
-    return `${zipKnopf}<button class="btn ${zipKnopf ? 'btn-secondary' : 'btn-primary'}" onclick="Workflows._naechsteBetriebMail()" title="Alternativ einzeln über den E-Mail-Link: öffnet die nächste noch nicht geöffnete E-Mail (${esc(offen[0].g.name)})">✉︎ Nächste öffnen (${n} von ${mit})</button>`;
+    const wege = [
+      offen.length ? { label: `✉︎ Nächste einzeln öffnen (${esc(offen[0].g.name)})`, onclick: 'Workflows._naechsteBetriebMail()', title: 'Über den E-Mail-Link: nur Text, ohne Bögen' } : null,
+      u.teil ? { label: '⬇ Alle noch einmal als ZIP', onclick: 'Workflows.betriebMailsAlsZip(true)', title: 'Auch die schon erzeugten – etwa nach einer Änderung an Signatur oder Vorlage' } : null,
+    ].filter(Boolean);
+    const menue = wege.length ? App.menue('⋯', wege, 'Weitere Wege für die ganze Liste', 'klein oben') : '';
+    const text = mit && !offen.length ? `<span class="mail-fuss-fertig">✓ Alle ${mit} E-Mails an Betriebe erledigt${this._mailArtenAlle() ? '' : ` (${esc(this._mailArtenText())})`}</span>` : '';
+    return zipKnopf + menue + text;
   },
   // Alle E-Mails eines Termins als .eml-Entwürfe in einer ZIP-Datei: je Betrieb
   // Empfänger, Betreff, Text und (nach der Kontrolle) die Durchsichtsbögen der
   // genannten Azubis als PDF – und je Azubi mit E-Mail-Adresse ein EIGENER
   // Entwurf (nur das eigene Ergebnis, nur der eigene Bogen), niemand in Kopie. Outlook (klassisch) öffnet .eml mit „X-Unsent: 1“
   // als neuen Entwurf mit „Senden“ – ohne mailto-Grenze, ohne Zwischenablage.
-  betriebMailsAlsZip() {
+  // Ohne „alle“ nur die noch offenen (auch die nach einem Vorlagenwechsel
+  // überholten); ist nichts mehr offen, noch einmal alle.
+  _zipUmfang(alle) {
+    const d = this._individualData;
+    const betriebe = d.betriebe.map((g, idx) => ({ g, idx })).filter(x => x.g.email && this._betriebMailInAuswahl(x.idx));
+    const azubis = this._azubiMailEmpfaenger();
+    const offen = (s) => !s || s.veraltet;
+    const oB = betriebe.filter(x => offen(d.status[x.idx])), oA = azubis.filter(x => offen(d.statusAzubi[x.idx + '_' + x.ai]));
+    const teil = !alle && (oB.length || oA.length) && (oB.length < betriebe.length || oA.length < azubis.length);
+    return { betriebe: teil ? oB : betriebe, azubis: teil ? oA : azubis, teil: !!teil };
+  },
+  betriebMailsAlsZip(alle) {
     const d = this._individualData; if (!d) return;
     if (typeof PizZip === 'undefined') return App.toast('ZIP-Bibliothek nicht geladen', 'error');
-    const mit = d.betriebe.map((g, idx) => ({ g, idx })).filter(x => x.g.email && this._betriebMailInAuswahl(x.idx));
-    const azubiMails = this._azubiMailEmpfaenger();
+    const umfang = this._zipUmfang(alle);
+    const mit = umfang.betriebe, azubiMails = umfang.azubis;
+    const drin = new Set(mit.map(x => x.idx));
     const auswahl = this._mailArtenAlle() ? '' : this._mailArtenText();
     if (!mit.length && !azubiMails.length) return App.toast(!d.isDone || this._mailArtenAlle() ? 'Kein Betrieb und kein Azubi mit E-Mail-Adresse' : auswahl ? `Keine E-Mail in der Auswahl (${auswahl})` : 'Keine Art von E-Mails gewählt', 'warning');
     const zip = new PizZip();
     let pdfs = 0, listen = 0, anBetriebe = 0, anAzubis = 0;
     const fehlend = [];
-    const zeit = new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
     const bogen = this._bogenQuelle();
     d.betriebe.forEach((g, idx) => {
       const nr = String(idx + 1).padStart(2, '0');
       // 1) Der Betrieb: alle seine Azubis, alle ihre Bögen – OHNE Kopie an die Azubis
-      if (g.email && this._betriebMailInAuswahl(idx)) {
+      if (drin.has(idx)) {
         const e = this._betriebEntwurf(idx, bogen);
         if (e) {
           zip.file(this._zipName(zip, [nr, 'Betrieb', g.name], 'eml'), e.eml);
           pdfs += e.boegen; listen += e.anhaenge.length - e.boegen; anBetriebe++;
           e.fehlend.forEach(n => fehlend.push(n));
           const erstesMal = !d.status[idx];
-          d.status[idx] = { zeit, entwurf: true };
+          this._versandBetrieb(idx, 'entwurf');
           if (erstesMal) this._betriebVersandVermerken(e.m, 'Entwurf (.eml) erzeugt');
         }
       }
@@ -1193,7 +1262,7 @@ const Workflows = {
         zip.file(this._zipName(zip, [nr, 'Azubi', a.nachname, a.vorname], 'eml'), App.emlErzeugen({ to: m.to, subject: m.betreff, body: m.body, html: m.html, anhaenge: b ? [b] : [] }));
         if (b) pdfs++;
         anAzubis++;
-        d.statusAzubi[idx + '_' + ai] = { zeit, entwurf: true };
+        this._versandAzubi(idx, ai, 'entwurf');
       });
     });
     zip.file('LIESMICH.txt', [
@@ -1201,6 +1270,7 @@ const Workflows = {
       '',
       `Termin: ${d.t.ctx.datum}${d.t.ctx.schule ? ' – ' + d.t.ctx.schule : ''}`,
       ...(auswahl ? [`Auswahl: nur ${auswahl} – die übrigen E-Mails dieses Termins sind in dieser Datei nicht enthalten.`] : []),
+      ...(umfang.teil ? ['Nur die noch offenen E-Mails – was schon erzeugt oder verschickt war, fehlt hier.'] : []),
       `${anBetriebe} Entwürfe an Betriebe, ${anAzubis} Entwürfe an Auszubildende, ${pdfs} Durchsichtsbögen als Anhang${listen ? `, ${listen} Checklisten zum Abhaken (nur zur Unterstützung, keine Rücksendung)` : ''}`,
       '',
       'Dateinamen: „NN_Betrieb_…“ geht an den Betrieb (alle seine Auszubildenden), „NN_Azubi_…“ an eine einzelne',
@@ -1217,7 +1287,7 @@ const Workflows = {
     ].join('\r\n'));
     const bytes = zip.generate({ type: 'uint8array', compression: 'DEFLATE' });
     App.downloadBlob(bytes, App.safeFilename(['E-Mails_Betriebe', d.auswahl ? 'Auswahl' : '', d.t.ctx.schule, d.t.termin.geplant_datum].filter(Boolean), 'zip'), 'application/zip');
-    if (this._nachbereitetMoeglich() && mit.length && !this._betriebMailOffen(true).length) { try { App.terminSchritt(d.terminId, 'nachbereitet'); } catch(e) {} }
+    this._nachbereitungMelden(d.terminId);
     const liste = document.getElementById('betriebMailListe'); if (liste) liste.innerHTML = this._betriebMailListeHtml();
     const fuss = document.getElementById('betriebMailFuss'); if (fuss) fuss.innerHTML = this._betriebMailFussHtml();
     App.toast(`ZIP erzeugt${auswahl ? ` (nur ${auswahl})` : ''}: ${anBetriebe} Entwürfe an Betriebe${anAzubis ? `, ${anAzubis} eigene Entwürfe an Azubis` : ''}${pdfs ? `, ${pdfs} Durchsichtsbögen` : ''} – entpacken, .eml doppelklicken, in Outlook senden`, 'success', 10000);
@@ -1454,13 +1524,29 @@ const Workflows = {
     if (!e) return App.toast('Keine E-Mail-Adresse', 'warning');
     App.downloadBlob(e.eml, App.safeFilename(['Betrieb', e.m.g.name, d.t.termin.geplant_datum], 'eml'), 'message/rfc822');
     const erstesMal = !d.status[idx];
-    d.status[idx] = { zeit: new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }), entwurf: true };
+    this._versandBetrieb(idx, 'entwurf');
     if (erstesMal) this._betriebVersandVermerken(e.m, 'Entwurf (.eml) erzeugt');
-    if (this._nachbereitetMoeglich() && !this._betriebMailOffen(true).length) { try { App.terminSchritt(d.terminId, 'nachbereitet'); } catch(err) {} }
+    this._nachbereitungMelden(d.terminId);
     this._betriebMailZeileAuffrischen(idx);
     const liste = e.anhaenge.length > e.boegen;
     App.toast(`Entwurf für ${e.m.g.name}${e.boegen ? ` mit ${e.boegen} ${e.boegen === 1 ? 'Bogen' : 'Bögen'}` : ''}${liste ? `${e.boegen ? ' und' : ' mit'} Checkliste` : ''} gespeichert – Datei doppelklicken, in Outlook senden`, 'success', 8000);
     if (e.fehlend.length) App.toast(`Bogen nicht erzeugt für: ${e.fehlend.join(', ')}`, 'warning', 12000);
+  },
+  // Entwurf der eigenen E-Mail eines Azubis mit dem eigenen Bogen
+  azubiEntwurfLaden(idx, ai) {
+    const d = this._individualData; if (!d) return;
+    const a = d.betriebe[idx].azubis[ai], b = this._bogenQuelle()(a);
+    const m = this._azubiMailInhalt(idx, ai, b ? [App.emlAnhangName(b.name)] : []); if (!m) return;
+    App.downloadBlob(App.emlErzeugen({ to: m.to, subject: m.betreff, body: m.body, html: m.html, anhaenge: b ? [b] : [] }),
+      App.safeFilename(['Azubi', a.nachname, a.vorname, d.t.termin.geplant_datum], 'eml'), 'message/rfc822');
+    this._versandAzubi(idx, ai, 'entwurf');
+    this._betriebMailZeileAuffrischen(idx);
+    App.toast(`Entwurf für ${a.vorname} ${a.nachname}${b ? ' mit Bogen' : ''} gespeichert – Datei doppelklicken, in Outlook senden`, 'success', 8000);
+  },
+  // Nach jedem Versand: sind alle Schritte erledigt, gilt der Termin als nachbereitet
+  _nachbereitungMelden(terminId) {
+    try { if (App.nachbereitungPruefen(terminId)) App.toast('Alle Schritte erledigt – der Termin ist nachbereitet', 'success', 6000); } catch(e) {}
+    try { if (typeof TerminSeite !== 'undefined' && TerminSeite.istOffen(terminId)) TerminSeite.render(); } catch(e) {}
   },
   // ── Eigene E-Mail je Azubi (Datenschutz) ──
   // Bisher standen alle Azubis eines Betriebs in Kopie der Betriebs-Mail und
@@ -1529,7 +1615,7 @@ const Workflows = {
     const m = this._azubiMailInhalt(idx, ai, []);
     if (!m) return App.toast('Keine E-Mail-Adresse', 'warning');
     const r = this.openMailto(m.to, m.betreff, m.body, '', '', { still: true }) || {};
-    d.statusAzubi[idx + '_' + ai] = { zeit: new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }), zwischenablage: !!r.zwischenablage };
+    this._versandAzubi(idx, ai, 'link', { zwischenablage: !!r.zwischenablage });
     this._betriebMailZeileAuffrischen(idx);
     if (!r.geoeffnet) App.toast('E-Mail konnte nicht geöffnet werden – Text in der Zwischenablage', 'warning');
     else if (r.zwischenablage) App.toast('Text zu lang für den Link – er liegt in der Zwischenablage (Strg+V in Outlook)', 'info', 8000);
@@ -1590,9 +1676,12 @@ const Workflows = {
         x += `<div style="font-size:12px;padding-left:10px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
           <span title="Eigener Entwurf nur mit den Angaben dieses Azubis${isDone ? ' und dem eigenen Bogen (ZIP)' : ''}">✉︎ eigene E-Mail an ${esc(this._azubiMailAdresse(a))}</span>
           ${this._vorlageWahlHtml(this._azubiVorlageLabel, Object.keys(this._azubiVorlageLabel), (d.vorlageAzubi && d.vorlageAzubi[idx + '_' + ai]) || '', this.BETRIEB_VORLAGEN.includes(d.vorlageAlle) ? this.AZUBI_VORLAGE[d.vorlageAlle] : this.AZUBI_VORLAGE[this._betriebVorlageTyp({ azubis: [a] }, isDone)], `Workflows.azubiVorlageSetzen(${idx},${ai},this.value)`, `Vorlage der E-Mail an ${a.vorname} ${a.nachname}`)}
-          ${sa ? `<span style="color:var(--clr-green);font-weight:600">✓ ${sa.entwurf ? 'Entwurf (.eml) erzeugt' : 'geöffnet'} ${esc(sa.zeit)}</span>${sa.veraltet ? ' <span style="color:var(--clr-amber)">Vorlage seither geändert</span>' : ''}` : ''}
-          <button class="btn btn-sm btn-secondary" style="padding:1px 7px;font-size:12px" onclick="Workflows._openAzubiEmail(${idx},${ai})" title="Einzeln in Outlook öffnen (ohne Anhang – der Bogen hängt am ZIP-Entwurf)" aria-label="E-Mail an ${esc(a.vorname)} ${esc(a.nachname)} öffnen">Öffnen</button>
-          <button class="btn btn-sm btn-secondary" style="padding:1px 7px;font-size:12px" onclick="Workflows._azubiMailVorschau(${idx},${ai})" aria-label="Vorschau der E-Mail an ${esc(a.vorname)} ${esc(a.nachname)}">Vorschau</button>
+          ${sa ? `<span style="color:var(--clr-green);font-weight:600">✓ ${esc(sa.zeit)}</span>${sa.veraltet ? ' <span style="color:var(--clr-amber)">Vorlage seither geändert</span>' : ''}` : ''}
+          <button class="btn btn-sm btn-secondary" style="padding:1px 7px;font-size:12px" onclick="Workflows.azubiEntwurfLaden(${idx},${ai})" title="Outlook-Entwurf (.eml) nur für diesen Azubi${isDone ? ', mit dem eigenen Bogen' : ''}" aria-label="Entwurf für ${esc(a.vorname)} ${esc(a.nachname)}">⬇ Entwurf</button>
+          ${App.menue('⋯', [
+            { label: 'Vorschau', onclick: `Workflows._azubiMailVorschau(${idx},${ai})` },
+            { label: 'Über den E-Mail-Link öffnen', onclick: `Workflows._openAzubiEmail(${idx},${ai})`, title: 'Nur Text, ohne Bogen' },
+          ], `Weitere Wege: E-Mail an ${a.vorname} ${a.nachname}`, 'klein')}
         </div>`;
       }
       return x;
@@ -1604,22 +1693,28 @@ const Workflows = {
       ? this._vorlageWahlHtml(this._betriebVorlageLabel, this.BETRIEB_VORLAGEN, (d.vorlage && d.vorlage[idx]) || '', this.BETRIEB_VORLAGEN.includes(d.vorlageAlle) ? d.vorlageAlle : this._betriebVorlageTyp(g, isDone), `Workflows.betriebVorlageSetzen(${idx},this.value)`, `Vorlage der E-Mail an ${g.name}`)
       : `<span style="font-size:12px;color:var(--clr-text-light)">${esc(this._betriebVorlageLabel[this._betriebVorlageTyp(g, isDone)])}</span>`;
     const passt = g.email ? this._betriebMailPasst(idx) : true;
+    const vonHand = st ? { label: '↺ Wieder als offen führen', onclick: `Workflows.versandVonHand(${idx}, false)` } : { label: '✓ Als erledigt vermerken', onclick: `Workflows.versandVonHand(${idx}, true)`, title: 'Ohne E-Mail, z.B. weil der Betrieb schon anders informiert ist' };
+    const brief = { label: '✎ Als Brief', onclick: `Workflows.briefeBearbeiten(${terminId}, { nurKey: Workflows._individualData.betriebe[${idx}].key, nurIds: Workflows._individualData.auswahl ? Workflows._individualData.auswahl.ids : null })`, title: 'Brief nur für diesen Betrieb – in der Vorschau bearbeiten' };
     let status = '';
-    if (st && st.veraltet) status = `<span style="color:var(--clr-green);font-weight:600">✓ ${st.entwurf ? 'Entwurf (.eml) erzeugt' : 'geöffnet'} ${esc(st.zeit)}</span> · <span style="color:var(--clr-amber)">Vorlage seither geändert – ${st.entwurf ? 'Entwürfe neu erzeugen' : 'erneut öffnen'}</span>`;
-    else if (st && st.entwurf) status = `<span style="color:var(--clr-green);font-weight:600">✓ Entwurf (.eml) erzeugt ${esc(st.zeit)}</span> · in Outlook öffnen und senden`;
-    else if (st) status = `<span style="color:var(--clr-green);font-weight:600">✓ geöffnet ${esc(st.zeit)}</span>${st.zwischenablage ? ' · <span style="color:var(--clr-amber)">Text liegt in der Zwischenablage – in Outlook mit Strg+V einfügen</span>' : ''}`;
-    else if (g.email && !passt) status = '<span style="color:var(--clr-amber)" title="Der Text ist zu lang für den E-Mail-Link. Beim Öffnen startet Outlook mit Empfänger und Betreff, der Text wird in die Zwischenablage kopiert.">Text zu lang für den Link → wird beim Öffnen kopiert (Strg+V in Outlook)</span>';
+    if (st && st.veraltet) status = `<span style="color:var(--clr-green);font-weight:600">✓ ${esc(st.zeit)}</span> · <span style="color:var(--clr-amber)">Vorlage seither geändert – ${st.entwurf ? 'Entwürfe neu erzeugen' : 'erneut öffnen'}</span>`;
+    else if (st && st.entwurf) status = `<span style="color:var(--clr-green);font-weight:600">✓ ${esc(st.zeit)}</span> · in Outlook öffnen und senden`;
+    else if (st) status = `<span style="color:var(--clr-green);font-weight:600">✓ ${esc(st.zeit)}</span>${st.zwischenablage ? ' · <span style="color:var(--clr-amber)">Text liegt in der Zwischenablage – in Outlook mit Strg+V einfügen</span>' : ''}`;
+    else if (d.ergebnisGeaendert && d.ergebnisGeaendert[idx]) status = `<span style="color:var(--clr-amber);font-weight:600">Ergebnis seither geändert – noch einmal senden</span> (zuletzt ${esc(d.ergebnisGeaendert[idx])})`;
     return `<div id="betriebMail_${idx}" style="padding:8px 10px;margin-bottom:6px;background:${st ? 'var(--clr-green-light)' : g.email ? 'var(--clr-warm)' : 'var(--clr-red-light)'};border-radius:var(--radius);font-size:12px">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;flex-wrap:wrap">
         <span style="display:flex;align-items:center;gap:6px;flex-wrap:wrap"><strong>${esc(g.name)}</strong> ${art}</span>
         <span style="display:flex;gap:4px;flex-wrap:wrap">
           ${g.email
             ? `<button class="btn btn-sm ${st ? 'btn-secondary' : ''}" style="padding:2px 8px;font-size:12px${st ? '' : ';background:var(--clr-forest);color:var(--clr-white);border:none'}" onclick="Workflows.betriebEntwurfLaden(${idx})" title="Outlook-Entwurf (.eml) nur für diesen Betrieb: Tabellen${isDone ? ' und alle Durchsichtsbögen als Anhang' : ''} – Datei doppelklicken, senden">⬇ Entwurf</button>
-              <button class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:12px" onclick="Workflows._openIndividualEmail(${terminId},${idx})" title="Über den E-Mail-Link: nur der Text, ohne Tabellen und ohne Bögen">✉︎ ${st ? 'Erneut öffnen' : 'Öffnen'}</button>
-               <button class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:12px" onclick="Workflows._betriebMailKopieren(${idx})" title="Empfänger, Betreff und Text in die Zwischenablage">▤ Text</button>
-               <button class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:12px" onclick="Workflows._betriebMailVorschau(${idx})" title="Text anzeigen">Vorschau</button>`
+              <button class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:12px" onclick="Workflows._betriebMailVorschau(${idx})" title="Text anzeigen">Vorschau</button>
+              ${App.menue('⋯', [
+                { label: `✉︎ Über den E-Mail-Link ${st ? 'erneut öffnen' : 'öffnen'}`, onclick: `Workflows._openIndividualEmail(${terminId},${idx})`, title: passt ? 'Nur der Text, ohne Tabellen und ohne Bögen' : 'Nur der Text, ohne Bögen; er ist zu lang für den Link und wird kopiert (in Outlook Strg+V)' },
+                { label: '▤ Text kopieren', onclick: `Workflows._betriebMailKopieren(${idx})`, title: 'Empfänger, Betreff und Text in die Zwischenablage' },
+                brief, { trenner: true }, vonHand,
+              ], `Weitere Wege: ${g.name}`, 'klein')}`
             : `<button class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:12px" onclick="Workflows.briefeBearbeiten(${terminId}, { nurKey: Workflows._individualData.betriebe[${idx}].key, nurIds: Workflows._individualData.auswahl ? Workflows._individualData.auswahl.ids : null })" title="Brief nur für diesen Betrieb – in der Vorschau bearbeiten">✎ Brief</button>
-               ${g.betriebId ? `<button class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:12px" onclick="Workflows._betriebEmailNachtragen(${g.betriebId}, ${terminId})" title="E-Mail-Adresse in den Stammdaten nachtragen">✎ E-Mail nachtragen</button>` : ''}`}
+               ${g.betriebId ? `<button class="btn btn-sm btn-secondary" style="padding:2px 8px;font-size:12px" onclick="Workflows._betriebEmailNachtragen(${g.betriebId}, ${terminId})" title="E-Mail-Adresse in den Stammdaten nachtragen">✎ E-Mail nachtragen</button>` : ''}
+               ${App.menue('⋯', [vonHand], `Weitere Aktionen: ${g.name}`, 'klein')}`}
         </span>
       </div>
       <div style="font-size:12px">${g.email ? '✉︎ ' + esc(g.email) : '<span style="color:var(--clr-red)">Keine E-Mail hinterlegt</span>'}${g.ap ? ' · ' + esc(g.ap) : ''}${status ? ' · ' + status : ''}</div>
@@ -1707,14 +1802,12 @@ const Workflows = {
     if (!m || !m.g.email) return App.toast('Keine E-Mail-Adresse', 'warning');
     const erstesMal = !d.status[betriebIdx];
     const r = this.openMailto(m.g.email, m.betreff, m.body, '', '', { still: true }) || {};
-    d.status[betriebIdx] = { zeit: new Date().toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }), zwischenablage: !!r.zwischenablage };
+    this._versandBetrieb(betriebIdx, 'link', { zwischenablage: !!r.zwischenablage });
     // Versandnachweis an den Wiedervorlagen der Azubis dieses Betriebs (nur
     // beim ersten Öffnen – ein zweites Öffnen ist kein zweites Anschreiben)
     if (erstesMal) this._betriebVersandVermerken(m, '');
-    // Alle Betriebe angeschrieben → Nachbereitung des Termins erledigt
-    if (this._nachbereitetMoeglich() && !this._betriebMailOffen(true).length) {
-      try { App.terminSchritt(terminId, 'nachbereitet'); } catch(e) {}
-    }
+    // Alle Schritte erledigt → Termin nachbereitet
+    this._nachbereitungMelden(terminId);
     this._betriebMailZeileAuffrischen(betriebIdx);
     if (!r.geoeffnet) App.toast('E-Mail konnte nicht geöffnet werden – Text in der Zwischenablage', 'warning');
   },
@@ -2213,6 +2306,12 @@ const Workflows = {
     }
     // Versandnachweis (Datum, Art, Mahnstufe) + Notiz
     if (p.wvId) this.versandVermerken(p.wvId, 'email', p.typ, [p.fristNeu ? 'neue Frist ' + formatDate(p.fristNeu) : '', zusatz || ''].filter(Boolean).join(', '));
+    // … und am Termin: der Betrieb kennt damit das aktuelle Ergebnis dieses Azubis
+    const ke = p.wvId && p.typ !== 'beratung_betrieb' ? App.query('SELECT ke.* FROM kontrollergebnisse ke JOIN wiedervorlagen w ON w.kontrollergebnis_id=ke.id WHERE w.id=?', [p.wvId])[0] : null;
+    if (ke && App.ergebnisStand(ke) !== 'offen') {
+      App.versandMerken(ke.kontrolltermin_id, 'betrieb', ke.schueler_id, { weg: zusatz ? 'entwurf' : 'link', typ: p.typ || '', stand: App.ergebnisStand(ke) });
+      this._nachbereitungMelden(ke.kontrolltermin_id);
+    }
   },
   // Outlook-Entwurf (.eml) zur Wiedervorlage – mit dem aktuellen Durchsichtsbogen
   // als Anhang, wo die Vorlage einen vorsieht. Liefert { eml, anhaenge, name }.
@@ -2280,7 +2379,7 @@ const Workflows = {
     if (!t) return;
     const digital = typ === 'digital_nachreichen';
     const ids = new Set(schuelerIds || []);
-    const { betriebe } = this._betriebeDesTermins(terminId, false);
+    const { betriebe } = this._betriebeDesTermins(terminId, true);
     const betroffen = betriebe.map(g => ({ ...g, azubis: g.azubis.filter(a => ids.has(a.id)) })).filter(g => g.azubis.length);
     if (!betroffen.length) return App.toast(digital ? 'Keine Azubis, die ihr Berichtsheft digital nachreichen' : 'Keine abwesenden Azubis', 'info');
     // Frist aus dem Abschluss-Dialog: gilt als Datum der Nachholung, solange dort
@@ -2312,6 +2411,8 @@ const Workflows = {
       ...(digital ? { frist: n.fristTxt } : this._nachholCtx(n.terminId, 'nachholung', g.azubis, 'betrieb')) });
     const { betreff, body } = this._mailVorlage(n.typ || 'nachholung', ctx);
     this.openMailto(g.email, betreff, body);
+    App.versandMerken(n.terminId, 'betrieb', g.azubis.map(a => a.id), { weg: 'link', typ: n.typ, stand: App.versandStaende(g.azubis) });
+    this._nachbereitungMelden(n.terminId);
   },
 
   // ── D2) Sammel-Erinnerung je Betrieb: alle offenen/überfälligen WV eines Betriebs in EINER Mail ──
@@ -2381,7 +2482,7 @@ const Workflows = {
       azubi_liste: '  - ' + liste.map(s => `${s.nachname}, ${s.vorname}`).join('\n  - '),
       anlagen: `Durchsichtsbögen (${liste.length}), Übergabeliste (Excel)` };
     const { betreff, body } = this._mailVorlage('amt_uebergabe', ctx);
-    window._pendingEmail = { to, subject: betreff, body };
+    window._pendingEmail = { to, subject: betreff, body, amtTermin: terminId };
     App.openModal(`✉︎ Übergabeschreiben an ${esc(App.amtLabel(amt))}`, `
       <div style="font-size:13px">
         <div><strong>An:</strong> ${to ? esc(to) : '<span style="color:var(--clr-red)">Keine E-Mail für dieses Amt hinterlegt</span>'}
@@ -2410,6 +2511,8 @@ const Workflows = {
     }
     if (!to) return App.toast('Bitte E-Mail-Adresse eingeben oder Text kopieren', 'warning');
     this.openMailto(to, window._pendingEmail.subject, window._pendingEmail.body);
+    const tid = window._pendingEmail.amtTermin;
+    if (tid) { App.versandMerken(tid, 'amt', amt, { weg: 'link' }); this._nachbereitungMelden(tid); }
     App.closeModal();
   },
 

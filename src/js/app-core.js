@@ -1482,6 +1482,17 @@ const App = {
       archiviert_am TEXT DEFAULT '',
       nachholung TEXT DEFAULT ''
     );
+    CREATE TABLE IF NOT EXISTS termin_versand (
+      kontrolltermin_id INTEGER NOT NULL,
+      art TEXT NOT NULL,
+      ziel TEXT NOT NULL DEFAULT '',
+      typ TEXT DEFAULT '',
+      weg TEXT DEFAULT '',
+      stand TEXT DEFAULT '',
+      am TEXT DEFAULT '',
+      wer TEXT DEFAULT '',
+      PRIMARY KEY (kontrolltermin_id, art, ziel)
+    );
     CREATE TABLE IF NOT EXISTS kontrollergebnisse (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       kontrolltermin_id INTEGER REFERENCES kontrolltermine(id),
@@ -6992,6 +7003,7 @@ const App = {
      'DELETE FROM schueler_dateien WHERE schueler_id=?',
      'DELETE FROM kontrolltermin_schueler WHERE schueler_id=?',
      'DELETE FROM aktive_sitzung WHERE schueler_id=?',
+     "DELETE FROM termin_versand WHERE art IN ('betrieb','azubi','betrieb_vor','azubi_vor') AND ziel=CAST(CAST(? AS INTEGER) AS TEXT)",
      'DELETE FROM schueler WHERE id=?',
     ].forEach(sql => { try { this.run(sql, [id]); } catch(e) { /* Tabelle evtl. nicht vorhanden */ } });
   },
@@ -7038,6 +7050,7 @@ const App = {
             durchsicht_snapshots: 'WHERE kontrollergebnis_id IN (SELECT id FROM kontrollergebnisse WHERE kontrolltermin_id=?)',
             wiedervorlagen: 'WHERE kontrollergebnis_id IN (SELECT id FROM kontrollergebnisse WHERE kontrolltermin_id=?)',
             wiedervorlage_notizen: 'WHERE wiedervorlage_id IN (SELECT id FROM wiedervorlagen WHERE kontrollergebnis_id IN (SELECT id FROM kontrollergebnisse WHERE kontrolltermin_id=?))',
+            termin_versand: 'WHERE kontrolltermin_id=?',
           }, [id]);
         }
       } catch(e) { console.warn('Papierkorb:', e); }
@@ -7050,6 +7063,7 @@ const App = {
      'DELETE FROM kontrolltermin_klassen WHERE kontrolltermin_id=?',
      'DELETE FROM kontrolltermin_schueler WHERE kontrolltermin_id=?',
      'DELETE FROM aktive_sitzung WHERE kontrolltermin_id=?',
+     'DELETE FROM termin_versand WHERE kontrolltermin_id=?',
      'DELETE FROM kontrolltermine WHERE id=?',
     ].forEach(sql => { try { this.run(sql, [id]); } catch(e) {} });
   },
@@ -7361,7 +7375,7 @@ const App = {
   // _rewriteKeRef & Co. erwarten vorhandene Elternzeilen)
   PAPIERKORB_REIHENFOLGE: ['schueler','kontrolltermine','kontrolltermin_klassen','kontrolltermin_schueler',
     'kontrollergebnisse','kw_status','kw_maengel','durchsicht_snapshots','wiedervorlagen','wiedervorlage_notizen',
-    'ausbildungsphasen','schueler_bemerkungen','schueler_dateien'],
+    'ausbildungsphasen','schueler_bemerkungen','schueler_dateien','termin_versand'],
   papierkorbWiederherstellen(pkId) {
     const e = this.query('SELECT * FROM bhk_papierkorb WHERE id=?', [pkId])[0];
     if (!e) return { ok: false, grund: 'Eintrag nicht gefunden' };
@@ -7933,6 +7947,8 @@ const App = {
     run("ALTER TABLE kontrolltermine ADD COLUMN archiviert_am TEXT DEFAULT ''");
     // Nachholung für Abwesende (JSON: Datum, Form, Ort, angelegter Nachholtermin) – für die Schreiben der Nachbereitung
     run("ALTER TABLE kontrolltermine ADD COLUMN nachholung TEXT DEFAULT ''");
+    // Versandstand der Nachbereitung (wer hat wann wen angeschrieben)
+    run(this.TERMIN_VERSAND_SQL);
     // kw_status: Tabelle kann auf sehr alten Disk-DBs komplett fehlen –
     // ohne CREATE schlagen alle kw_status-Replays still fehl (Parität zu migrateDB!)
     run(`CREATE TABLE IF NOT EXISTS kw_status (
@@ -10255,7 +10271,10 @@ const App = {
   _menuePosition(d) {
     try {
       const l = d.querySelector('.menue-liste'); if (!l) return;
-      if (!d.open) { l.style.cssText = ''; return; }
+      if (!d.open) { try { if (l.matches(':popover-open')) l.hidePopover(); } catch(e) {} l.removeAttribute('popover'); l.style.cssText = ''; return; }
+      // Oberste Ebene des Browsers: sonst schneidet ein Dialog (overflow, transform)
+      // die Liste ab oder verschiebt sie. Ohne Popover bleibt position:fixed.
+      try { if (l.showPopover) { l.setAttribute('popover', 'manual'); l.showPopover(); l.style.margin = '0'; } } catch(e) {}
       const r = d.querySelector('summary').getBoundingClientRect();
       l.style.position = 'fixed'; l.style.top = 'auto'; l.style.bottom = 'auto'; l.style.left = 'auto'; l.style.right = 'auto';
       const h = l.offsetHeight, w = l.offsetWidth;
@@ -10826,6 +10845,120 @@ const App = {
     else return;
     try { this.invalidateTerminCache(); } catch(e) {}
   },
+  // ── Nachbereitung: gespeicherter Versandstand und die Schritte daraus ──
+  // Bis Dez. 2026 stand „geöffnet 10:32“ nur im Arbeitsspeicher eines Rechners,
+  // und der Abschluss-Assistent erklärte den Termin sofort für nachbereitet,
+  // auch wenn noch keine E-Mail hinausgegangen war. Jetzt hält termin_versand
+  // je Termin fest, wer wann wen worüber angeschrieben hat – für alle sichtbar.
+  //   art 'betrieb'  ziel = Azubi (Mitteilung an seinen Betrieb), stand = Ergebnis
+  //                  in der Mitteilung: ändert es sich, ist der Schritt wieder offen
+  //   art 'azubi'    ziel = Azubi (eigene E-Mail)
+  //   art 'schule'   ziel = ''      art 'amt'  ziel = Amtskennzahl
+  //   … mit '_vor'   dasselbe für die Ankündigung vor der Durchsicht
+  // weg: entwurf | link | brief | bcc | hand (anderweitig erledigt) | entfaellt.
+  // am = '' heißt zurückgenommen (es wird nie gelöscht, damit Last-Write-Wins greift).
+  TERMIN_VERSAND_SQL: `CREATE TABLE IF NOT EXISTS termin_versand (
+      kontrolltermin_id INTEGER NOT NULL,
+      art TEXT NOT NULL,
+      ziel TEXT NOT NULL DEFAULT '',
+      typ TEXT DEFAULT '',
+      weg TEXT DEFAULT '',
+      stand TEXT DEFAULT '',
+      am TEXT DEFAULT '',
+      wer TEXT DEFAULT '',
+      PRIMARY KEY (kontrolltermin_id, art, ziel)
+    )`,
+  VERSAND_WEGE: { entwurf: 'Entwurf erzeugt', link: 'geöffnet', brief: 'Brief erstellt', bcc: 'Rundmail', hand: 'erledigt vermerkt', entfaellt: 'nicht nötig' },
+  ergebnisStand(ke) {
+    if (!ke) return 'offen';
+    return ke.ergebnis || (ke.heft_form === 'digital_offen' ? 'digital_offen' : ke.anwesend === 0 ? 'abwesend' : 'offen');
+  },
+  // ziele: ein Wert oder Liste; stand: Text oder Map/Objekt ziel → Text
+  versandMerken(terminId, art, ziele, o) {
+    const p = o || {}, am = p.zurueck ? '' : this._zeitText(new Date(this._serverJetzt()));
+    (Array.isArray(ziele) ? ziele : [ziele]).forEach(z => {
+      const ziel = String(z == null ? '' : z);
+      const stand = p.stand && typeof p.stand === 'object' ? (p.stand[ziel] || '') : (p.stand || '');
+      this.run(`INSERT INTO termin_versand (kontrolltermin_id,art,ziel,typ,weg,stand,am,wer) VALUES (?,?,?,?,?,?,?,?)
+        ON CONFLICT(kontrolltermin_id,art,ziel) DO UPDATE SET typ=excluded.typ, weg=excluded.weg, stand=excluded.stand, am=excluded.am, wer=excluded.wer`,
+        [terminId, art, ziel, p.typ || '', p.zurueck ? '' : (p.weg || ''), stand, am, this.currentUser || '']);
+    });
+  },
+  versandVon(terminId) {
+    const m = new Map();
+    try { this.query("SELECT * FROM termin_versand WHERE kontrolltermin_id=? AND am != ''", [terminId]).forEach(r => m.set(r.art + '|' + r.ziel, r)); } catch(e) {}
+    return m;
+  },
+  // „Entwurf erzeugt 12.01.2027, 10:32 (Pix)“
+  versandText(r) {
+    if (!r) return '';
+    const d = String(r.am || '');
+    return `${this.VERSAND_WEGE[r.weg] || 'erledigt'} ${formatDate(d.slice(0, 10))}${d.length >= 16 ? ', ' + d.slice(11, 16) : ''}${r.wer ? ` (${r.wer})` : ''}`;
+  },
+  // Die Mitteilung an einen Betrieb deckt mehrere Azubis: fertig, wenn für jeden
+  // mit einem Ergebnis (auch abwesend / digital) eine Mitteilung mit DIESEM Stand vorliegt
+  versandStandAzubis(azubis, versand, art) {
+    const noetig = azubis.map(a => ({ id: String(a.id), stand: this.ergebnisStand(a.ke) })).filter(x => art !== 'betrieb' || x.stand !== 'offen');
+    const zeilen = noetig.map(x => ({ x, r: versand.get(art + '|' + x.id) }));
+    const da = zeilen.filter(z => z.r);
+    const passt = (z) => art !== 'betrieb' || z.r.weg === 'entfaellt' || z.r.stand === z.x.stand;
+    const letzte = da.map(z => z.r).sort((a, b) => a.am < b.am ? 1 : -1)[0] || null;
+    return { noetig: noetig.length > 0, fertig: noetig.length > 0 && zeilen.every(z => z.r && passt(z)), geaendert: da.some(z => !passt(z)), letzte };
+  },
+  // Schritte der Nachbereitung: [{ key, titel, soll, fertig, offen: [{ key, name, geaendert }], letzte }]
+  nachbereitungStand(terminId) {
+    const t = this.query('SELECT * FROM kontrolltermine WHERE id=?', [terminId])[0];
+    const schritte = [];
+    if (!t) return { schritte, ok: false, fertig: 0 };
+    const v = this.versandVon(terminId);
+    const neueste = (l) => l.filter(Boolean).sort((a, b) => a.am < b.am ? 1 : -1)[0] || null;
+    const ort = this.getTerminSchule(terminId);
+    if (t.typ !== 'einsendung' && ort && !ort.frei) {
+      const r = v.get('schule|');
+      schritte.push({ key: 'schule', titel: 'Ergebnisse an die Schule', soll: 1, fertig: r ? 1 : 0, offen: r ? [] : [{ key: '', name: ort.name }], letzte: r || null });
+    }
+    if (typeof Workflows !== 'undefined' && Workflows._betriebeDesTermins) {
+      const { betriebe, fremde } = Workflows._betriebeDesTermins(terminId, true);
+      const st = betriebe.map(g => ({ g, s: this.versandStandAzubis(g.azubis, v, 'betrieb') })).filter(x => x.s.noetig);
+      if (st.length) schritte.push({ key: 'betriebe', titel: 'Mitteilungen an die Betriebe', soll: st.length, fertig: st.filter(x => x.s.fertig).length,
+        offen: st.filter(x => !x.s.fertig).map(x => ({ key: x.g.key, name: x.g.name || 'ohne Betrieb: ' + x.g.azubis.map(a => a.nachname).join(', '), geaendert: x.s.geaendert, ohneMail: !x.g.email })), letzte: neueste(st.map(x => x.s.letzte)) });
+      const ke = new Map(this.query('SELECT * FROM kontrollergebnisse WHERE kontrolltermin_id=?', [terminId]).map(k => [k.schueler_id, k]));
+      const aemter = [...new Set((fremde || []).filter(s => this.ergebnisStand(ke.get(s.id)) !== 'offen').map(s => String(s.zustaendiges_amt)))].sort();
+      if (aemter.length) schritte.push({ key: 'aemter', titel: 'Übergabe an andere Ämter', soll: aemter.length, fertig: aemter.filter(a => v.has('amt|' + a)).length,
+        offen: aemter.filter(a => !v.has('amt|' + a)).map(a => ({ key: a, name: this.amtLabel(a) })), letzte: neueste(aemter.map(a => v.get('amt|' + a))) });
+    }
+    const fertig = schritte.filter(s => s.fertig >= s.soll).length;
+    return { schritte, fertig, ok: fertig === schritte.length };
+  },
+  // „Nachbereitet“ ergibt sich aus den Schritten – nach jedem Versand aufrufen
+  nachbereitungPruefen(terminId) {
+    const t = this.query('SELECT status, nachbereitet_am FROM kontrolltermine WHERE id=?', [terminId])[0];
+    if (!t || t.status !== 'durchgefuehrt' || t.nachbereitet_am) return false;
+    if (!this.nachbereitungStand(terminId).ok) return false;
+    this.terminSchritt(terminId, 'nachbereitet');
+    return true;
+  },
+  // Schritt von Hand: 'hand' (anderweitig erledigt), 'entfaellt', '' (wieder offen)
+  nachbereitungVonHand(terminId, key, weg) {
+    const zurueck = !weg;
+    if (key === 'schule') this.versandMerken(terminId, 'schule', '', { weg, zurueck });
+    else if (key === 'aemter') {
+      const { fremde } = Workflows._betriebeDesTermins(terminId, true);
+      const v = this.versandVon(terminId);
+      const aemter = [...new Set((fremde || []).map(s => String(s.zustaendiges_amt)))].filter(a => zurueck ? v.has('amt|' + a) : !v.has('amt|' + a));
+      this.versandMerken(terminId, 'amt', aemter, { weg, zurueck });
+    } else if (key === 'betriebe') {
+      const v = this.versandVon(terminId);
+      Workflows._betriebeDesTermins(terminId, true).betriebe.forEach(g => {
+        const s = this.versandStandAzubis(g.azubis, v, 'betrieb');
+        if (zurueck ? !s.letzte : (!s.noetig || s.fertig)) return;
+        this.versandMerken(terminId, 'betrieb', g.azubis.map(a => a.id), { weg, zurueck, stand: this.versandStaende(g.azubis) });
+      });
+    }
+    if (zurueck) this.run("UPDATE kontrolltermine SET nachbereitet_am='' WHERE id=?", [terminId]);
+    else this.nachbereitungPruefen(terminId);
+  },
+  versandStaende(azubis) { return Object.fromEntries(azubis.map(a => [String(a.id), this.ergebnisStand(a.ke)])); },
   // Lesbarer Stand der Kette für Listen/Dashboard: {schritt, label, farbe}
   terminKette(t) {
     if (!t) return { schritt: '', label: '', farbe: '' };
@@ -12886,6 +13019,8 @@ klein: Informationen zum Schutz personenbezogener Daten finden Sie [auf unserer 
       try { this.db.run("ALTER TABLE kontrolltermine ADD COLUMN ort TEXT DEFAULT ''"); } catch(e) {}
       try { this.db.run("ALTER TABLE kontrolltermine ADD COLUMN archiviert_am TEXT DEFAULT ''"); } catch(e) {}
       try { this.db.run("ALTER TABLE kontrolltermine ADD COLUMN nachholung TEXT DEFAULT ''"); } catch(e) {}
+      // Versandstand der Nachbereitung (wer hat wann wen angeschrieben)
+      try { this.db.run(this.TERMIN_VERSAND_SQL); } catch(e) {}
       try { this.db.run("ALTER TABLE kontrolltermine ADD COLUMN angefragt_von TEXT DEFAULT ''"); } catch(e) {}
       try { this.db.run("ALTER TABLE kontrolltermine ADD COLUMN bestaetigt_am TEXT DEFAULT ''"); } catch(e) {}
       try { this.db.run("ALTER TABLE kontrolltermine ADD COLUMN nachbereitet_am TEXT DEFAULT ''"); } catch(e) {}

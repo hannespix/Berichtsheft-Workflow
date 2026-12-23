@@ -89,7 +89,9 @@ const TerminSeite = {
     const wvOffen = wv.filter(w => w.status === 'offen' || w.status === 'ueberfaellig').length;
     const kette = App.terminKette(t);
     const phase = t.nachbereitet_am ? 'export' : abg ? 'nachbereitung' : (bewertet > 0 || t.geplant_datum <= heute) ? 'durchsicht' : 'vorbereitung';
-    return { heute, abg, schueler, n, fremde, bewertet, ok, maengel: bewertet - ok, abwesend, offen, digital, digitalOffen, betriebe, mitMail, wv, wvOffen, kette, phase };
+    let nb = { schritte: [], fertig: 0, ok: false };
+    if (abg) { try { nb = App.nachbereitungStand(id); } catch(e) {} }
+    return { nb, heute, abg, schueler, n, fremde, bewertet, ok, maengel: bewertet - ok, abwesend, offen, digital, digitalOffen, betriebe, mitMail, wv, wvOffen, kette, phase };
   },
 
   render() {
@@ -159,7 +161,7 @@ const TerminSeite = {
   _standText(k, t, st) {
     if (k === 'vorbereitung') return st.kette.schritt === 'bestaetigt' || st.kette.schritt === 'angefragt' ? st.kette.label : (st.abg ? 'erledigt' : 'noch nicht angefragt');
     if (k === 'durchsicht') return st.abg ? `abgeschlossen${t.durchgefuehrt_datum ? ' am ' + formatDate(t.durchgefuehrt_datum) : ''} · ${st.bewertet} von ${st.n} bewertet` : (st.bewertet ? `${st.bewertet} von ${st.n} bewertet · ${st.offen} offen` : `${st.n} Azubis · noch nicht begonnen`);
-    if (k === 'nachbereitung') return t.nachbereitet_am ? `nachbereitet ${formatDate(t.nachbereitet_am)}` : st.abg ? `offen · ${st.wvOffen} offene Wiedervorlage${st.wvOffen === 1 ? '' : 'n'}` : 'nach dem Abschluss der Durchsicht';
+    if (k === 'nachbereitung') return t.nachbereitet_am ? `nachbereitet ${formatDate(t.nachbereitet_am)}` : st.abg ? `${st.nb.fertig} von ${st.nb.schritte.length} Schritten · ${st.wvOffen} offene Wiedervorlage${st.wvOffen === 1 ? '' : 'n'}` : 'nach dem Abschluss der Durchsicht';
     return st.abg ? 'Bögen, Übersicht, Excel, Gesamtpaket' : 'nach der Durchsicht';
   },
 
@@ -191,11 +193,14 @@ const TerminSeite = {
     const wh = App.terminWiederholer(id);
     const namen = (l) => l.map(s => esc(`${s.nachname}, ${s.vorname}`)).join(' · ');
     const az = Workflows.azubiBccEmpfaenger(id, false);
+    // Schon angekündigt? (Rundmail oder einzeln, von wem auch immer)
+    const v = App.versandVon(id);
+    const angek = (art) => { const l = [...v.values()].filter(r => r.art === art).sort((a, b) => a.am < b.am ? 1 : -1)[0]; return l ? ` · ✓ ${esc(App.versandText(l))}` : ''; };
     const azubis = `${az.kreis.length} Azubi${az.kreis.length === 1 ? '' : 's'}${az.kreis.length ? ` · ${az.emails.length} mit eigener E-Mail` : ''}`;
     return `
       ${this._zeile('Anfrage an die Schule', anfrage, anfrageAktionen)}
-      ${this._zeile('Betriebe ankündigen', betriebe, st.abg ? '' : `<button class="btn btn-sm btn-secondary" onclick="Workflows.seriendruckBetriebe(${id})" title="Ankündigung je Betrieb: E-Mail, Brief oder CSV">▤ Betriebe anschreiben</button>`)}
-      ${this._zeile('Azubis ankündigen', azubis, st.abg ? '' : `<button class="btn btn-sm btn-secondary" onclick="Workflows.emailAzubisBCC(${id})" title="Eine E-Mail an alle Azubis des Termins – alle Empfänger im BCC">✉︎ Azubis anschreiben (BCC)</button>`)}
+      ${this._zeile('Betriebe ankündigen', betriebe + angek('betrieb_vor'), st.abg ? '' : `<button class="btn btn-sm btn-secondary" onclick="Workflows.seriendruckBetriebe(${id})" title="Ankündigung je Betrieb: E-Mail, Brief oder CSV">▤ Betriebe anschreiben</button>`)}
+      ${this._zeile('Azubis ankündigen', azubis + angek('azubi_vor'), st.abg ? '' : `<button class="btn btn-sm btn-secondary" onclick="Workflows.emailAzubisBCC(${id})" title="Eine E-Mail an alle Azubis des Termins – alle Empfänger im BCC">✉︎ Azubis anschreiben (BCC)</button>`)}
       ${this._zeile('Teilnehmer', teilnehmer, `<button class="btn btn-sm btn-secondary" onclick="PlanungHandler.editTermin(${id})">✎ Termin bearbeiten</button>`)}
       ${wh.weg.length ? this._zeile('Wiederholer', `${wh.weg.length} nicht eingeladen – Heft nicht mehr nötig: ${namen(wh.weg)}`, `<button class="btn btn-sm btn-secondary" onclick="Wiederholer.dialog()">Ansehen</button>`) : ''}
       ${wh.drin.length ? this._zeile('Wiederholer im Termin', `${wh.drin.length} einzeln zugeordnet, Heft nicht mehr nötig: ${namen(wh.drin)}`, `<button class="btn btn-sm btn-secondary" onclick="Wiederholer.ausTerminNehmen(${id})">Herausnehmen</button>`) : ''}
@@ -219,6 +224,37 @@ const TerminSeite = {
         : `<p class="ts-hinweis">Am Kontrolltag: Durchsicht öffnen, Hefte durchsehen, am Ende „Termin abschließen“ – der Abschluss-Assistent legt Archiv-Bögen und Wiedervorlagen an und wechselt zur Nachbereitung.</p>`}`;
   },
 
+  // Ein Schritt der Nachbereitung: abgehakt oder offen, zuletzt wer und wann,
+  // was noch fehlt, ein Hauptknopf und ⋯ für „anderweitig erledigt“
+  _schrittHtml(id, x, t) {
+    const fertig = x.fertig >= x.soll;
+    const auf = { schule: `Workflows.emailSchule(${id})`, betriebe: `Workflows.emailBetriebIndividuell(${id})`, aemter: `PlanungHandler.fremdeAemter(${id})` }[x.key];
+    const knopf = { schule: '✉︎ E-Mail an die Schule', betriebe: '✉︎ E-Mails an die Betriebe', aemter: '§ Übergabe öffnen' }[x.key];
+    const ohneMail = x.offen.filter(o => o.ohneMail).length;
+    const namen = x.offen.slice(0, 6).map(o => esc(o.name) + (o.geaendert ? ' <em>(Ergebnis geändert)</em>' : '')).join(' · ') + (x.offen.length > 6 ? ` · und ${x.offen.length - 6} weitere` : '');
+    const menue = [
+      x.key === 'betriebe' ? { label: `✎ Briefe${ohneMail ? ` (${ohneMail} ohne E-Mail)` : ''}`, onclick: `Workflows.briefeBearbeiten(${id}${ohneMail ? ', { nurOhneEmail: true }' : ''})` } : null,
+      !fertig ? { label: '✓ Anderweitig erledigt', onclick: `TerminSeite.schrittVonHand('${x.key}','hand')`, title: 'Zum Beispiel telefonisch oder über einen anderen Weg' } : null,
+      !fertig ? { label: '– Nicht nötig', onclick: `TerminSeite.schrittVonHand('${x.key}','entfaellt')` } : null,
+      x.letzte ? { label: '↺ Wieder als offen führen', onclick: `TerminSeite.schrittVonHand('${x.key}','')` } : null,
+    ].filter(Boolean);
+    return `<li class="nb-schritt${fertig ? ' fertig' : ''}">
+      <span class="nb-zeichen" aria-hidden="true">${fertig ? '✓' : ''}</span>
+      <div class="nb-text"><strong>${esc(x.titel)}</strong> <span class="nb-zahl">${x.soll > 1 || !fertig ? `${x.fertig} von ${x.soll} erledigt` : 'erledigt'}</span>
+        ${x.letzte ? `<div class="nb-leise">zuletzt: ${esc(App.versandText(x.letzte))}</div>` : ''}
+        ${x.offen.length && !(x.key === 'schule') ? `<div class="nb-leise">offen: ${namen}</div>` : ''}</div>
+      <div class="nb-aktion"><button class="btn btn-sm ${fertig || t.nachbereitet_am ? 'btn-secondary' : 'btn-primary'}" onclick="${auf}">${knopf}</button> ${App.menue('⋯', menue, 'Weitere Aktionen: ' + x.titel, 'klein')}</div>
+    </li>`;
+  },
+  schrittVonHand(key, weg) {
+    App.nachbereitungVonHand(this._id, key, weg);
+    this.render();
+  },
+  nachbereitungWiederOeffnen() {
+    App.run("UPDATE kontrolltermine SET nachbereitet_am='' WHERE id=?", [this._id]);
+    this.render();
+  },
+
   _nachbereitung(t, st) {
     const id = t.id;
     if (!st.abg) return `<p class="ts-hinweis">Die Nachbereitung beginnt nach dem Abschluss der Durchsicht: Ergebnisse an die Schule, Mitteilungen an die Betriebe, Weitergabe an fremde Ämter, Wiedervorlagen.</p>`;
@@ -232,22 +268,24 @@ const TerminSeite = {
       </tr>`).join('')}
     </tbody></table>${st.wv.length > 60 ? `<p class="ts-hinweis">… ${st.wv.length - 60} weitere unter Wiedervorlagen</p>` : ''}` : '<p class="ts-hinweis">Keine Wiedervorlagen zu diesem Termin.</p>';
     return `
-      ${this._zeile('Ergebnisse an die Schule', 'Zahlen je Ergebnis, Abwesende', `<button class="btn btn-sm btn-primary" onclick="Workflows.emailSchule(${id})">✉︎ Ergebnisse an die Schule</button>`)}
-      ${this._zeile('Betriebe', `${st.betriebe.length} Betrieb${st.betriebe.length === 1 ? '' : 'e'} · ${st.mitMail} mit E-Mail`, `<button class="btn btn-sm btn-primary" onclick="Workflows.emailBetriebIndividuell(${id})" title="Arbeitsliste: je Betrieb eine E-Mail, Outlook-Entwürfe als ZIP">✉︎ E-Mails an die Betriebe</button> <button class="btn btn-sm btn-secondary" onclick="Workflows.briefeBearbeiten(${id})" title="Briefe im Brief-Editor (PDF, Word, E-Mail-Entwurf)">✎ Briefe</button>`)}
-      ${st.fremde ? this._zeile('Fremde Ämter', `${st.fremde} Azubi${st.fremde === 1 ? '' : 's'} anderer Ämter`, `<button class="btn btn-sm btn-secondary" onclick="PlanungHandler.fremdeAemter(${id})">§ Fremde Ämter</button>`) : ''}
+      ${t.nachbereitet_am && !st.nb.ok ? '<p class="ts-hinweis">Dieser Termin gilt als nachbereitet. Offene Schritte heißen hier nur: Es ist kein Versand aufgezeichnet (Termine von früher oder von Hand abgeschlossen).</p>' : ''}
+      <ol class="nb-schritte">${st.nb.schritte.map(x => this._schrittHtml(id, x, t)).join('') || '<li class="nb-schritt fertig"><span class="nb-zeichen">✓</span><div class="nb-text">Nichts zu verschicken.</div></li>'}</ol>
       ${st.digitalOffen.length ? this._zeile('Digital nachzureichen', `${st.digitalOffen.length} Berichtsheft${st.digitalOffen.length === 1 ? '' : 'e'}: ${st.digitalOffen.map(a => esc(a.name) + (a.notiz ? ` <small>(${esc(a.notiz)})</small>` : '')).join(' · ')}`,
         `<button class="btn btn-sm btn-secondary" onclick="Workflows.emailNachholung(${id}, [${st.digitalOffen.map(a => a.id).join(',')}], null, 'digital_nachreichen')" title="Betriebe um die PDF bitten (Vorlage „Berichtsheft digital nachreichen“)">✉︎ Betriebe bitten</button> <button class="btn btn-sm btn-secondary" onclick="TerminSeite.durchsichtOeffnen()" title="Kommt das Heft: Durchsicht öffnen und das Ergebnis eintragen">▸ Durchsicht</button>`) : ''}
       ${this._zeile('Nachholung', this._nachholText(id, st), `${(() => { const nt = App.nachholterminZu(id); return nt ? `<button class="btn btn-sm btn-secondary" onclick="TerminSeite.oeffnen(${nt.id})" title="Termin-Seite des Nachholtermins am ${formatDate(nt.datum)}">▦ Nachholtermin öffnen</button> ` : ''; })()}<button class="btn btn-sm btn-secondary" onclick="PlanungHandler.nachholterminAnlegen(${id})" title="Für die am Kontrolltag abwesenden Azubis – die Nachhol-Aufforderungen nennen danach diesen Termin">↻ Nachholtermin anlegen</button>`)}
-      ${this._zeile('Stand', t.nachbereitet_am ? `✓ nachbereitet am ${formatDate(t.nachbereitet_am)}` : 'Nachbereitung offen', t.nachbereitet_am ? '' : `<button class="btn btn-sm btn-success" onclick="TerminSeite.nachbereitetVermerken()" title="Wenn Schule und Betriebe informiert sind">✓ Nachbereitung abgeschlossen</button>`)}
+      ${this._zeile('Stand', t.nachbereitet_am ? `✓ nachbereitet am ${formatDate(t.nachbereitet_am)}` : `${st.nb.fertig} von ${st.nb.schritte.length} Schritten erledigt – der Termin gilt als nachbereitet, sobald alle abgehakt sind`,
+        t.nachbereitet_am ? `<button class="btn btn-sm btn-secondary" onclick="TerminSeite.nachbereitungWiederOeffnen()" title="Termin wieder unter „Nachbereitung offen“ führen">↺ Wieder öffnen</button>` : `<button class="btn btn-sm btn-secondary" onclick="TerminSeite.nachbereitetVermerken()" title="Auch ohne die offenen Schritte abschließen">✓ Trotzdem abschließen</button>`)}
       <h3 class="ts-h3">Wiedervorlagen dieses Termins <span class="ts-zahl">${st.wvOffen} offen</span></h3>
       ${wvHtml}`;
   },
 
   _export(t, st) {
     const id = t.id;
+    const mangel = App.query("SELECT schueler_id FROM kontrollergebnisse WHERE kontrolltermin_id=? AND ergebnis NOT IN ('','in_ordnung')", [id]).map(r => r.schueler_id);
     return `
       <div class="ts-knoepfe">
         <button class="btn btn-primary" onclick="PlanungHandler.exportTerminPDF(${id})">▤ Alle Durchsichtsbögen als PDF</button>
+        ${mangel.length ? `<button class="btn btn-secondary" onclick="PlanungHandler.exportTerminPDF(${id}, [${mangel.join(',')}])" title="Nur die Bögen mit einem anderen Ergebnis als „In Ordnung“">▤ Nur mit Beanstandung (${mangel.length})</button>` : ''}
         <button class="btn btn-secondary" onclick="KontrolleHandler.printUebersicht(${id})">⎙ Übersichtstabelle drucken</button>
         ${typeof BerichteHandler !== 'undefined' && BerichteHandler.exportTerminExcel ? `<button class="btn btn-secondary" onclick="BerichteHandler.exportTerminExcel(${id})" title="Ergebnisliste aller Azubis dieses Termins">▤ Ergebnisliste (Excel)</button>` : ''}
         ${typeof BerichteHandler !== 'undefined' && BerichteHandler.gesamtpaket ? `<button class="btn btn-secondary" onclick="BerichteHandler.gesamtpaket(${id})" title="PDFs + Seriendruck + E-Mail in einem Schritt">Gesamtpaket</button>` : ''}

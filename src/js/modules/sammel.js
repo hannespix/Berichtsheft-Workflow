@@ -343,6 +343,12 @@ const Sammel = {
         bewegt++;
       });
     });
+    // Versandstand der aufgegebenen Termine mitnehmen (nur je Azubi und Amt; die
+    // Mitteilung an die Schule gilt dem einzelnen Termin)
+    quellen.forEach(qId => App.versandVon(qId).forEach(r => {
+      if (r.art === 'schule' || r.ziel === '*' || App.versandVon(zielId).has(r.art + '|' + r.ziel)) return;
+      App.run('UPDATE OR IGNORE termin_versand SET kontrolltermin_id=? WHERE kontrolltermin_id=? AND art=? AND ziel=?', [zielId, qId, r.art, r.ziel]);
+    }));
     const neuerTitel = String(titel == null ? (ziel.bemerkung || '') : titel).trim();
     const ersteKlasse = App.scalar('SELECT klasse_id FROM kontrolltermin_klassen WHERE kontrolltermin_id=? ORDER BY id LIMIT 1', [zielId]);
     App.run('UPDATE kontrolltermine SET bemerkung=?, status=?, klasse_id=COALESCE(klasse_id, ?) WHERE id=?',

@@ -232,7 +232,7 @@ console.log('\n══ C6: Nacherfassung schließt alte Wiedervorlagen, rückdati
 
 console.log('\n══ C7: PDF-Auswahl und Unterschrift ══');
 {
-  check(/exportTerminPDF\(tid, mangelIds\)/.test(K_SRC), 'Abschluss-Assistent übergibt nur die mangelhaften Azubis');
+  check(/TerminSeite\.oeffnen\(tid, fertig \? 'export' : 'nachbereitung'\)/.test(K_SRC) && /exportTerminPDF\(\$\{id\}, \[\$\{mangel\.join\(','\)\}\]\)/.test(read('src/js/modules/termin-seite.js')), 'Nach dem Abschluss weiter zur Termin-Seite; dort Bögen nur mit Beanstandung');
   check(/exportTerminPDF\(terminId, nurIds\)/.test(read('src/js/modules/planung.js')), 'exportTerminPDF filtert nach Auswahl');
   check(/ke\?\.pruefer \|\| termin\.pruefer \|\| ke\?\.geaendert_von/.test(read('src/js/modules/pdf-export.js')), 'Unterschrift im Bogen = Prüfer des Ergebnisses, nicht letzter Schreiber');
   check(/ke\.pruefer \|\| ke\.geaendert_von \|\| termin\?\.pruefer/.test(K_SRC), 'Archiv-Snapshot übernimmt den Prüfer des Ergebnisses');
