@@ -7713,6 +7713,10 @@ body.dark-mode .hp-code.an { color: #1F1D1B; }
 .wh-leise { font-size: 12px; color: var(--clr-text-light); margin: 2px 0 6px; }
 .wh-tabelle { max-height: 34vh; overflow: auto; font-size: 13px; }
 .az-heftpflicht { width: auto; max-width: 100%; font-size: 13px; padding: 4px 8px; }
+
+/* Hinweis: veraltete Programmdatei */
+.programm-banner { position: fixed; left: 50%; transform: translateX(-50%); bottom: 16px; z-index: 9998; max-width: min(820px, 92vw); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 14px; border-radius: var(--radius); background: var(--clr-gelb); color: var(--clr-text); border: 2px solid var(--clr-text); font-size: 13px; }
+.programm-banner span { flex: 1 1 320px; }
 </style>
 </head>
 <body>
@@ -8320,7 +8324,7 @@ const App = {
   // Programmstand: build.sh setzt hier den Zeitpunkt des Builds ein. Zwei
   // Rechner mit verschiedenen Ständen der HTML-Datei sehen sich sonst nie an –
   // die Kennung steht im Zustandsbild und unter Wartung → Verbindung.
-  BUILD: '2026-12-23 07:43 UTC',
+  BUILD: '2026-12-23 07:53 UTC',
   db: null,
   dbFileHandle: null,
   dbLastModified: null,
@@ -10687,6 +10691,104 @@ const App = {
     try { localStorage.setItem('bhk_ordner', JSON.stringify({ id: k.id, name: this.dirHandle.name || '', am: new Date().toISOString() })); } catch(e) {}
     return k;
   },
+  // ── Programmstand der Rechner: Warnung bei veralteter Programmdatei ──
+  // Zwei Rechner mit verschiedenen Ständen der HTML-Datei rechnen verschieden
+  // oder übergehen neue Angaben still. Jeder Rechner legt deshalb seinen Stand
+  // in _bhk/programm_<rechner>.json ab { build, wer, am }; liegt dort ein neuerer
+  // als der eigene, erscheint ein Hinweis mit „Neu laden“. Geprüft kurz nach dem
+  // Start und danach im Rundgang höchstens alle PROGRAMM_PRUEF_MS.
+  PROGRAMM_PRUEF_MS: 15 * 60000,
+  PROGRAMM_AKTIV_TAGE: 7,
+  _programmDatei() { return 'programm_' + this._getClientId() + '.json'; },
+  async programmStandPruefen(quelle) {
+    const dir = this._syncDirV3();
+    if (!dir || this.demoMode || this.offlineModus || this._netzWeg || !/^\d{4}-/.test(this.BUILD) || this._programmLaeuft) return null;
+    this._programmLaeuft = true;
+    this._programmGeprueft = Date.now();
+    const t0 = Date.now();
+    try {
+      const jetzt = this._serverJetzt(), grenze = jetzt - this.PROGRAMM_AKTIV_TAGE * 86400000;
+      const eigen = this._programmDatei(), prefix = this._oplogPrefix();
+      const staende = [], logs = new Map();
+      let meine = null;
+      for await (const [name, h] of dir.entries()) {
+        if (name.startsWith('programm_') && name.endsWith('.json')) {
+          try {
+            const s = JSON.parse(await (await h.getFile()).text());
+            if (name === eigen) meine = s; else staende.push({ ...s, rechner: name.slice(9, -5) });
+          } catch(e) {}
+        } else if (name.startsWith(prefix) && name.endsWith('.jsonl')) {
+          const m = name.slice(prefix.length).match(/^([a-z0-9]+)_g\d+\.jsonl$/);
+          if (m && m[1] !== this._getClientId()) logs.set(m[1], [...(logs.get(m[1]) || []), h]);
+        }
+      }
+      // Eigenen Stand ablegen: bei neuem Build, neuem Namen oder einmal am Tag
+      const wer = this.currentUser || (meine && meine.wer) || '';
+      // (eine zweite Registerkarte hat eine Wegwerf-Kennung und legt nichts ab)
+      if (this._tabIsPrimary !== false && (!meine || meine.build !== this.BUILD || meine.wer !== wer || !(Date.parse(meine.am) > jetzt - 86400000))) {
+        const h = await dir.getFileHandle(eigen, { create: true });
+        const w = await h.createWritable();
+        await w.write(JSON.stringify({ build: this.BUILD, wer, am: new Date(jetzt).toISOString() })); await w.close();
+      }
+      const aktiv = staende.filter(s => s.build && Date.parse(s.am) > grenze);
+      const neuer = aktiv.filter(s => s.build > this.BUILD).sort((a, b) => a.build < b.build ? 1 : -1)[0] || null;
+      const aelter = aktiv.filter(s => s.build < this.BUILD).map(s => ({ wer: s.wer || 'Rechner ' + s.rechner.slice(-4), build: s.build }));
+      // Rechner, die gerade schreiben, aber keinen Stand ablegen: Programm von vor dieser Funktion
+      // (Kennung + Anhang = zweite Registerkarte eines bekannten Rechners)
+      const bekannt = [...staende.map(s => s.rechner), this._getClientId()];
+      for (const [rechner, handles] of logs) {
+        if (bekannt.some(b => rechner.startsWith(b))) continue;
+        for (const h of handles) { try { if ((await h.getFile()).lastModified > jetzt - 2 * 86400000) { aelter.push({ wer: 'Rechner ' + rechner.slice(-4), build: '' }); break; } } catch(e) {} }
+      }
+      this._programmStand = { build: this.BUILD, neuer, aelter, geprueft: jetzt };
+      try { BhkSpur.notiere('netz', 'Programmstände verglichen', { ok: true, ms: Date.now() - t0, info: `${aktiv.length} Kollegen, ${aelter.length} älter${neuer ? ', hier veraltet' : ''} (${quelle || ''})`, nurStat: !neuer }); } catch(e) {}
+      if (neuer) this._programmBanner(neuer);
+      else {
+        try { const b = document.getElementById('programmBanner'); if (b && b.remove) b.remove(); } catch(e) {}
+        if (aelter.length && !this._programmAelterGemeldet) {
+          this._programmAelterGemeldet = true;
+          this.toast(`Ältere Programmdatei in Gebrauch: ${aelter.map(a => a.wer).join(', ')}. Bitte dort die Seite neu laden – sonst rechnen die Rechner verschieden.`, 'warning', 15000);
+        }
+      }
+      return this._programmStand;
+    } catch(e) {
+      try { BhkSpur.notiere('netz', 'Programmstände verglichen', { ok: false, ms: Date.now() - t0, fehler: e }); } catch(e2) {}
+      return null;
+    } finally { this._programmLaeuft = false; }
+  },
+  buildText(build) {
+    const m = String(build || '').match(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}) UTC$/);
+    if (!m) return build || 'unbekannt';
+    return new Date(Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5])).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  },
+  // Text des Hinweises: hat Neuladen nichts geändert, ist hier eine alte Kopie offen
+  _programmText(neuer, schonGeladen) {
+    const kopf = `Diese Programmdatei ist veraltet (Stand ${this.buildText(this.BUILD)}). ${neuer.wer || 'Ein Kollege'} arbeitet schon mit dem Stand ${this.buildText(neuer.build)}.`;
+    return schonGeladen
+      ? `${kopf} Neuladen hat nichts geändert – hier ist vermutlich eine alte Kopie geöffnet. Bitte das Programm aus dem gemeinsamen Arbeitsordner starten.`
+      : `${kopf} Bitte die Seite neu laden.`;
+  },
+  _programmBanner(neuer) {
+    if (this._programmSpaeter && Date.now() < this._programmSpaeter) return;
+    try {
+      let schon = false;
+      try { schon = sessionStorage.getItem('bhk_neugeladen') === this.BUILD; } catch(e) {}
+      let b = document.getElementById('programmBanner');
+      if (!b) { b = document.createElement('div'); b.id = 'programmBanner'; b.className = 'programm-banner'; b.setAttribute('role', 'alert'); document.body.appendChild(b); }
+      b.textContent = '';
+      const t = document.createElement('span'); t.textContent = this._programmText(neuer, schon); b.appendChild(t);
+      const knopf = (text, tun) => { const k = document.createElement('button'); k.type = 'button'; k.className = 'btn btn-sm btn-secondary'; k.textContent = text; k.onclick = tun; b.appendChild(k); };
+      if (!schon) knopf('Neu laden', () => this.programmNeuLaden());
+      knopf('Später', () => { this._programmSpaeter = Date.now() + 60 * 60000; b.remove(); });
+    } catch(e) {}
+  },
+  // Erst alles wegschreiben, dann neu laden. Bleibt etwas offen, liegt es im
+  // Absturzpuffer und kommt nach dem Start zurück.
+  async programmNeuLaden() {
+    try { sessionStorage.setItem('bhk_neugeladen', this.BUILD); } catch(e) {}
+    try { await Promise.race([this.sofortSpeichern('Programm neu laden'), new Promise(r => setTimeout(r, 15000))]); } catch(e) {}
+    location.reload();
+  },
   // Eine Ebene tief: Unterordner, die selbst eine Datenbank tragen (Datenbanken/,
   // _bhk/ oder eine .sqlite-Datei) – klassische Falle: „Kopie vom Juni“ neben
   // dem echten Bestand, ein Kollege wählt beim Start den falschen Ordner
@@ -11474,6 +11576,8 @@ const App = {
         await this._restoreDirtyOps();
       }
     })();
+    // Programmstände vergleichen, sobald der Start durch ist
+    if (/^\d{4}-/.test(this.BUILD)) this._startFertig.then(() => setTimeout(() => this.programmStandPruefen('Start'), 5000)).catch(() => {});
   },
 
   async _pollSyncMarker() {
@@ -13489,6 +13593,8 @@ const App = {
         this._smartRefresh();
       }
       await this._rotateOwnLogIfCovered();
+      // Programmstände nebenbei vergleichen (selten, nicht im Takt)
+      if (this._programmGeprueft && Date.now() - this._programmGeprueft > this.PROGRAMM_PRUEF_MS * (this.verbindungsStufe === 'auto' ? 1 : 4)) this.programmStandPruefen('Rundgang');
       // Positionen der Kollegen aus derselben Auflistung (kein zweiter Rundgang der Kontrolle)
       if (positionen) {
         try {
@@ -23456,6 +23562,7 @@ const Views = {
             ${App.istLeitDb() !== true && App.autoLoadedDbName ? `<button class="btn btn-secondary btn-sm" onclick="App.dieseAlsLeitDb()" title="Die hier geöffnete Datei wird für alle Kollegen die gemeinsame">Diese Datenbank als gemeinsame festlegen</button>` : ''}
           </div>
         </div>
+        <div style="font-size:13px;line-height:1.6;margin-top:8px"><strong>Programmstand:</strong> ${esc(App.buildText(App.BUILD))}${App._programmStand ? (App._programmStand.neuer ? ` – <strong style="color:var(--clr-red)">veraltet</strong>, ${esc(App._programmStand.neuer.wer || 'ein Kollege')} nutzt ${esc(App.buildText(App._programmStand.neuer.build))}` : App._programmStand.aelter.length ? ` – ältere Programmdatei bei: ${App._programmStand.aelter.map(a => esc(a.wer) + (a.build ? ' (' + esc(App.buildText(a.build)) + ')' : '')).join(', ')}` : ' – kein Kollege nutzt eine andere') : ''}</div>
         <div style="font-size:13px;line-height:1.6;margin-top:8px"><strong>Arbeitsordner:</strong> „${esc(App.dirHandle ? (App.dirHandle.name || '?') : '–')}“ · Datenbank „${esc(App.autoLoadedDbName || '–')}“${App._ordnerKennung ? ` · Ordner-Kennung <code>${esc(App._ordnerKennung.id)}</code>` : ''}. Alle Kollegen müssen denselben Ordner und dieselbe Datei öffnen – jeder andere Ordner ist eine eigene Welt.</div>
         ${App._ordnerGewechselt ? `<div style="margin-top:8px;padding:8px 10px;border-left:4px solid var(--clr-amber);background:var(--clr-amber-light, #fff7ed);font-size:13px;line-height:1.6"><strong>⚠ Anderer Arbeitsordner als zuletzt:</strong> jetzt „${esc(App._ordnerGewechselt.nach)}“, zuletzt „${esc(App._ordnerGewechselt.von)}“. Wenn das nicht beabsichtigt ist: „Datenbank wechseln“ → Verbindung trennen und den gemeinsamen Ordner wählen.</div>` : ''}
         ${(App._unterordnerMitDb || []).length ? `<div style="margin-top:8px;padding:8px 10px;border-left:4px solid var(--clr-amber);background:var(--clr-amber-light, #fff7ed);font-size:13px;line-height:1.6"><strong>⚠ Unterordner mit eigener Datenbank:</strong> ${App._unterordnerMitDb.map(f => `„${esc(f.ordner)}“ (${[f.datenbanken ? 'Datenbanken/' : '', f.bhk ? '_bhk/' : '', f.sqlite ? f.sqlite + ' × .sqlite' : ''].filter(Boolean).join(', ')})`).join(', ')}. Wählt ein Kollege beim Start diesen Ordner, arbeitet er getrennt von allen anderen. Alte Kopien bitte aus dem Arbeitsordner heraus verschieben.</div>` : ''}
@@ -25001,6 +25108,8 @@ const Views = {
             Stellen Sie sicher, dass Sie die aktuelle Version der Anwendung verwenden. Die Anwendung erkennt hochauflösende Bildschirme (HiDPI/Retina) automatisch und passt die Rendering-Qualität der Diagramme entsprechend an.</p>
             <p style="margin-top:8px"><strong>Auszubildende sind nach dem Import nicht mehr sichtbar.</strong><br>
             Prüfen Sie den BAV-Status-Filter in der Topbar (▤-Schaltfläche). Ist der Filter auf „Aktive BAV" eingestellt, werden Auszubildende mit dem BAV-Status „ENDE" (beendetes Ausbildungsverhältnis) ausgeblendet. Setzen Sie den Filter auf „Alle BAV", um sämtliche Datensätze anzuzeigen.</p>
+            <p style="margin-top:8px"><strong>Unten steht „Diese Programmdatei ist veraltet“ – was tun?</strong><br>
+            Auf „Neu laden“ klicken; offene Eingaben werden vorher gesichert. Kommt der Hinweis danach wieder, ist eine alte Kopie geöffnet: das Programm aus dem gemeinsamen Arbeitsordner starten. Welche Stände im Einsatz sind, steht unter Wartung → Verbindung.</p>
             <p style="margin-top:8px"><strong>Muss jemand, der die Abschlussprüfung wiederholt, sein Berichtsheft noch vorlegen?</strong><br>
             Nein. Wer schon zugelassen war, fällt automatisch aus geplanten Terminen, Kampagnen, Ankündigungen und Sammel-Erinnerungen heraus. Das Tool erkennt das am Prüfungserfolg „nicht bestanden“ aus IBYKUS oder an einer früheren Zulassung im Tool. Läuft ein Vertrag nur länger als üblich, fragt es nach (Startseite „vermutlich Wiederholer“ oder Stammdaten → Azubis → Liste → „Wiederholer prüfen“), weil auch eine nicht erfasste Teilzeit oder eine Verlängerung ohne frühere Zulassung dahinterstecken kann. Von Hand festlegen: Azubi-Seite → „Berichtsheft“.</p>
             <p style="margin-top:8px"><strong>Ein Azubi hat sein Berichtsheft nicht dabei und will es als PDF schicken – wie halte ich das fest?</strong><br>
