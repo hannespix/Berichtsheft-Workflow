@@ -402,6 +402,11 @@ const ImportHandler = {
   // zeigt Neu / Geändert (mit Feldern) / Fehlend / Konflikte, bevor etwas
   // geschrieben wird. „Jetzt importieren" führt dann den echten Lauf aus.
   doImportVorschau(data) { return this.doImport(data, { vorschau: true }); },
+  // IBYKUS liefert 1/2; der Klartext („bestanden“, „nicht_bestanden“) gilt ebenso
+  _pruefungserfolg(roh) {
+    const w = String(roh || '').trim().toLowerCase().replace(/[\s_-]+/g, '_');
+    return w === '1' || w === 'bestanden' ? 'bestanden' : w === '2' || w === 'nicht_bestanden' ? 'nicht_bestanden' : '';
+  },
   _feldLabel: { nachname: 'Nachname', vorname: 'Vorname', ibykus_id: 'BAV-Ident', ausbildungsende: 'AV-Ende', ausbildungsbeginn: 'AV-Beginn', ausbildungsstaette: 'Betrieb', telefon: 'Telefon', email: 'E-Mail', betrieb_id: 'Betrieb (Stammdaten)', klasse_id: 'Klasse', jahrgang_id: 'Jahrgang', fachrichtung_id: 'Fachrichtung', zustaendiges_amt: 'Amt', geschlecht: 'Geschlecht', schulabschluss: 'Schulabschluss', pruefungserfolg: 'Prüfungserfolg', pruefungserfolg_wdh1: 'Prüfungserfolg Wdh. 1', pruefungserfolg_wdh2: 'Prüfungserfolg Wdh. 2', bav_status: 'BAV-Status', zwischenpruefung: 'ZP', aktiv: 'aktiv', status: 'Status', ap_bestanden: 'AP bestanden', inaktiv_datum: 'inaktiv seit', inaktiv_grund: 'Grund' },
   // Import-Wächter: neue Schulen/Betriebe/Jahrgänge der Vorschau gegen vorhandene prüfen
   _stammdatenWaechter(stats) {
@@ -684,11 +689,11 @@ const ImportHandler = {
       const geschlecht = geschRaw === '1' || geschRaw.startsWith('m') ? 'm' : geschRaw === '2' || geschRaw.startsWith('w') || geschRaw.startsWith('f') ? 'w' : geschRaw === '3' || geschRaw.startsWith('d') ? 'd' : '';
       const schulabschluss = (row[getMap('schulabschluss')]||'').trim();
       const peRaw = (row[getMap('pruefungserfolg')]||'').trim();
-      const pruefungserfolg = peRaw === '1' ? 'bestanden' : peRaw === '2' ? 'nicht_bestanden' : '';
+      const pruefungserfolg = this._pruefungserfolg(peRaw);
       const peW1Raw = (row[getMap('pruefungserfolg_wdh1')]||'').trim();
-      const pruefungserfolg_wdh1 = peW1Raw === '1' ? 'bestanden' : peW1Raw === '2' ? 'nicht_bestanden' : '';
+      const pruefungserfolg_wdh1 = this._pruefungserfolg(peW1Raw);
       const peW2Raw = (row[getMap('pruefungserfolg_wdh2')]||'').trim();
-      const pruefungserfolg_wdh2 = peW2Raw === '1' ? 'bestanden' : peW2Raw === '2' ? 'nicht_bestanden' : '';
+      const pruefungserfolg_wdh2 = this._pruefungserfolg(peW2Raw);
       const bav_status = (row[getMap('bav_status')]||'').trim().toUpperCase();
       const zwischenpruefung = (row[getMap('zwischenpruefung')]||'').trim();
 

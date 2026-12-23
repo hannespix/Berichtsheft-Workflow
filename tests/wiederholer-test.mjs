@@ -121,11 +121,34 @@ const r = WH.anwenden([4], 'frei', true);
 check(r.wv === 1 && App.scalar('SELECT status FROM wiedervorlagen WHERE id=2') === 'erledigt' && App.scalar('SELECT status FROM wiedervorlagen WHERE id=3') === 'offen', 'Bestätigen erledigt die Wiedervorlage zum Heft, nicht das Beratungsgespräch');
 check(App.query(`SELECT id FROM schueler s WHERE ${App._heftIdsSql('frei')}`).map(x => x.id).sort().join() === '2,3,4' && App.query(`SELECT id FROM schueler s WHERE s.aktiv=1 AND ${App._heftIdsSql('pflicht')}`).length === 4, 'Filter „kein Heft mehr nötig“ / „legt vor“');
 
+console.log('\n══ Bereinigen: geplante Termine und Wiedervorlagen ══');
+{
+  App.heftPflichtSetzen([2, 3, 4], '');
+  db.run("UPDATE wiedervorlagen SET status='offen'");
+  db.run("INSERT INTO wiedervorlagen (id,schueler_id,art,status,frist_datum) VALUES (11,2,'beratung_betrieb','offen',''),(12,1,'post_an_rp','offen','2020-01-01')");
+  check(App.wiederholerWv().map(w => w.id).join() === '1' && /nicht bestanden/.test(App.wiederholerWv()[0].grund), 'offene Wiedervorlage des Wiederholers mit Grund, ohne Beratungsgespräch, ohne vermutete');
+  db.run("INSERT INTO kontrolltermine (id,geplant_datum,status) VALUES (20,?,'geplant'),(21,?,'geplant'),(22,?,'geplant')", [iso(2), iso(2), iso(2)]);
+  db.run("INSERT INTO kontrolltermin_schueler (kontrolltermin_id,schueler_id) VALUES (20,2),(20,1),(21,2),(22,2)");
+  db.run("INSERT INTO kontrollergebnisse (id,kontrolltermin_id,schueler_id,ergebnis) VALUES (60,21,2,'in_ordnung')");
+  db.run("UPDATE kontrolltermine SET archiviert_am='2026-01-01' WHERE id=22");
+  App.invalidateTerminCache();
+  const tt = App.wiederholerTermine();
+  check(tt.length === 1 && tt[0].terminId === 20 && tt[0].schueler.map(s => s.id).join() === '2', 'einzeln zugeordnet und ohne Eingabe: gemeldet; bewertet oder archiviert: nicht');
+  const r2 = WH.bereinigen([[20, 2], [20, 1], [21, 2]], [1, 11, 12]);
+  check(r2.termine === 1 && r2.wv === 1 && namen(20).join() === 'Regel' && App.scalar('SELECT ergebnis FROM kontrollergebnisse WHERE id=60') === 'in_ordnung', 'nur der Wiederholer geht heraus, ein eingetragenes Ergebnis bleibt');
+  check(App.query("SELECT id FROM wiedervorlagen WHERE status='erledigt'").map(x => x.id).join() === '1' && /Wiederholer/.test(App.scalar('SELECT erledigt_bemerkung FROM wiedervorlagen WHERE id=1')), 'nur seine Wiedervorlage ist erledigt, mit Vermerk; Beratung und andere bleiben offen');
+  check(!App.wiederholerTermine().length && !App.wiederholerWv().length, 'danach nichts mehr offen');
+  const imp = read('src/js/modules/import-handler.js');
+  const f = vm.runInContext('({' + imp.match(/  _pruefungserfolg\(roh\) \{[\s\S]*?\n  \},/)[0] + '})', sandbox);
+  check(['2', 'nicht_bestanden', 'Nicht bestanden'].every(x => f._pruefungserfolg(x) === 'nicht_bestanden') && f._pruefungserfolg('1') === 'bestanden' && f._pruefungserfolg('') === '' && f._pruefungserfolg('0') === '', 'Import liest Zahl und Klartext');
+}
+
 console.log('\n══ Verdrahtung ══');
 {
   const V = read('src/js/modules/views.js'), K = read('src/js/modules/kontrolle.js'), T = read('src/js/modules/termin-seite.js'), Z = read('src/js/modules/azubi-seite.js');
   check((APP_SRC.match(/ADD COLUMN heft_pflicht/g) || []).length === 2 && /heft_pflicht TEXT DEFAULT ''/.test(APP_SRC.match(/SCHEMA: `([\s\S]*?)`,/)[1]), 'Spalte im Schema und in beiden Migrationen');
   check(/aktion: 'Wiederholer\.dialog\(\)'/.test(V) && /Whl\./.test(K) && /_zeile\('Wiederholer'/.test(T) && /AzubiSeite\.heftPflicht\(/.test(Z), 'Startseite, Durchsicht, Termin-Seite, Azubi-Seite');
+  check(/aktion: 'Wiederholer\.bereinigenDialog\(\)'/.test(V) && /id="wvWiederholer"/.test(V) && /value="wiederholer"/.test(V) && /wh-marke--warn/.test(V) && /nicht eingeladen \(Wiederholer\)/.test(Z) && /whStand\.frei/.test(read('src/js/modules/workflows.js')), 'Startseite, Wiedervorlagen, Termine-Liste, Azubi-Seite und E-Mail-Dialog weisen darauf hin');
   check(read('build.sh').includes('modules/wiederholer.js') && read('index.html').includes('modules/wiederholer.js') && /die Abschlussprüfung wiederholt/.test(V), 'Build, Einstiegsseite, Hilfe');
 }
 console.log(`\n═══ Ergebnis: ${ok} OK, ${fehler} Fehler ═══`);

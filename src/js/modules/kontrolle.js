@@ -908,7 +908,8 @@ const KontrolleHandler = {
     App.invalidateTerminCache();
     if (k.nach === 'uebersicht') this._uebAuswahl.clear();
     const ziel = App.query('SELECT * FROM kontrolltermine WHERE id=?', [zielId])[0];
-    const text = `${r.neu} Azubi${r.neu === 1 ? '' : 's'} ${angelegt ? 'dem neuen Termin' : 'dem Termin'} am ${formatDate(ziel.geplant_datum)} zugewiesen${r.schon ? ` · ${r.schon} ${r.schon === 1 ? 'war' : 'waren'} dort schon zugeordnet` : ''}${heraus ? ` · ${heraus} aus dem bisherigen Termin herausgenommen` : ''}${abwesend ? ` · ${abwesend} hier als abwesend markiert` : ''}`;
+    const wh = [...App.heftStand(App.query(`SELECT * FROM schueler WHERE id IN (${ids.join(',')})`), ziel.geplant_datum).values()].filter(x => x.frei).length;
+    const text = `${r.neu} Azubi${r.neu === 1 ? '' : 's'} ${angelegt ? 'dem neuen Termin' : 'dem Termin'} am ${formatDate(ziel.geplant_datum)} zugewiesen${r.schon ? ` · ${r.schon} ${r.schon === 1 ? 'war' : 'waren'} dort schon zugeordnet` : ''}${heraus ? ` · ${heraus} aus dem bisherigen Termin herausgenommen` : ''}${abwesend ? ` · ${abwesend} hier als abwesend markiert` : ''}${wh ? ` · Achtung: ${wh} davon ${wh === 1 ? 'ist' : 'sind'} Wiederholer, Berichtsheft nicht mehr nötig` : ''}`;
     if (!params) {
       // Ansicht darunter auffrischen: wurde jemand herausgenommen, die Liste des geladenen Termins neu holen
       try {

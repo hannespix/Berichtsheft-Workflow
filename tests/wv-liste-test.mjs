@@ -228,7 +228,7 @@ console.log('══ Verdrahtung ══');
 {
   const V = read('src/js/modules/views.js'), K = read('src/js/modules/keyboard-shortcuts.js'), C = read('src/css/styles.css');
   check(/<table class="data-table wv-tabelle" data-export="wiedervorlagen" data-sort-eigen="1">/.test(V) && /\$\{wvs\.length \? WiedervorlagenHandler\._leisteHtml\(ordnung\) : ''\}/.test(V), 'Liste: eigene Sortierung, Leiste über der Tabelle');
-  check(/gruppen\.map\(g => \(g\.label == null \? '' : WiedervorlagenHandler\._gruppenKopf\(g\)\) \+ g\.zeilen\.map\(w => `<tr data-id="\$\{w\.id\}" data-status="\$\{w\.status\}" data-versand="[^"]*" data-gruppe="\$\{esc\(g\.key\)\}">/.test(V), 'Zeilen stehen gruppiert im Tabellenkörper');
+  check(/gruppen\.map\(g => \(g\.label == null \? '' : WiedervorlagenHandler\._gruppenKopf\(g\)\) \+ g\.zeilen\.map\(w => `<tr data-id="\$\{w\.id\}" data-status="\$\{w\.status\}" data-versand="[^"]*" data-wh="[^"]*" data-gruppe="\$\{esc\(g\.key\)\}">/.test(V), 'Zeilen stehen gruppiert im Tabellenkörper');
   check(/class="wv-sn" data-roh="\$\{esc\(w\.nachname\)\}"/.test(V) && /class="wv-sv" data-roh=/.test(V) && /class="wv-sb" data-roh=/.test(V), 'Name und Betrieb als Spannen für die Markierung');
   check(/class="chk-wv" value="\$\{w\.id\}" onclick="BulkWV\.klick\(event, this\)" onchange="BulkWV\.updateBar\(\)" aria-label=/.test(V), 'Häkchen je Zeile mit Umschalt+Klick und Beschriftung');
   check(/<div id="bulkBarWV" class="sammel-leiste" style="display:none">/.test(V) && /BulkWV\.erinnerungSelected\(\)/.test(V) && /BulkWV\.extendFrist\(\)"[^>]*>Frist ändern</.test(V) && V.indexOf('id="bulkBarWV"') > V.indexOf('<tbody id="wvTableBody">'), 'Sammelleiste unter der Tabelle im Aussehen der Übersicht, mit „Erinnerung an Betriebe“ und „Frist ändern“');

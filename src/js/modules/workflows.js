@@ -2230,9 +2230,12 @@ const Workflows = {
     const istBeratung = typ === 'beratung_betrieb';
     window._pendingEmail = { to, subject: betreff, body, wvId, typ, fristNeu: ueberfaellig && !istBeratung && !erledigt ? fristNeu : null };
     const auto = !!(opts && opts.auto);
+    const whStand = erledigt || istBeratung ? null : App.heftStandVon(App.query('SELECT * FROM schueler WHERE id=?', [w.schueler_id])[0]);
     App.openModal(`✉︎ ${erledigt ? 'Bestätigung' : istBeratung ? 'Einladung zum Beratungsgespräch (§ 76 BBiG)' : ueberfaellig ? 'Erinnerung' : typ === 'nachholung' ? 'Nachhol-Aufforderung' : typ === 'digital_nachreichen' ? 'Berichtsheft digital nachreichen' : 'Mängelmitteilung'} an Betrieb (Wiedervorlage${erledigt ? ' erledigt' : ''})`, `
       <div style="font-size:13px">
         ${erledigt ? `<div class="wv-erledigt-hinweis">✓ Wiedervorlage erledigt${w.erledigt_datum ? ' am ' + formatDate(w.erledigt_datum) : ''} – der Betrieb bekommt die Bestätigung${bogen ? ' mit dem aktuellen Durchsichtsbogen' : ''}; von der Wiedervorlage steht nichts mehr darin.</div>` : ''}
+        ${whStand && whStand.frei ? `<div class="wh-hinweis" style="margin-bottom:8px"><span><strong>Wiederholer:</strong> ${esc(whStand.grund)}. Das Berichtsheft ist nicht mehr nötig.</span>
+          <button class="btn btn-sm btn-primary" onclick="Wiederholer.bereinigen([], [${wvId}]);App.closeModal();App.toast('Wiedervorlage erledigt', 'success');App.renderCurrentView()">Als erledigt vermerken</button></div>` : ''}
         <div><strong>An:</strong> ${to ? esc(to) : '<span style="color:var(--clr-red)">Keine E-Mail hinterlegt!</span>'}</div>
         <div><strong>Betrieb:</strong> ${esc(w.b_name || w.ausbildungsstaette)} · <strong>Azubi:</strong> ${esc(w.nachname)}, ${esc(w.vorname)}</div>
         ${w.versand_datum ? `<div style="font-size:12px;color:var(--clr-text-light)">Bisher: ${w.mahnstufe || 1}× angeschrieben, zuletzt ${formatDate(w.versand_datum)} (${esc(w.versand_art || '')})</div>` : ''}

@@ -18,6 +18,7 @@ const WiedervorlagenHandler = {
       let show;
       if (status === 'all') show = true;
       else if (status === 'unerledigt') show = st !== 'erledigt';
+      else if (status === 'wiederholer') show = st !== 'erledigt' && r.dataset.wh === '1';
       else if (status === 'ohne_versand') show = st !== 'erledigt' && r.dataset.versand !== '1';
       else show = st === status;
       const eben = this._soeben.has(Number(r.dataset.id));
